@@ -34,6 +34,8 @@ test('read: refusals say what to check and never repeat the key; an optional par
         $forum(["$F/admin/version_check.json" => [$code, ['Content-Type' => 'application/json', 'Location' => "$F/x"], '{"errors":["' . $KEY . '"]}']]);
         $e = throws(JobFailedException::class, fn () => Discourse::read($F, 'u', $KEY)); ok(str_contains($e->getMessage(), $say) && !str_contains($e->getMessage(), $KEY), "$code: " . $e->getMessage());
     }
+    $forum(["$F/admin/version_check.json" => [404, ['Content-Type' => 'application/json'], '{"errors":["The requested URL or resource could not be found."],"error_type":"not_found"}']]);
+    $e = throws(JobFailedException::class, fn () => Discourse::read($F, 'u', $KEY)); ok(str_contains($e->getMessage(), 'did not accept the key for administrator access') && $e->httpStatus === 403, $e->getMessage());
     foreach ([[200, 'not json at all'], [200, json_encode(['installed_version' => '<script>'])], [200, json_encode(['hello' => 'world'])], [200, json_encode(['installed_version' => str_repeat('1', 60)])]] as [$code, $body]) {
         $forum(["$F/admin/version_check.json" => [$code, ['Content-Type' => 'application/json'], $body]]); throws(JobFailedException::class, fn () => Discourse::read($F, 'u', $KEY));
     }

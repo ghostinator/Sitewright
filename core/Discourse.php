@@ -102,7 +102,13 @@ final class Discourse
             $s = (int)$res['status'];
             if ($s >= 300 && $s < 400) { if ($required) { throw new JobFailedException('The forum redirected the API call (check the site address: http vs https, www)', 502); } return null; }
             if ($s === 401 || $s === 403) { if ($required) { throw new JobFailedException('The forum refused the key. Check that the key is current, belongs to the user name given, and that the user is an administrator (a read-only scope is enough).', 403); } return null; }
-            if ($s === 404) { if ($required) { throw new JobFailedException('This address does not look like a Discourse forum (its admin API answered "not found")', 502); } return null; }
+            if ($s === 404) {
+                if (!$required) { return null; }
+                // Discourse answers "not found" (not "forbidden") to anyone who is not an administrator, in its own JSON error shape
+                $e = json_decode((string)$res['body'], true);
+                if (is_array($e) && isset($e['error_type'])) { throw new JobFailedException('The forum did not accept the key for administrator access (Discourse answers "not found" to anyone who is not an administrator). Check that the key is current, that the user name is the one the key was created for, and that the user is an administrator.', 403); }
+                throw new JobFailedException('This address does not look like a Discourse forum (its admin API answered "not found")', 502);
+            }
             if ($s !== 200) { if ($required) { throw new JobFailedException('The forum answered HTTP ' . $s, 502); } return null; }
             $j = json_decode((string)$res['body'], true);
             if (!is_array($j)) { if ($required) { throw new JobFailedException('The forum returned something that is not JSON', 502); } return null; }
