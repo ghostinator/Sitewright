@@ -11,7 +11,27 @@ namespace Sitewright\Core;
 final class Traffic
 {
     public const CLOUDFLARE = 'cloudflare';
-    private const TOP_PATHS = 50; private const TOP_REFERRERS = 30;
+    /** What is read besides the daily totals. dim: Cloudflare's dimension; table/kind: where it is kept; keep: rows kept per day. */
+    private const FACETS = [
+        'paths' => ['dim' => 'clientRequestPath', 'filter' => ['edgeResponseContentTypeName' => 'html'], 'table' => 'traffic_paths', 'keep' => 50, 'label' => 'Top pages'],
+        'countries' => ['dim' => 'clientCountryName', 'filter' => [], 'table' => 'traffic_breakdown', 'kind' => 'country', 'keep' => 25, 'label' => 'Countries'],
+        'devices' => ['dim' => 'clientDeviceType', 'filter' => [], 'table' => 'traffic_breakdown', 'kind' => 'device', 'keep' => 10, 'label' => 'Device types'],
+        'statuses' => ['dim' => 'edgeResponseStatus', 'filter' => [], 'table' => 'traffic_breakdown', 'kind' => 'status', 'keep' => 30, 'label' => 'Response codes'],
+        'referrers' => ['dim' => 'clientRefererHost', 'filter' => [], 'table' => 'traffic_referrers', 'keep' => 30, 'label' => 'Referrers'],   // Cloudflare refuses this one on some plans
+    ];
+
+    /** One value from Cloudflare made safe to store, or null when it is not usable. */
+    private static function clean(string $what, string $v): ?string
+    {
+        $v = match ($what) {
+            'paths' => mb_substr(trim(preg_replace('/[\x00-\x1F\x7F]+/u', '', $v) ?? ''), 0, 300),
+            'referrers' => mb_substr(strtolower(trim(preg_replace('/[^A-Za-z0-9.\-:]/', '', $v) ?? '')), 0, 190),
+            'countries' => preg_match('/^[A-Za-z0-9]{2,3}$/', $v) === 1 ? strtoupper($v) : '',
+            'devices' => preg_match('/^[A-Za-z]{3,20}$/', $v) === 1 ? strtolower($v) : '',
+            default => preg_match('/^[1-5]\d\d$/', $v) === 1 ? $v : '',
+        };
+        return $v === '' || ($what === 'paths' && $v[0] !== '/') ? null : $v;
+    }
 
     // ------------------------------------------------------------------ sources
 
@@ -141,28 +161,36 @@ final class Traffic
             }
         });
 
-        foreach ([['paths', 'clientRequestPath', ['edgeResponseContentTypeName' => 'html'], 'traffic_paths', self::TOP_PATHS], ['referrers', 'clientRefererHost', [], 'traffic_referrers', self::TOP_REFERRERS]] as [$what, $dim, $filter, $table, $keep]) {
+        // what Cloudflare refused for this zone's plan, and until when we do not ask again
+        $gone = json_decode((string)($link['unavailable'] ?? ''), true); $gone = is_array($gone) ? array_filter($gone, static fn ($until): bool => is_string($until) && $until > gmdate('Y-m-d')) : [];
+        foreach (self::FACETS as $what => $f) {
+            if (isset($gone[$what])) { continue; }
             try {
-                $rs = $client->range($zone, $hosts, $from, $to, ['date', $dim], $lim, $filter, 'count_DESC');
+                $rs = $client->range($zone, $hosts, $from, $to, ['date', $f['dim']], $lim, $f['filter'], 'count_DESC');
                 $perDay = [];
                 foreach ($rs as $r) {
-                    $d = $r['dimensions']['date'] ?? null; $v = $r['dimensions'][$dim] ?? null;
-                    if (!is_array($r) || !$valid($d) || !is_string($v)) { continue; }
-                    $v = $what === 'paths' ? mb_substr(trim(preg_replace('/[\x00-\x1F\x7F]+/u', '', $v) ?? ''), 0, 300) : mb_substr(strtolower(trim(preg_replace('/[^A-Za-z0-9.\-:]/', '', $v) ?? '')), 0, 190);
-                    if ($v === '' || ($what === 'paths' && $v[0] !== '/')) { continue; }
-                    if (count($perDay[$d] ?? []) < $keep) { $perDay[$d][$v] = ($perDay[$d][$v] ?? 0) + $n($r['count'] ?? 0); }
+                    $d = $r['dimensions']['date'] ?? null; $v = $r['dimensions'][$f['dim']] ?? null;
+                    if (!is_array($r) || !$valid($d) || !(is_string($v) || is_int($v))) { continue; }
+                    $v = self::clean($what, (string)$v);
+                    if ($v === null) { continue; }
+                    if (count($perDay[$d] ?? []) < $f['keep']) { $perDay[$d][$v] = ($perDay[$d][$v] ?? 0) + $n($r['count'] ?? 0); }
                 }
-                $db->transaction(function (Database $db) use ($perDay, $siteId, $src, $table, $what, $from): void {
-                    $t = $db->t($table);
-                    $db->query("DELETE FROM `$t` WHERE site_id = :s AND source = :k AND day >= :f", ['s' => $siteId, 'k' => $src, 'f' => $from]);   // the window is re-read whole, so a page that dropped out of a day's top list goes
+                $db->transaction(function (Database $db) use ($perDay, $siteId, $src, $what, $f, $from): void {
+                    $t = $db->t($f['table']); $kind = $f['kind'] ?? null; $kw = $kind !== null ? ' AND kind = :kd' : ''; $kb = $kind !== null ? ['kd' => $kind] : [];
+                    $db->query("DELETE FROM `$t` WHERE site_id = :s AND source = :k AND day >= :f$kw", ['s' => $siteId, 'k' => $src, 'f' => $from] + $kb);   // the window is re-read whole, so a row that dropped out of a day's top list goes
                     foreach ($perDay as $d => $items) { foreach ($items as $v => $c) {
-                        if ($what === 'paths') { $db->query("INSERT INTO `$t` (site_id, source, day, path_hash, path, requests) VALUES (:s, :k, :d, :h, :v, :c)", ['s' => $siteId, 'k' => $src, 'd' => $d, 'h' => sha1((string)$v), 'v' => (string)$v, 'c' => $c]); }
-                        else { $db->query("INSERT INTO `$t` (site_id, source, day, host, requests) VALUES (:s, :k, :d, :v, :c)", ['s' => $siteId, 'k' => $src, 'd' => $d, 'v' => (string)$v, 'c' => $c]); }
+                        $v = (string)$v;
+                        if ($what === 'paths') { $db->query("INSERT INTO `$t` (site_id, source, day, path_hash, path, requests) VALUES (:s, :k, :d, :h, :v, :c)", ['s' => $siteId, 'k' => $src, 'd' => $d, 'h' => sha1($v), 'v' => $v, 'c' => $c]); }
+                        elseif ($what === 'referrers') { $db->query("INSERT INTO `$t` (site_id, source, day, host, requests) VALUES (:s, :k, :d, :v, :c)", ['s' => $siteId, 'k' => $src, 'd' => $d, 'v' => $v, 'c' => $c]); }
+                        else { $db->query("INSERT INTO `$t` (site_id, source, day, kind, k, requests) VALUES (:s, :k, :d, :kd, :v, :c)", ['s' => $siteId, 'k' => $src, 'd' => $d, 'kd' => $kind, 'v' => $v, 'c' => $c]); }
                     } }
                 });
-            } catch (TrafficException $e) { $notes[] = ($what === 'paths' ? 'Top pages' : 'Referrers') . ' are not available from Cloudflare for this zone (' . mb_substr($e->getMessage(), 0, 90) . ').'; }
+            } catch (TrafficException $e) {
+                if (str_contains($e->getMessage(), 'does not have access to the field')) { $gone[$what] = gmdate('Y-m-d', time() + 7 * 86400); }   // the zone's plan does not include it: a fact, not a fault; ask again in a week
+                else { $notes[] = $f['label'] . ' could not be read this time (' . mb_substr($e->getMessage(), 0, 90) . ').'; }
+            }
         }
-        $db->update('traffic_links', ['last_sync_at' => gmdate('Y-m-d H:i:s'), 'last_status' => 'ok', 'last_error' => null, 'note' => $notes ? mb_substr(implode(' ', $notes), 0, 240) : null], ['site_id' => $siteId, 'source_id' => $sourceId]);
+        $db->update('traffic_links', ['last_sync_at' => gmdate('Y-m-d H:i:s'), 'last_status' => 'ok', 'last_error' => null, 'note' => $notes ? mb_substr(implode(' ', $notes), 0, 240) : null, 'unavailable' => $gone ? (string)json_encode($gone) : null], ['site_id' => $siteId, 'source_id' => $sourceId]);
         return ['message' => 'Read ' . $days . ' days of traffic', 'data' => ['days' => $days, 'notes' => $notes]];
     }
 
@@ -185,7 +213,7 @@ final class Traffic
     public static function purge(): int
     {
         $db = Database::getInstance(); $cut = gmdate('Y-m-d', time() - max(30, (int)Config::get('traffic.keep_days')) * 86400); $n = 0;
-        foreach (['traffic_paths', 'traffic_referrers'] as $t) { $n += $db->query('DELETE FROM `' . $db->t($t) . '` WHERE day < :c', ['c' => $cut])->rowCount(); }
+        foreach (['traffic_paths', 'traffic_referrers', 'traffic_breakdown'] as $t) { $n += $db->query('DELETE FROM `' . $db->t($t) . '` WHERE day < :c', ['c' => $cut])->rowCount(); }
         return $n;   // the daily totals are small and kept
     }
 
@@ -197,6 +225,13 @@ final class Traffic
         $db = Database::getInstance();
         $r = $db->fetchOne('SELECT COALESCE(SUM(requests), 0) r, COALESCE(SUM(visits), 0) v FROM `' . $db->t('traffic_daily') . '` WHERE site_id = :s AND source = :k AND day BETWEEN :f AND :t', ['s' => $siteId, 'k' => self::CLOUDFLARE, 'f' => $from, 't' => $to]) ?? [];
         return ['requests' => (int)($r['r'] ?? 0), 'visits' => (int)($r['v'] ?? 0)];
+    }
+
+    /** @return list<array{0:string,1:int}> the biggest values of one kind (countries, device types, response codes) over a span */
+    private static function breakdown(int $siteId, string $kind, string $from, string $to): array
+    {
+        $db = Database::getInstance();
+        return array_map(static fn (array $r): array => [(string)$r['k'], (int)$r['n']], $db->fetchAll('SELECT k, SUM(requests) n FROM `' . $db->t('traffic_breakdown') . '` WHERE site_id = :s AND source = :c AND kind = :kd AND day BETWEEN :f AND :t GROUP BY k ORDER BY n DESC LIMIT 10', ['s' => $siteId, 'c' => self::CLOUDFLARE, 'kd' => $kind, 'f' => $from, 't' => $to]));
     }
 
     /** One site's traffic from each linked source: the days, this week against the one before, the top pages and the top referrers. @return array<string,mixed> */
@@ -216,6 +251,8 @@ final class Traffic
             'last_sync_at' => $l['last_sync_at'], 'status' => (string)$l['last_status'], 'error' => $l['last_error'], 'note' => $l['note'], 'since' => $first,
             'days' => $series, 'last7' => self::sum($siteId, $w1, $today), 'prev7' => $first !== null && $first <= $p0 ? self::sum($siteId, $p0, $p1) : null,
             'paths' => $top('traffic_paths', 'path'), 'referrers' => $top('traffic_referrers', 'host'),
+            'countries' => self::breakdown($siteId, 'country', $from, $today), 'devices' => self::breakdown($siteId, 'device', $from, $today), 'statuses' => self::breakdown($siteId, 'status', $from, $today),
+            'unavailable' => array_keys(array_filter((array)(json_decode((string)($l['unavailable'] ?? ''), true) ?: []), static fn ($u): bool => is_string($u) && $u > gmdate('Y-m-d'))),
         ]]];
     }
 

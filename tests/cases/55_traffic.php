@@ -61,7 +61,7 @@ test('first read takes 31 days, later reads 3; daily totals are upserted; paths 
     $d = array_column($db->fetchAll('SELECT day, requests, visits, bytes FROM sw_traffic_daily ORDER BY day'), null, 'day'); eq([(int)$d[$day[0]]['requests'], (int)$d[$day[0]]['visits'], (int)$d[$day[0]]['bytes']], [1000, 300, 9000]); eq(count($d), 2);
     eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_traffic_paths')['n'], 50, 'at most 50 pages a day'); ok($db->fetchOne("SELECT 1 x FROM sw_traffic_paths WHERE path = '/page-1'") !== null && $db->fetchOne("SELECT 1 x FROM sw_traffic_paths WHERE path = 'no-slash'") === null, 'a path must start with /'); ok(!str_contains(json_encode($db->fetchAll('SELECT path FROM sw_traffic_paths')), "\\n"), 'control characters are removed');
     eq(array_column($db->fetchAll('SELECT host FROM sw_traffic_referrers ORDER BY requests DESC'), 'host'), ['google.com', 'evilhostb'], 'host names are cleaned to plain host characters, an empty one dropped');
-    Traffic::handleJob(['site_id' => $a, 'source_id' => $id]); eq($seen[3][1], $ago(2) . 'T00:00:00Z', 'later reads: 3 days'); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_traffic_daily')['n'], 2, 'upserted, not duplicated'); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_traffic_paths')['n'], 50);
+    Traffic::handleJob(['site_id' => $a, 'source_id' => $id]); $dateCalls = array_values(array_filter($seen, fn ($x) => $x[0] === ['date'])); eq($dateCalls[1][1], $ago(2) . 'T00:00:00Z', 'later reads: 3 days'); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_traffic_daily')['n'], 2, 'upserted, not duplicated'); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_traffic_paths')['n'], 50);
     $l = $db->fetchOne('SELECT last_status, last_error, note FROM sw_traffic_links'); eq([$l['last_status'], $l['last_error'], $l['note']], ['ok', null, null]);
 });
 
@@ -83,12 +83,39 @@ test('if the top pages or referrers cannot be read the totals are still kept and
         $b = json_decode($r['body'], true); if (str_contains($b['query'], 'settings {')) { return $json(['data' => ['viewer' => ['zones' => [['settings' => ['httpRequestsAdaptiveGroups' => ['enabled' => true, 'maxDuration' => 86400 * 40, 'notOlderThan' => 86400 * 400, 'maxPageSize' => 10000]]]]]]]); }
         if (str_contains($b['query'], 'clientRequestPath') || str_contains($b['query'], 'clientRefererHost')) { return $json(['data' => null, 'errors' => [['message' => 'unknown field "clientRefererHost"']]]); }
         return $json(['data' => ['viewer' => ['zones' => [['httpRequestsAdaptiveGroups' => [['dimensions' => ['date' => $ago(0)], 'count' => 10, 'sum' => ['visits' => 4, 'edgeResponseBytes' => 1]]]]]]]]); }]);
-    $id = Traffic::addCloudflare('Main', $TOKEN); $r = Traffic::handleJob(['site_id' => $a, 'source_id' => $id]); eq($r['data']['days'], 1); $l = $db->fetchOne('SELECT last_status, note FROM sw_traffic_links'); eq($l['last_status'], 'ok'); ok(str_contains((string)$l['note'], 'Top pages are not available') && str_contains((string)$l['note'], 'Referrers are not available'), (string)$l['note']);
+    $id = Traffic::addCloudflare('Main', $TOKEN); $r = Traffic::handleJob(['site_id' => $a, 'source_id' => $id]); eq($r['data']['days'], 1); $l = $db->fetchOne('SELECT last_status, note FROM sw_traffic_links'); eq($l['last_status'], 'ok'); ok(str_contains((string)$l['note'], 'Top pages could not be read') && str_contains((string)$l['note'], 'Referrers could not be read'), (string)$l['note']);
     fakeWeb(["$API/zones?per_page=50&page=1" => $json(['result' => [], 'result_info' => ['total_pages' => 1]]), "$API/graphql" => $json(['data' => null, 'errors' => [['message' => 'zone does not have access to the path ' . $TOKEN]]])]);
     $e = throws(JobFailedException::class, fn () => Traffic::handleJob(['site_id' => $a, 'source_id' => $id])); ok(!str_contains($e->getMessage(), $TOKEN) && str_contains($e->getMessage(), 'does not have access'), $e->getMessage());
     $l = $db->fetchOne('SELECT last_status, last_error FROM sw_traffic_links'); eq($l['last_status'], 'error'); ok(!str_contains((string)$l['last_error'], $TOKEN), (string)$l['last_error']); eq((int)$db->fetchOne("SELECT COUNT(*) n FROM sw_jobs WHERE type = 'alert'")['n'], 1); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_traffic_daily')['n'], 1, 'earlier numbers are kept');
     foreach ([[401, 'did not accept the token'], [429, 'limiting requests'], [503, 'HTTP 503']] as [$code, $say]) { fakeWeb(["$API/graphql" => [$code, [], '{}']]); $e = throws(JobFailedException::class, fn () => Traffic::handleJob(['site_id' => $a, 'source_id' => $id])); ok(str_contains($e->getMessage(), $say), "$code: " . $e->getMessage()); }
     eq(Traffic::handleJob(['site_id' => 9999, 'source_id' => $id])['data'], ['skipped' => true], 'a link that no longer exists is skipped');
+});
+
+test('countries, device types and response codes are read and cleaned; a plan that refuses referrers is a fact, not a fault: no warning, not asked again for a week, asked again after; the page data says so', function () use ($reset, $cf, $site, $db, $TOKEN, $ago, $API, $json) {
+    $reset(); $a = $site('art.example.com'); $calls = []; $d = $ago(1);
+    $handler = function ($r) use ($json, &$calls, $d) {
+        $b = json_decode($r['body'], true);
+        if (str_contains($b['query'], 'settings {')) { return $json(['data' => ['viewer' => ['zones' => [['settings' => ['httpRequestsAdaptiveGroups' => ['enabled' => true, 'maxDuration' => 86400 * 30, 'notOlderThan' => 86400 * 31, 'maxPageSize' => 10000]]]]]]]); }
+        preg_match('/dimensions \{ ([^}]*) \}/', $b['query'], $m); $dims = preg_split('/\s+/', trim($m[1])); $dim = $dims[1] ?? null; $calls[] = $dim; $f = $b['variables']['filter'];
+        if ($d < substr($f['datetime_geq'], 0, 10) || $d >= substr($f['datetime_lt'], 0, 10)) { return $json(['data' => ['viewer' => ['zones' => [['httpRequestsAdaptiveGroups' => []]]]]]); }   // a day belongs to one window only, as in Cloudflare
+        if ($dim === 'clientRefererHost') { return $json(['data' => null, 'errors' => [['message' => "zone 'x' does not have access to the field 'clientrefererhost' from the path"]]]); }
+        $rows = match ($dim) {
+            null => [['dimensions' => ['date' => $d], 'count' => 100, 'sum' => ['visits' => 40, 'edgeResponseBytes' => 1]]],
+            'clientCountryName' => [['dimensions' => ['date' => $d, 'clientCountryName' => 'us'], 'count' => 9], ['dimensions' => ['date' => $d, 'clientCountryName' => '<b>evil</b>'], 'count' => 99], ['dimensions' => ['date' => $d, 'clientCountryName' => 'T1'], 'count' => 2]],
+            'clientDeviceType' => [['dimensions' => ['date' => $d, 'clientDeviceType' => 'Mobile'], 'count' => 6], ['dimensions' => ['date' => $d, 'clientDeviceType' => 'desktop'], 'count' => 4], ['dimensions' => ['date' => $d, 'clientDeviceType' => 'bad value!'], 'count' => 50]],
+            'edgeResponseStatus' => [['dimensions' => ['date' => $d, 'edgeResponseStatus' => 200], 'count' => 90], ['dimensions' => ['date' => $d, 'edgeResponseStatus' => 404], 'count' => 7], ['dimensions' => ['date' => $d, 'edgeResponseStatus' => 'abc'], 'count' => 5], ['dimensions' => ['date' => $d, 'edgeResponseStatus' => 999], 'count' => 5]],
+            default => [],
+        };
+        return $json(['data' => ['viewer' => ['zones' => [['httpRequestsAdaptiveGroups' => $rows]]]]]);
+    };
+    $cf(null, ["$API/graphql" => $handler]); $id = Traffic::addCloudflare('Main', $TOKEN); $r = Traffic::handleJob(['site_id' => $a, 'source_id' => $id]);
+    $k = fn (string $kind) => $db->fetchAll("SELECT k, requests FROM sw_traffic_breakdown WHERE kind = '$kind' ORDER BY requests DESC");
+    eq(array_column($k('country'), 'requests', 'k'), ['US' => 9, 'T1' => 2], 'upper-cased, markup dropped'); eq(array_column($k('device'), 'requests', 'k'), ['mobile' => 6, 'desktop' => 4]); eq(array_column($k('status'), 'requests', 'k'), ['200' => 90, '404' => 7], 'only real HTTP codes');
+    $l = $db->fetchOne('SELECT last_status, note, unavailable FROM sw_traffic_links'); eq([$l['last_status'], $l['note']], ['ok', null]); $u = json_decode($l['unavailable'], true); ok(isset($u['referrers']) && $u['referrers'] > gmdate('Y-m-d', time() + 6 * 86400), 'remembered for about a week'); eq($r['data']['notes'], [], 'no warning for a plan limit');
+    $n1 = count(array_keys($calls, 'clientRefererHost', true)); eq($n1, 1); Traffic::handleJob(['site_id' => $a, 'source_id' => $id]); eq(count(array_keys($calls, 'clientRefererHost', true)), 1, 'not asked again while remembered');
+    $db->query("UPDATE sw_traffic_links SET unavailable = :u", ['u' => json_encode(['referrers' => $ago(1)])]); Traffic::handleJob(['site_id' => $a, 'source_id' => $id]); eq(count(array_keys($calls, 'clientRefererHost', true)), 2, 'asked again once the week is over');
+    $v = Traffic::siteView($a)['sources'][0]; eq($v['countries'], [['US', 9], ['T1', 2]]); eq($v['devices'], [['mobile', 6], ['desktop', 4]]); eq($v['statuses'], [['200', 90], ['404', 7]]); eq($v['unavailable'], ['referrers']); eq($v['referrers'], []);
+    $db->query("UPDATE sw_traffic_links SET unavailable = :u", ['u' => json_encode(['referrers' => $ago(1)])]); eq(Traffic::siteView($a)['sources'][0]['unavailable'], [], 'an expired memory is not shown');
 });
 
 test('what is kept is shown: this week against the one before (only when there is enough history), top pages and referrers, and a row per site with nothing invented for a site that is not linked', function () use ($reset, $cf, $site, $db, $TOKEN, $ago) {

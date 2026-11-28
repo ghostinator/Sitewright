@@ -656,6 +656,9 @@
                 el('div', {}, trendSvg(s.days.map(x => x[1]), 'Requests per day'), el('br'), el('small', { class: 'text-muted', text: 'Requests per day, ' + s.days[0][0] + ' to ' + s.days[s.days.length - 1][0] + (s.since && s.since > s.days[0][0] ? '' : '') })));
             if (s.paths.length) nodes.push(el('h5', { text: 'Top pages (28 days)' }), tableOf(['Page', 'Requests'], s.paths.map(([p, n]) => el('tr', {}, el('td', { class: 'break-all', text: p }), el('td', { text: fmtInt(n) })))));
             if (s.referrers.length) nodes.push(el('h5', { text: 'Where visitors came from (28 days)' }), tableOf(['Referrer', 'Requests'], s.referrers.map(([h, n]) => el('tr', {}, el('td', { class: 'break-all', text: h }), el('td', { text: fmtInt(n) })))));
+            else if ((s.unavailable || []).includes('referrers')) nodes.push(muted('Where visitors came from: Cloudflare does not include referrer data for this zone\'s plan, so it cannot be shown here. Search Console and Google Analytics cover it.'));
+            const small = (title, rows, head) => rows && rows.length ? [el('h5', { text: title }), tableOf([head, 'Requests'], rows.map(([k, n]) => el('tr', {}, el('td', { text: k }), el('td', { text: fmtInt(n) }))))] : [];
+            nodes.push(...small('Countries (28 days)', s.countries, 'Country'), ...small('Device types (28 days)', s.devices, 'Device'), ...small('Response codes (28 days): 404 means a page was not found, 5xx a server error', s.statuses, 'Code'));
             nodes.push(el('small', { class: 'text-muted', text: 'Last read ' + (s.last_sync_at || 'never') + ' UTC. Kept by Sitewright since ' + (s.since || '–') + '.' }));
         }
         setContent(container, ...nodes);
@@ -674,7 +677,7 @@
                     const sel = el('select', { attrs: { id: 'traffic-zone-' + s.id + '-' + site.id, 'aria-label': 'Cloudflare zone for ' + site.name } }, el('option', { text: 'Not linked', attrs: { value: '' } }), ...(s.zones || []).map(z => el('option', { text: z.name, attrs: { value: z.id } })));
                     sel.value = l ? l.zone_id : '';
                     const save = el('button', { class: 'btn btn-sm btn-primary', text: 'Save', attrs: { type: 'button' }, data: { action: 'traffic-link-save', id: site.id, source: s.id } });
-                    return el('tr', {}, el('th', { text: site.name, attrs: { scope: 'row' } }), el('td', {}, sel), el('td', {}, l ? [el('span', { class: 'badge' + (l.last_status === 'ok' ? ' badge-ok' : l.last_status === 'error' ? ' badge-bad' : ''), text: l.last_status }), l.last_error ? el('div', { class: 'text-muted break-all', text: l.last_error }) : null] : muted('Not linked')), el('td', {}, save));
+                    return el('tr', {}, el('th', { text: site.name, attrs: { scope: 'row' } }), el('td', {}, sel), el('td', {}, ...(l ? [el('span', { class: 'badge' + (l.last_status === 'ok' ? ' badge-ok' : l.last_status === 'error' ? ' badge-bad' : ''), text: l.last_status }), l.last_error ? el('div', { class: 'text-muted break-all', text: l.last_error }) : null] : [muted('Not linked')])), el('td', {}, save));
                 });
                 nodes.push(el('div', { class: 'table-wrap' }, el('table', { class: 'data-table' }, el('thead', {}, el('tr', {}, ...['Site', 'Cloudflare zone', 'Reading', ''].map(h => el('th', { text: h, attrs: { scope: 'col' } })))), el('tbody', {}, ...rows))));
             }
