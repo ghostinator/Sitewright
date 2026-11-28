@@ -13,7 +13,7 @@ $img = fn (int $id, ?string $name, string $file, ?string $comment = null, ?strin
 $gallery = function (array $images, array $tags, array $over = []) use ($G, $ok, $KEY) {
     $map = []; $all = array_values($images);
     foreach (array_chunk($all, 500) ?: [[]] as $i => $chunk) { $map["$G/ws.php?format=json&method=pwg.categories.getImages&recursive=true&order=id&per_page=500&page=$i"] = $ok(['images' => $chunk, 'paging' => ['page' => $i, 'count' => count($chunk)]]); }
-    $map["$G/ws.php?format=json&method=pwg.tags.getList"] = $ok(array_map(fn ($tid) => ['id' => $tid, 'name' => "tag$tid", 'counter' => count($tags[$tid])], array_keys($tags)));
+    $map["$G/ws.php?format=json&method=pwg.tags.getList"] = $ok(['tags' => array_map(fn ($tid) => ['id' => $tid, 'name' => "tag$tid", 'counter' => count($tags[$tid])], array_keys($tags))]);   // Piwigo's real shape (seen on a live gallery)
     foreach ($tags as $tid => $pids) { $map["$G/ws.php?format=json&method=pwg.tags.getImages&tag_id=$tid&per_page=500&page=0"] = $ok(['images' => array_map(fn ($p) => ['id' => $p], $pids)]); }
     return fakeWeb($over + $map);
 };
@@ -65,4 +65,10 @@ test('API: administrators only; scan queues once; the list is paged and filtered
     $l = call($c, 'photos', [], ['id' => (string)$id]); eq([$l['json']['data']['summary']['total'], count($l['json']['data']['items'])], [2, 1], 'two photos, one with something wrong'); eq($l['json']['data']['items'][0]['id'], 1);
     $db->query("TRUNCATE sw_site_piwigo"); eq(call($c, 'scan', [], ['id' => (string)$id])['status'], 409, 'nothing connected');
     $res = resp(fn () => (new Sitewright\Core\SiteController())->delete(['id' => (string)$id])); eq($res['status'], 200); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_piwigo_photos')['n'], 0);
+});
+
+test('scan: a gallery that answers the tag list as a bare list (older versions) works too', function () use ($reset, $gallery, $img, $rows, $G, $ok) {
+    $id = $reset();
+    $gallery([1 => $img(1, 'Real title', 'a.jpg', 'desc'), 2 => $img(2, 'Other', 'b.jpg', 'desc')], [10 => [1]], ["$G/ws.php?format=json&method=pwg.tags.getList" => $ok([['id' => 10, 'name' => 't', 'counter' => 1]])]);
+    $r = Piwigo::handleScanJob(['site_id' => $id]); eq($r['data']['tags_known'], true); $x = $rows(); eq([$x[1]['issues'], $x[2]['issues']], ['', 'tags']);
 });

@@ -206,6 +206,7 @@ final class Piwigo
         // tags: a photo's tag list is not in the photo listing, so read each tag's photos (tags known only if every tag could be read)
         $tagCount = array_fill_keys(array_keys($photos), 0); $tagsKnown = false;
         $tags = $get('pwg.tags.getList', false);
+        if (is_array($tags) && isset($tags['tags']) && is_array($tags['tags'])) { $tags = $tags['tags']; }   // the real answer is {"tags": [...]}
         if (is_array($tags) && array_is_list($tags)) {
             $tagsKnown = true;
             foreach (array_slice($tags, 0, 1000) as $t) {
