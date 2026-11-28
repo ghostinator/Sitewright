@@ -36,6 +36,16 @@
     const checkTag = ok => el('span', { class: 'check ' + (ok ? 'check-ok' : 'check-warn'), text: ok ? 'Pass' : 'Fix' });
     const check = (ok, textIfOk, textIfNot) => el('p', { class: 'text-muted' }, checkTag(ok), ' ' + (ok ? textIfOk : textIfNot));
     const fmtInt = n => (Number(n) || 0).toLocaleString();
+    const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./i, '').toLowerCase(); } catch (e) { return null; } };
+    /** The connected site that owns an address (same host, "www." ignored), or null. */
+    function siteForUrl(url, sites) { const h = hostOf(url); return h === null ? null : (sites || []).find(s => hostOf(s.base_url) === h) || null; }
+    /** Where a page added to the watchlist from an analysis belongs: the site that owns its address, never just whichever site is chosen at the top. {project, note, ask} */
+    function watchTarget(url, sites, currentId) {
+        const owner = siteForUrl(url, sites), cur = (sites || []).find(s => s.id === currentId);
+        if (owner) return { project: owner.id, note: owner.id === currentId ? '' : ' under ' + owner.name + ', the site that address belongs to', ask: null };
+        if (cur) return { project: 0, note: ', not under any site', ask: 'This address is not on ' + cur.name + ' or on any other site you have added. Watch it anyway, not under any site?' };
+        return { project: 0, note: '', ask: null };
+    }
     const fmtKB = bytes => (bytes === null || bytes === undefined) ? 'unknown' : (Number(bytes) / 1024).toFixed(1) + ' KB';
     const sampleBadge = row => (row && Number(row.is_sample) === 1) ? el('span', { class: 'badge', text: 'sample data' }) : null;
 
@@ -934,7 +944,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -1106,7 +1116,10 @@
         }
         prefillForms();
     }
+    /** Results of the last analysis belong to the site that was chosen when it ran, so they go when the site changes (they would otherwise sit under another site's name). */
+    const RUN_RESULTS = ['seo-results', 'competitor-results', 'ai-results', 'image-results', 'sitemap-results'];
     function setSite(id, reload) {
+        if ((Number(id) || 0) !== siteId) for (const rid of RUN_RESULTS) { const b = document.getElementById(rid); if (b) b.replaceChildren(); }
         siteId = Number(id) || 0;
         prefillForms();
         try { window.localStorage.setItem('sw-site', String(siteId)); } catch (e) { /* ignore */ }
@@ -1685,7 +1698,7 @@
             renderPageSpeed(box, d.runs[0] || { status: 'error', error: 'No result was stored.' });
         },
         'watch-psi': async t => { await apiRequest('PATCH', '/watch/' + encodeURIComponent(t.dataset.id), { pagespeed: t.dataset.on !== '1' }); loadWatchlist(); },
-        'watch-add': async t => { await apiRequest('POST', '/watch', { url: t.dataset.url, project_id: siteId }); showToast('Added to the watchlist'); },
+        'watch-add': async t => { const w = watchTarget(t.dataset.url, siteList, siteId); if (w.ask && !confirm(w.ask)) return; await apiRequest('POST', '/watch', { url: t.dataset.url, project_id: w.project }); showToast('Added to the watchlist' + w.note); },
         'watch-run': async t => { await apiRequest('POST', '/watch/' + encodeURIComponent(t.dataset.id) + '/run', {}); showToast('Check queued'); setTimeout(loadWatchlist, 6000); },
         'watch-toggle': async t => { await apiRequest('PATCH', '/watch/' + encodeURIComponent(t.dataset.id), { enabled: t.dataset.enabled !== '1' }); loadWatchlist(); },
         'delete-watch': async t => { if (confirm('Remove this page from the watchlist? Its check history is deleted too.')) { await apiRequest('DELETE', '/watch/' + encodeURIComponent(t.dataset.id)); showToast('Removed'); loadWatchlist(); } },

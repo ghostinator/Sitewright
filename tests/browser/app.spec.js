@@ -411,6 +411,27 @@ test('setup guide: a new site is read automatically; use, type my own and start 
   await page.selectOption('#site-switch', { label: 'All sites' });
 });
 
+test('switching the site clears the previous analysis; "Watch this page" files the page under the site that owns its address, not the one chosen at the top', async ({ page }) => {
+  await login(page, ADMIN);
+  await page.goto('/seo-analysis');
+  await page.selectOption('#site-switch', { label: 'Fixture Co' });
+  await page.click('#seo-analysis-form button[type=submit]');
+  await expect(page.locator('#seo-results [data-action=watch-add]')).toBeVisible();
+  await page.selectOption('#site-switch', { label: 'Corner Shop' });
+  await expect(page.locator('#seo-results')).toBeEmpty();                         // the old results do not sit under another site's name
+  await expect(page.locator('#seo-url')).toHaveValue('https://shop.example.com');
+  // the reported accident: another site chosen, an address that belongs to Fixture Co analysed and watched
+  await page.fill('#seo-url', 'http://sw-fixture/'); await page.click('#seo-analysis-form button[type=submit]');
+  await page.click('[data-action=watch-add]');
+  await expect(page.locator('#toast')).toContainText('under Fixture Co');
+  await page.goto('/watchlist');
+  await expect(page.locator('#watch-list')).not.toContainText('sw-fixture');       // Corner Shop is chosen: its list does not have it
+  await page.selectOption('#site-switch', { label: 'Fixture Co' });
+  const row = page.locator('#watch-list tbody tr', { hasText: 'sw-fixture' }); await expect(row).toHaveCount(1);
+  page.once('dialog', d => d.accept()); await row.locator('[data-action=delete-watch]').click();
+  await page.selectOption('#site-switch', { label: 'All sites' });
+});
+
 test('certificates: add a DNS account (shown untested, secret never shown again), a bad certificate name is refused, the account can be deleted', async ({ page }) => {
   await login(page, ADMIN);
   await page.goto('/certificates');

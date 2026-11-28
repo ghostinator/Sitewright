@@ -806,6 +806,20 @@ test('image results: with a site chosen each image has alt text and title boxes,
   for (const p of PAYLOADS) { box.replaceChildren(); SW.renderImageResults(box, data({ images: [{ id: 1, src: p, alt: p, title: p, has_alt: true, size: 1, dimensions: p, optimized: null }] }), true);
     const inputs = [...box.querySelectorAll('input')]; assert.equal(inputs[0].value, p, 'the text is in the box as text'); inputs.forEach(i => i.remove()); assertInert(box, p, 'image text'); }
 });
+test('watch from an analysis: the page is filed under the site that owns its address (www ignored, case ignored), never just the site chosen at the top; an address that is nobody\'s asks first', () => {
+  const { SW } = load();
+  const sites = [{ id: 1, name: 'LLP', base_url: 'https://livelaughpueblo.co' }, { id: 2, name: 'Lise', base_url: 'https://www.lisecook.art' }, { id: 3, name: 'Broken', base_url: 'not a url' }];
+  assert.equal(SW.siteForUrl('https://LiveLaughPueblo.co/shop/x/', sites).id, 1); assert.equal(SW.siteForUrl('https://www.livelaughpueblo.co/', sites).id, 1); assert.equal(SW.siteForUrl('https://lisecook.art/about', sites).id, 2);
+  assert.equal(SW.siteForUrl('https://livelaughpueblo.co.evil.example/', sites), null, 'a look-alike host is not the site'); assert.equal(SW.siteForUrl('https://evil.example/livelaughpueblo.co', sites), null);
+  assert.equal(SW.siteForUrl('nonsense', sites), null); assert.equal(SW.siteForUrl('https://x.example', []), null); assert.equal(SW.siteForUrl('https://x.example', undefined), null);
+  // the reported accident: LLP chosen at the top, the analysis on screen is for lisecook.art
+  const a = SW.watchTarget('https://lisecook.art/', sites, 1); assert.equal(a.project, 2); assert.match(a.note, /under Lise, the site that address belongs to/); assert.equal(a.ask, null);
+  const b = SW.watchTarget('https://livelaughpueblo.co/', sites, 1); assert.deepEqual([b.project, b.note, b.ask], [1, '', null], 'its own site: unchanged');
+  const c = SW.watchTarget('https://livelaughpueblo.co/', sites, 0); assert.equal(c.project, 1, 'with All sites chosen it is still filed under the site that owns it');
+  const d = SW.watchTarget('https://stranger.example/', sites, 1); assert.equal(d.project, 0); assert.match(d.ask, /not on LLP or on any other site you have added/); assert.match(d.note, /not under any site/);
+  const e = SW.watchTarget('https://stranger.example/', sites, 0); assert.deepEqual([e.project, e.note, e.ask], [0, '', null], 'no site chosen and no owner: nothing to ask');
+});
+
 test('piwigo: before connecting it explains what is needed and shows only the key form; when connected it shows version, update flags, counts and plugins; unknown is not "up to date"; everything is text', () => {
   const { SW, box } = load();
   const site = { id: 7, name: 'Art' };
