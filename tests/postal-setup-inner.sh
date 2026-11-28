@@ -40,6 +40,11 @@ rc=$(printf 'short\n' | setup); check "a key of the wrong shape is refused up fr
 rc=$(printf 'goodkeygoodkeygoodkey1234\nnot-an-address\n' | setup); check "a bad From address is refused up front" [ "$rc" = 1 ]; check "...with the reason" has "not an e-mail address" $T/out; check "...nothing written" [ ! -e $T/postal.conf ]
 rc=$(printf 'x\n' | setup http://evil.example); check "a non-https, non-loopback Postal address is refused" [ "$rc" = 1 ]; check "...with the reason" has "must look like https" $T/out
 
+# 3b. the From address defaults to one on the Postal host's own domain (so DMARC lines up); the script says what it will use before sending anything
+rc=$(printf 'goodkeygoodkeygoodkey1234\n\nme@example.org\n\n' | setup https://postal.invalid); check "a blank From takes the Postal host's domain" has "Mail will be sent from: <noreply@postal.invalid>" $T/out; check "...(that run could not reach the made-up Postal host, so it changed nothing)" [ ! -e $T/postal.conf ]
+rc=$(printf 'goodkeygoodkeygoodkey1234\n\nme@example.org\nArt Gallery\n' | setup http://127.0.0.1:18765); check "no default when the host is not a domain name: a blank From is refused" [ "$rc" = 1 ]; check "...with the reason" has "not an e-mail address" $T/out
+rc=$(printf 'goodkeygoodkeygoodkey1234\nnoreply@ghostinator.co\nme@example.org\nArt Gallery\n' | setup); check "the address in use is printed before anything is sent" has "Mail will be sent from: Art Gallery <noreply@ghostinator.co>" $T/out
+
 # 4. the good path
 rc=$(printf 'goodkeygoodkeygoodkey1234\nnoreply@ghostinator.co\nme@example.org\nArt Gallery\n' | setup)
 check "the good path succeeds" [ "$rc" = 0 ]; check "...Postal accepted the test" has "Postal accepted the test message" $T/out; check "...finished" has "Done." $T/out

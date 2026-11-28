@@ -23,12 +23,17 @@ FPM_VER=$(echo "$POOL" | sed -n 's#.*/php/\([0-9.]*\)/fpm/.*#\1#p')
 echo "Pool: $POOL (runs as $POOL_USER)   Postal: $URL"
 read -rsp "Postal server API key (hidden; Postal: your server, Credentials, type API): " KEY; echo
 [[ "$KEY" =~ ^[A-Za-z0-9_-]{16,128}$ ]] || die "that does not look like a Postal API key (16-128 letters, digits, - and _)"
-read -rp "Send mail FROM which address (a domain verified in Postal): " FROM
+# The From address should be on the Postal host's own domain (verified there, covered by its SPF and DKIM), so DMARC passes and the mail is not blocked.
+HOSTPART="${URL#*://}"; HOSTPART="${HOSTPART%%:*}"; DEFAULT_FROM=""
+[[ "$HOSTPART" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] && DEFAULT_FROM="noreply@$HOSTPART"
+read -rp "Send mail FROM which address${DEFAULT_FROM:+ [$DEFAULT_FROM]} (on a domain verified in Postal): " FROM
+FROM="${FROM:-$DEFAULT_FROM}"
 [[ "$FROM" =~ ^[^[:space:]@\<\>\"]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || die "that is not an e-mail address"
 read -rp "Send the test message TO which address: " TO
 [[ "$TO" =~ ^[^[:space:]@\<\>\"]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || die "that is not an e-mail address"
 read -rp "Sender name shown to recipients (blank for none): " NAME
 [[ "$NAME" =~ ^[A-Za-z0-9\ ._\'-]{0,60}$ ]] || die "the sender name may use letters, digits, spaces and . _ ' -"
+echo "Mail will be sent from: ${NAME:+$NAME }<$FROM>   (test message to: $TO)"
 
 TS=$(date +%Y%m%d-%H%M%S); NEW_CONF=0; [ -e "$CONF" ] && cp -p "$CONF" "$CONF.bak-$TS" || NEW_CONF=1
 restore() { echo "Restoring what was changed..."; if [ "$NEW_CONF" = 1 ]; then rm -f "$CONF"; elif [ -e "$CONF.bak-$TS" ]; then cp -p "$CONF.bak-$TS" "$CONF"; fi
