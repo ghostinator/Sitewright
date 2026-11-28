@@ -11,7 +11,7 @@ For whoever installs, runs and secures Sitewright. Day-to-day use is in the [use
 ```
 
 * Everything Sitewright connects to is **outbound**. Nothing needs to reach it from the internet, so it can stay on a private network.
-* **Web requests** answer quickly and queue slow work. The **worker** (a systemd service) runs crawls, image checks, e-mail, alerts, WordPress syncs and Search Console imports. Without it those actions never finish.
+* **Web requests** answer quickly and queue slow work. The **worker** (a systemd service) runs crawls, image checks, e-mail, alerts, WordPress syncs and Search Console imports. Without it those actions never finish. If actions sit "waiting on a worker", check `systemctl status sitewright-worker` and `journalctl -u sitewright-worker -n 30`. Since 2026-11-28 the worker reconnects by itself when the database drops its connection (before that, it kept retrying a dead connection until restarted: `MySQL server has gone away` repeating in the journal); `sudo systemctl restart sitewright-worker` is the manual fix on older versions.
 * All outbound website fetches go through one guarded client (`SafeHttpClient`): http/https only, ports 80/443, private/loopback/link-local/metadata addresses refused, redirects re-checked, size and time limits.
 * Requirements: PHP 8.1+ (tested on 8.1, 8.3, 8.4) with `pdo_mysql`, `curl`, `dom`, `mbstring`, `sodium`; MariaDB 10.11/11.8 or MySQL 8.4.
 

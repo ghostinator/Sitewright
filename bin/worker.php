@@ -33,7 +33,8 @@ while (!$stop) {
             continue;
         }
     } catch (\Throwable $e) {
-        Logger::error('worker_error', ['exception' => get_class($e), 'error' => $e->getMessage()]);
+        $lost = \Sitewright\Core\Database::reconnectIfLost($e);   // a dead connection would otherwise fail every loop until the process is restarted
+        Logger::error('worker_error', ['exception' => get_class($e), 'error' => $e->getMessage(), 'reconnecting' => $lost]);
         if ($once) { exit(1); }
     }
     if ($once) { break; }

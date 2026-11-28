@@ -29,6 +29,19 @@ final class Database
         return self::$instance;
     }
 
+    /**
+     * A long-running process (the worker) keeps one connection for days; if the server restarted or timed it out ("MySQL server has gone away" 2006,
+     * "Lost connection" 2013) that handle never works again. Drop it so the next getInstance() connects afresh.
+     * @return bool true when $e was a lost connection (and the cached one was dropped)
+     */
+    public static function reconnectIfLost(\Throwable $e): bool
+    {
+        for ($p = $e; $p !== null; $p = $p->getPrevious()) {
+            if ($p instanceof PDOException && in_array((int)($p->errorInfo[1] ?? 0), [2006, 2013], true)) { self::reset(); return true; }
+        }
+        return false;
+    }
+
     /** Test seam / installer: drop the cached connection. */
     public static function reset(): void
     {
