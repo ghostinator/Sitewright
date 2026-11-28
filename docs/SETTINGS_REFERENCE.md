@@ -107,6 +107,7 @@ How much a crawl or image batch may do, and how often sites sync.
 | Background jobs per user | `limits.jobs_per_user` | 5 | 1 to 50 |  | Queued plus running jobs one user may have. |
 | Declare a job stuck after | `limits.job_stale_seconds` | 600 | 60 to 7200 seconds |  | A job whose worker stopped reporting is re-queued after this long. |
 | Discourse check interval | `sites.discourse_minutes` | 60 | 10 to 1440 minutes |  | How often connected Discourse forums are read (version, plugins, themes, problems). Each check makes a handful of read-only requests to the forum. |
+| Piwigo check interval | `sites.piwigo_minutes` | 60 | 10 to 1440 minutes |  | How often connected Piwigo galleries are read (version, update flags, plugins, counts). Each check makes a handful of read-only requests to the gallery. |
 | Site sync interval | `sites.sync_minutes` | 10 | 1 to 1440 minutes |  | How often connected WordPress sites are synced. |
 | Re-read site details every | `sites.profile_days` | 7 | 0 to 90 days |  | How often each site's public pages (home page, robots.txt, sitemap) are read again for the setup guide. 0 turns the schedule off; you can still press "Read the site again". Choices you made are never overwritten. |
 | Refresh approved site details every | `sites.remote_hours` | 6 | 1 to 168 hours |  | How often the details a WordPress site's owner has approved (page list, search titles, redirects, counts) are read again. Sync itself still runs on its own interval; this only limits the heavier reads. |

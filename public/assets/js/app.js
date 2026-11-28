@@ -221,7 +221,7 @@
             el('small', { class: 'text-muted break-all', text: Number(s.sync_enabled) === 0 ? s.base_url + ' | analysed and monitored from here, no plugin'
                 : s.base_url + ' | last sync: ' + (s.last_sync_at || 'never') + (s.plugin_version ? ' | plugin ' + s.plugin_version : '') }),
             s.last_error ? el('div', { class: 'alert alert-error', text: s.last_error }) : null],
-            [smallButton('Setup guide', 'site-profile', s.id, 'btn-primary')].concat(Number(s.sync_enabled) === 0 ? [smallButton('Discourse', 'discourse-open', s.id)] : [smallButton('Sync now', 'site-sync', s.id), smallButton('New secret', 'site-rotate', s.id)]).concat([deleteButton('delete-site', s.id)]))));
+            [smallButton('Setup guide', 'site-profile', s.id, 'btn-primary')].concat(Number(s.sync_enabled) === 0 ? [smallButton('Discourse', 'discourse-open', s.id), smallButton('Piwigo', 'piwigo-open', s.id)] : [smallButton('Sync now', 'site-sync', s.id), smallButton('New secret', 'site-rotate', s.id)]).concat([deleteButton('delete-site', s.id)]))));
     }
 
     const DISCOURSE_STATS = [['topics_count', 'Topics'], ['posts_count', 'Posts'], ['users_count', 'Members'], ['active_users_30_days', 'Active in 30 days'], ['topics_7_days', 'New topics in 7 days'], ['posts_7_days', 'New posts in 7 days'], ['likes_count', 'Likes']];
@@ -255,6 +255,38 @@
         if (d.connected && d.api_user) form.querySelector('#discourse-user').value = d.api_user;
         nodes.push(el('details', {}, el('summary', { text: d.connected ? 'Change the key' : 'Connect' }), form));
         if (!d.connected) form.parentNode.setAttribute('open', 'open');
+        setContent(container, ...nodes);
+    }
+
+    const PIWIGO_COUNTS = [['photos', 'Photos'], ['albums', 'Albums'], ['tags', 'Tags'], ['users', 'Users'], ['comments', 'Comments'], ['comments_waiting', 'Comments waiting for approval']];
+    const yesNo = v => v === true ? 'Yes' : v === false ? 'No' : 'Unknown';
+    /**
+     * A site's Piwigo gallery connection. d = {connected, state, error, fetched_at, data} from /sites/{id}/piwigo; data = {version, need_update, extensions_need_update,
+     * plugins:[{name,version,state}], counts:{}, first_date}. The key is never shown; the form only ever sends it.
+     */
+    function renderPiwigo(container, site, d) {
+        const nodes = [el('h4', { text: 'Piwigo gallery: ' + site.name })];
+        if (!d.connected) nodes.push(muted('Connect the gallery\'s API (no plugin to install) and Sitewright reads, with GET requests only: the Piwigo version, whether Piwigo or an extension needs an update, the plugins, and photo, album, tag, user and comment counts. In Piwigo, as an administrator: Profile, API keys, create a key (Piwigo 14 or newer), and paste it here.'));
+        else {
+            if (d.state === 'error' && d.error) nodes.push(el('div', { class: 'alert alert-error', text: d.error }));
+            if (d.data) {
+                const x = d.data;
+                nodes.push(el('p', {}, el('strong', { text: 'Piwigo ' + x.version }), ' ', el('span', { class: 'badge' + (x.need_update === true ? ' badge-bad' : x.need_update === false ? ' badge-ok' : ''), text: x.need_update === true ? 'An update is available' : x.need_update === false ? 'Up to date' : 'Update status unknown' }),
+                    d.fetched_at ? el('small', { class: 'text-muted', text: ' read ' + d.fetched_at + ' UTC' }) : null));
+                nodes.push(el('p', {}, el('strong', { text: 'Plugin, theme or language updates waiting: ' }), el('span', { class: 'badge' + (x.extensions_need_update === true ? ' badge-bad' : ''), text: yesNo(x.extensions_need_update) })));
+                const rows = PIWIGO_COUNTS.filter(([k]) => x.counts && x.counts[k] !== undefined).map(([k, l]) => el('tr', {}, el('th', { text: l, attrs: { scope: 'row' } }), el('td', { text: fmtInt(x.counts[k]) })));
+                if (rows.length) nodes.push(el('h5', { text: 'Gallery' }), el('div', { class: 'table-wrap' }, el('table', { class: 'data-table' }, el('tbody', {}, ...rows))), x.first_date ? muted('First photo added ' + x.first_date + '.') : null);
+                const on = (x.plugins || []).filter(p => p.state === 'active');
+                if ((x.plugins || []).length) nodes.push(muted(on.length + ' of ' + x.plugins.length + ' plugins active: ' + on.map(p => p.name + (p.version ? ' ' + p.version : '')).join(', ')));
+            } else nodes.push(muted(d.state === 'unknown' ? 'Reading the gallery…' : 'Nothing read yet.'));
+            nodes.push(el('p', {}, smallButton('Check now', 'piwigo-check', site.id, 'btn-primary'), ' ', smallButton('Disconnect', 'piwigo-disconnect', site.id)));
+        }
+        const form = el('form', { class: 'form', attrs: { id: 'piwigo-form', autocomplete: 'off' }, data: { id: site.id } },
+            el('div', { class: 'form-row' }, el('label', { text: 'API key ', attrs: { for: 'piwigo-key' } }, el('input', { attrs: { id: 'piwigo-key', type: 'password', required: 'required', maxlength: '200', autocomplete: 'new-password' } }))),
+            muted('The key is stored encrypted and never shown again. Saving it replaces any key stored before.'), el('button', { class: 'btn btn-primary', text: d.connected ? 'Replace the key' : 'Connect', attrs: { type: 'submit' } }));
+        const det = el('details', {}, el('summary', { text: d.connected ? 'Change the key' : 'Connect' }), form);
+        if (!d.connected) det.setAttribute('open', 'open');
+        nodes.push(det);
         setContent(container, ...nodes);
     }
 
@@ -901,7 +933,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -1139,6 +1171,13 @@
             if (d.audits.some(a => a.status === 'queued' || a.status === 'running') && viewFromLocation() === 'site-audit') auditPoll = setTimeout(loadSiteAudits, 4000);
         } catch (e) { showError(box, 'Could not load audits: ' + e.message); }
     }
+    let piwigoSiteId = null;
+    const loadPiwigo = async () => {
+        const box = document.getElementById('piwigo-panel'); if (!box || !piwigoSiteId) return;
+        const site = siteList.find(s => s.id === Number(piwigoSiteId)); if (!site) return;
+        try { renderPiwigo(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo')); box.classList.remove('hidden'); }
+        catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); box.classList.remove('hidden'); }
+    };
     let discourseSiteId = null;
     const loadDiscourse = async () => {
         const box = document.getElementById('discourse-panel'); if (!box || !discourseSiteId) return;
@@ -1260,6 +1299,15 @@
     let lastGenerated = '';
 
     const submitHandlers = {
+        'piwigo-form': async form => {
+            const box = document.getElementById('piwigo-panel'), id = form.dataset.id;
+            try {
+                await apiRequest('POST', '/sites/' + encodeURIComponent(id) + '/piwigo', { api_key: form.querySelector('#piwigo-key').value.trim() });
+                form.querySelector('#piwigo-key').value = '';
+                await runJob('/sites/' + encodeURIComponent(id) + '/piwigo/check', {}, box, 'Reading the gallery'); showToast('Connected and read');
+            } catch (e) { showToast(e.message, 'error'); }
+            loadPiwigo();
+        },
         'discourse-form': async form => {
             const box = document.getElementById('discourse-panel'), id = form.dataset.id;
             try {
@@ -1507,6 +1555,13 @@
     // ------------------------------------------------------------------ delegated clicks
 
     const clickActions = {
+        'piwigo-open': t => { piwigoSiteId = t.dataset.id; loadPiwigo().then(() => { const b = document.getElementById('piwigo-panel'); if (b && b.scrollIntoView) b.scrollIntoView({ block: 'nearest' }); }); },
+        'piwigo-check': async t => {
+            const box = document.getElementById('piwigo-panel');
+            try { await runJob('/sites/' + encodeURIComponent(t.dataset.id) + '/piwigo/check', {}, box, 'Reading the gallery'); showToast('Gallery read'); } catch (e) { showToast(e.message, 'error'); }
+            loadPiwigo();
+        },
+        'piwigo-disconnect': async t => { if (!confirm('Disconnect the gallery? The stored key and everything read from it are deleted.')) return; await apiRequest('DELETE', '/sites/' + encodeURIComponent(t.dataset.id) + '/piwigo'); showToast('Disconnected'); loadPiwigo(); },
         'discourse-open': t => { discourseSiteId = t.dataset.id; loadDiscourse().then(() => { const b = document.getElementById('discourse-panel'); if (b && b.scrollIntoView) b.scrollIntoView({ block: 'nearest' }); }); },
         'discourse-check': async t => {
             const box = document.getElementById('discourse-panel');

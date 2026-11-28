@@ -74,6 +74,13 @@ final class WeeklySummary
                 $hi = count(array_filter((array)($d['problems'] ?? []), static fn ($p) => ($p['priority'] ?? '') === 'high'));
                 if ($hi > 0) { $lines[] = 'Discourse lists ' . $hi . ' high-priority problem' . ($hi === 1 ? '' : 's') . ' on its admin dashboard'; }
             }
+            $pw = $db->fetchOne('SELECT data FROM `' . $db->t('site_remote') . "` WHERE site_id = :s AND kind = 'piwigo' AND state = 'ok'", ['s' => $id]);
+            if ($pw) {
+                $d = (array)json_decode((string)$pw['data'], true);
+                $upd = array_filter([($d['need_update'] ?? null) === true ? 'Piwigo' : null, ($d['extensions_need_update'] ?? null) === true ? 'plugins/themes' : null]);
+                if ($upd) { $lines[] = 'Gallery updates waiting: ' . implode(', ', $upd); }
+                if ((int)($d['counts']['comments_waiting'] ?? 0) > 0) { $lines[] = (int)$d['counts']['comments_waiting'] . ' gallery comment(s) waiting for approval'; }
+            }
             if ((int)$s['sync_enabled'] === 1 && $s['last_status'] === 'error') { $lines[] = 'The last sync with the site failed'; }
             $block = "\n" . $s['name'] . ' (' . preg_replace('#^https?://#', '', rtrim((string)$s['base_url'], '/')) . ")\n" . ($lines ? '  ' . implode("\n  ", $lines) : '  Nothing to report') . "\n";
             if (mb_strlen($out . $block) > self::MAX_CHARS) { $out .= "\n…and " . (count($sites) - $shown) . ' more sites (see the Overview).'; break; }

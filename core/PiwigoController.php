@@ -1,0 +1,50 @@
+<?php
+declare(strict_types=1);
+
+namespace Sitewright\Core;
+
+/** Connect a site to its Piwigo gallery (administrators only). The key is accepted once and never returned. */
+final class PiwigoController
+{
+    private function site(array $params): int
+    {
+        $id = Validator::id($params['id'] ?? null);
+        $db = Database::getInstance();
+        if (!$db->fetchOne('SELECT 1 x FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $id])) { Response::notFound('Site not found'); }
+        return $id;
+    }
+
+    private static function uid(): ?int
+    {
+        try { return (int)(Auth::user()['id'] ?? 0) ?: null; } catch (\Throwable) { return null; }
+    }
+
+    public function show(array $params): never
+    {
+        Response::success('Piwigo', Piwigo::status($this->site($params)));
+    }
+
+    public function connect(array $params): never
+    {
+        $id = $this->site($params);
+        $in = Request::json();
+        Piwigo::connect($id, (string)($in['api_key'] ?? ''));
+        Audit::log('piwigo_connected', null, '', 'site #' . $id);
+        Response::success('Saved. Reading the gallery now.', ['job_id' => Piwigo::queueUnlessOpen($id, self::uid())], 202);
+    }
+
+    public function check(array $params): never
+    {
+        $id = $this->site($params);
+        if (!Piwigo::status($id)['connected']) { Response::error('This site has no Piwigo key yet', 409); }
+        Response::success('Reading the gallery', ['job_id' => Piwigo::queueUnlessOpen($id, self::uid())], 202);
+    }
+
+    public function disconnect(array $params): never
+    {
+        $id = $this->site($params);
+        Piwigo::disconnect($id);
+        Audit::log('piwigo_disconnected', null, '', 'site #' . $id);
+        Response::success('Disconnected. The stored key and what was read are deleted.');
+    }
+}

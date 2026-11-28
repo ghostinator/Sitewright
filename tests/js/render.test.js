@@ -793,6 +793,24 @@ test('image results: with a site chosen each image has alt text and title boxes,
   for (const p of PAYLOADS) { box.replaceChildren(); SW.renderImageResults(box, data({ images: [{ id: 1, src: p, alt: p, title: p, has_alt: true, size: 1, dimensions: p, optimized: null }] }), true);
     const inputs = [...box.querySelectorAll('input')]; assert.equal(inputs[0].value, p, 'the text is in the box as text'); inputs.forEach(i => i.remove()); assertInert(box, p, 'image text'); }
 });
+test('piwigo: before connecting it explains what is needed and shows only the key form; when connected it shows version, update flags, counts and plugins; unknown is not "up to date"; everything is text', () => {
+  const { SW, box } = load();
+  const site = { id: 7, name: 'Art' };
+  SW.renderPiwigo(box, site, { connected: false, state: null, error: null, fetched_at: null, data: null });
+  assert.match(box.textContent, /no plugin to install.*GET requests only.*Piwigo 14 or newer/s); assert.equal(box.querySelector('#piwigo-key').type, 'password'); assert.equal(box.querySelector('#piwigo-form').dataset.id, '7');
+  assert.equal(box.querySelector('details').hasAttribute('open'), true); assert.equal(box.querySelectorAll('[data-action]').length, 0); assert.equal(box.querySelector('#piwigo-user'), null);
+  const data = { version: '16.5.0', need_update: false, extensions_need_update: true, plugins: [{ name: 'GThumb+', version: '2.0', state: 'active' }, { name: 'Off', version: null, state: 'inactive' }], counts: { photos: 3200, albums: 41, comments_waiting: 2, bogus: 9 }, first_date: '2019-05-04' };
+  box.replaceChildren(); SW.renderPiwigo(box, site, { connected: true, state: 'ok', error: null, fetched_at: '2026-11-28 10:00:00', data });
+  assert.match(box.textContent, /Piwigo 16\.5\.0.*Up to date.*read 2026-11-28 10:00:00 UTC/s); assert.match(box.textContent, /updates waiting: Yes/); assert.ok(box.querySelectorAll('.badge-bad').length >= 1);
+  assert.match(box.textContent, /Photos3,200/); assert.match(box.textContent, /Comments waiting for approval2/); assert.ok(!/bogus/i.test(box.textContent)); assert.match(box.textContent, /First photo added 2019-05-04/); assert.match(box.textContent, /1 of 2 plugins active: GThumb\+ 2\.0/);
+  assert.deepEqual([...box.querySelectorAll('[data-action]')].map(b => b.dataset.action), ['piwigo-check', 'piwigo-disconnect']); assert.equal(box.querySelector('details').hasAttribute('open'), false); assert.equal(box.querySelector('#piwigo-key').value, '');
+  box.replaceChildren(); SW.renderPiwigo(box, site, { connected: true, state: 'ok', error: null, fetched_at: 'x', data: { ...data, need_update: null, extensions_need_update: null } }); assert.match(box.textContent, /Update status unknown/); assert.match(box.textContent, /updates waiting: Unknown/); assert.ok(!/Up to date/.test(box.textContent));
+  box.replaceChildren(); SW.renderPiwigo(box, site, { connected: true, state: 'ok', error: null, fetched_at: 'x', data: { ...data, need_update: true } }); assert.match(box.textContent, /An update is available/);
+  box.replaceChildren(); SW.renderPiwigo(box, site, { connected: true, state: 'error', error: 'The gallery did not accept the key.', fetched_at: null, data: null }); assert.match(box.querySelector('.alert-error').textContent, /did not accept the key/); assert.match(box.textContent, /Nothing read yet/);
+  for (const p of PAYLOADS) { box.replaceChildren(); SW.renderPiwigo(box, { id: 7, name: p }, { connected: true, state: 'ok', error: p, fetched_at: p, data: { ...data, version: p, first_date: p, plugins: [{ name: p, version: p, state: 'active' }] } });
+    [...box.querySelectorAll('input,form')].forEach(i => i.remove()); assertInert(box, p, 'piwigo'); }
+});
+
 test('discourse: before connecting it explains what is needed and shows only the form; when connected it shows version, what is behind, problems and counts; the key is a password box; everything from the forum is text', () => {
   const { SW, box } = load();
   const site = { id: 5, name: 'Forum' };
