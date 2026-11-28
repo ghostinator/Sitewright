@@ -1,0 +1,29 @@
+# /etc/systemd/system/sitewright-worker@.service
+# EXTRA workers: they run queued jobs only (the main sitewright-worker.service does the once-a-minute scheduling and the hourly clean-up).
+# Site audits run in parallel up to "Site audits at once" (Settings, Monitoring; default 5), so for 5 at once run 4 extra workers:
+#   sudo cp deploy/sitewright-worker@.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now sitewright-worker@{1..4}
+# Everything else is the same as sitewright-worker.service (same user, so the same egress firewall rules apply): keep the two in step.
+[Unit]
+Description=Sitewright extra background worker %i
+After=network-online.target mariadb.service
+Wants=network-online.target
+
+[Service]
+User=www-data
+Group=www-data
+WorkingDirectory=/srv/sitewright
+EnvironmentFile=-/etc/sitewright/worker.env
+ExecStart=/usr/bin/php /srv/sitewright/bin/worker.php --no-schedule --max-jobs=500
+Restart=always
+RestartSec=3
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/srv/sitewright/storage
+ProtectKernelTunables=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

@@ -226,8 +226,8 @@
 
     function renderSites(container, sites) {
         if (!sites.length) return setContent(container, muted('No sites connected yet.'));
-        setContent(container, ...sites.map(s => listItem([
-            el('strong', { text: s.name }), ' ', el('span', { class: 'badge', text: Number(s.sync_enabled) === 0 ? 'no plugin' : s.last_status }), el('br'),
+        setContent(container, bulkBar(), ...sites.map(s => listItem([
+            el('input', { class: 'site-pick', attrs: { type: 'checkbox', value: String(s.id), 'aria-label': 'Select ' + s.name } }), ' ', el('strong', { text: s.name }), ' ', el('span', { class: 'badge', text: Number(s.sync_enabled) === 0 ? 'no plugin' : s.last_status }), el('br'),
             el('small', { class: 'text-muted break-all', text: Number(s.sync_enabled) === 0 ? s.base_url + ' | analysed and monitored from here, no plugin' + (s.platform ? ' | built with ' + s.platform : '')
                 : s.base_url + ' | last sync: ' + (s.last_sync_at || 'never') + (s.plugin_version ? ' | plugin ' + s.plugin_version : '') }),
             s.last_error ? el('div', { class: 'alert alert-error', text: s.last_error }) : null],
@@ -568,7 +568,7 @@
             const state = a.status === 'done' ? (sev && (sev.high + sev.medium + sev.low) === 0 ? [el('span', { class: 'badge badge-ok', text: 'No issues' })]
                     : sev ? [el('span', { class: 'badge badge-bad', text: sev.high + ' high' }), ' ', el('span', { class: 'badge', text: sev.medium + ' medium' }), ' ', el('span', { class: 'badge', text: sev.low + ' low' })] : [])
                 : a.status === 'failed' ? [el('span', { class: 'badge badge-bad', text: 'Failed' }), el('div', { class: 'text-muted', text: a.error || '' })]
-                : [el('span', { class: 'badge', text: a.status === 'queued' ? 'Waiting for a worker' : 'Running…' })];
+                : [el('span', { class: 'badge', text: a.status === 'queued' ? (a.position ? 'Waiting: number ' + a.position + ' in line' : 'Waiting for a worker') : 'Running…' })];
             const change = a.status === 'done' && a.new !== null && a.new !== undefined ? el('div', { class: 'text-muted', text: a.new + ' new, ' + a.fixed + ' fixed since the previous audit' }) : null;
             const actions = [];
             if (a.status === 'done') actions.push(smallButton('View', 'audit-view', a.id));
@@ -577,7 +577,26 @@
                 el('td', {}, ...state, change), el('td', { text: a.status === 'done' ? String(a.pages) : '–' }), el('td', { text: a.avg_score === null || a.avg_score === undefined ? '–' : String(a.avg_score) }),
                 el('td', { class: 'row-actions' }, ...actions.flatMap((x, i) => i ? [' ', x] : [x])));
         });
-        setContent(container, tableOf(['Site', 'Result', 'Pages', 'Average score', 'Actions'], rows));
+        const q = data.queue, busy = q ? Number(q.running) + Number(q.waiting) : 0;
+        setContent(container, busy > 0 ? el('p', { class: 'alert alert-warn' }, el('strong', { text: q.running + ' audit' + (Number(q.running) === 1 ? '' : 's') + ' running' }),
+            ' (up to ' + q.limit + ' at once)' + (Number(q.waiting) > 0 ? ', ' + q.waiting + ' waiting for a free slot. A new audit goes to the back of the line and starts when one of the running ones finishes.' : '.')) : null,
+            tableOf(['Site', 'Result', 'Pages', 'Average score', 'Actions'], rows));
+    }
+
+    const BULK_ACTIONS = [['audit', 'Site audit'], ['seo', 'SEO analysis of the home page'], ['profile', 'Read the site again (setup guide)'], ['expiry', 'Check certificate and domain'], ['sync', 'Sync (sites with the plugin)'], ['watch', 'Watch the home page'], ['connectors', 'Read the Discourse and Piwigo connections']];
+    /** What a bulk run did: d = {label, queued, skipped:[{site,reason}], unknown}. */
+    function renderBulkResult(container, d) {
+        const n = Number(d.queued) || 0, skipped = d.skipped || [];
+        setContent(container, el('p', { class: n ? 'alert alert-ok' : 'alert alert-warn' }, el('strong', { text: d.label + ': ' + (n ? n + ' queued' : 'nothing queued') }), skipped.length ? ', ' + skipped.length + ' skipped.' : '.',
+            n && /audit/i.test(d.label) ? ' Audits start as workers are free, up to the limit at once; follow them under Site audit.' : (n ? ' They run in the background.' : '')),
+            skipped.length ? el('ul', {}, ...skipped.map(s => el('li', {}, el('strong', { text: s.site }), ': ' + s.reason))) : null,
+            Number(d.unknown) ? muted(d.unknown + ' chosen site' + (Number(d.unknown) === 1 ? ' was' : 's were') + ' not found.') : null);
+    }
+    /** The bar above the sites list: choose sites with the boxes (or all), choose one action, run it. */
+    function bulkBar() {
+        const sel = el('select', { attrs: { id: 'bulk-action', 'aria-label': 'Action to run' } }, ...BULK_ACTIONS.map(([v, l]) => el('option', { text: l, attrs: { value: v } })));
+        return el('div', { class: 'bulk-bar' }, el('label', {}, el('input', { attrs: { type: 'checkbox', id: 'sites-pick-all' }, data: { change: 'sites-pick-all' } }), ' Select all'), ' ', sel, ' ',
+            smallButton('Run on selected sites', 'sites-bulk', '', 'btn-primary'), ' ', smallButton('Run on all sites', 'sites-bulk-all', ''), el('div', { class: 'list-area', attrs: { id: 'bulk-result' } }));
     }
 
     function renderSiteAuditReport(container, data, canEdit = true) {
@@ -944,7 +963,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -1556,6 +1575,7 @@
     window.addEventListener('beforeunload', e => { if (settingsData && Object.keys(settingsState.edits).length) { e.preventDefault(); e.returnValue = ''; } });
     document.addEventListener('input', e => {
         if (e.target.id === 'settings-search') { settingsState.q = e.target.value.trim(); if (settingsData) drawSettings(); return; }
+        if (e.target.dataset && e.target.dataset.change === 'sites-pick-all') { for (const c of document.querySelectorAll('#sites-list .site-pick')) c.checked = e.target.checked; return; }
         if (e.target.dataset && e.target.dataset.change === 'media-conf') { mediaFill.conf = e.target.value; mediaFill.offset = 0; loadMediaFill(); return; }
         if (e.target.dataset && e.target.dataset.change === 'dns-type') { for (const g of document.querySelectorAll('#dns-create-form [data-type-group]')) g.classList.toggle('hidden', g.dataset.typeGroup !== e.target.value); return; }
         if (e.target.matches && e.target.matches('[data-setting]')) settingFromControl(e.target);
@@ -1568,7 +1588,22 @@
 
     // ------------------------------------------------------------------ delegated clicks
 
+    const runBulk = async (all) => {
+        const box = document.getElementById('bulk-result'), action = document.getElementById('bulk-action').value, label = (BULK_ACTIONS.find(a => a[0] === action) || [0, action])[1];
+        const ids = [...document.querySelectorAll('#sites-list .site-pick:checked')].map(c => Number(c.value));
+        if (!all && !ids.length) { showToast('Tick the sites first, or use Run on all sites', 'error'); return; }
+        if (!confirm('Run "' + label + '" on ' + (all ? 'ALL ' + siteList.length : ids.length) + ' site' + ((all ? siteList.length : ids.length) === 1 ? '' : 's') + '?')) return;
+        try { const d = await apiRequest('POST', '/sites/bulk', all ? { action, all: true } : { action, site_ids: ids }); renderBulkResult(box, d); showToast(d.queued + ' queued' + (d.skipped.length ? ', ' + d.skipped.length + ' skipped' : '')); }
+        catch (e) { showToast(e.message, 'error'); }
+    };
     const clickActions = {
+        'sites-bulk': () => runBulk(false),
+        'sites-bulk-all': () => runBulk(true),
+        'audit-all': async () => {
+            if (!confirm('Start a site audit of ALL ' + siteList.length + ' sites? They run as workers are free, up to the limit at once; the rest wait their turn.')) return;
+            try { const d = await apiRequest('POST', '/sites/bulk', { action: 'audit', all: true }); showToast(d.queued + ' audit' + (d.queued === 1 ? '' : 's') + ' queued' + (d.skipped.length ? ', ' + d.skipped.length + ' skipped (already waiting or running)' : '')); loadSiteAudits(); }
+            catch (e) { showToast(e.message, 'error'); }
+        },
         'piwigo-open': t => { piwigoSiteId = t.dataset.id; loadPiwigo().then(() => { const b = document.getElementById('piwigo-panel'); if (b && b.scrollIntoView) b.scrollIntoView({ block: 'nearest' }); }); },
         'piwigo-check': async t => {
             const box = document.getElementById('piwigo-panel');

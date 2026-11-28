@@ -59,6 +59,7 @@ for (const p of PAYLOADS) {
     for (const [name, run] of Object.entries(cases)) {
       box.replaceChildren();
       run();
+      if (name === 'sites') { assert.deepEqual([...new Set([...box.querySelectorAll('input,select')].map(c => c.className || c.id))].sort(), ['bulk-action', 'site-pick', 'sites-pick-all'], 'only the bulk controls'); box.querySelectorAll('input,select').forEach(c => c.remove()); }   // real controls (the bulk bar and a box per site), not injected markup
       assertInert(box, p, name);
       assert.ok(box.textContent.includes(p) || name === 'sitemap' || name === 'content', `${name}: payload should be visible as plain text`);
     }
@@ -806,6 +807,32 @@ test('image results: with a site chosen each image has alt text and title boxes,
   for (const p of PAYLOADS) { box.replaceChildren(); SW.renderImageResults(box, data({ images: [{ id: 1, src: p, alt: p, title: p, has_alt: true, size: 1, dimensions: p, optimized: null }] }), true);
     const inputs = [...box.querySelectorAll('input')]; assert.equal(inputs[0].value, p, 'the text is in the box as text'); inputs.forEach(i => i.remove()); assertInert(box, p, 'image text'); }
 });
+test('audit page: how many audits are running and waiting, each waiting audit\'s place in line, and nothing extra when the queue is empty', () => {
+  const { SW, box } = load();
+  const row = (id, status, position) => ({ id, site: 'S' + id, base_url: 'https://s' + id + '.example', status, pages: 0, error: null, created_at: '2026-11-28 10:00:00', by_severity: null, new: null, fixed: null, avg_score: null, position });
+  SW.renderSiteAudits(box, { audits: [row(4, 'queued', 2), row(3, 'queued', 1), row(2, 'running', null), row(1, 'running', null)], queue: { running: 2, waiting: 2, limit: 5 } }, true);
+  assert.match(box.textContent, /2 audits running \(up to 5 at once\), 2 waiting for a free slot/); assert.match(box.textContent, /goes to the back of the line/);
+  const rows = [...box.querySelectorAll('tbody tr')].map(r => r.textContent); assert.match(rows[0], /Waiting: number 2 in line/); assert.match(rows[1], /Waiting: number 1 in line/); assert.match(rows[2], /Running/);
+  box.replaceChildren(); SW.renderSiteAudits(box, { audits: [row(1, 'running', null)], queue: { running: 1, waiting: 0, limit: 5 } }, true); assert.match(box.textContent, /1 audit running \(up to 5 at once\)\./); assert.ok(!/waiting for a free slot/.test(box.textContent));
+  box.replaceChildren(); SW.renderSiteAudits(box, { audits: [row(1, 'queued', null)], queue: { running: 0, waiting: 1, limit: 5 } }, true); assert.match(box.textContent, /Waiting for a worker/);
+  box.replaceChildren(); SW.renderSiteAudits(box, { audits: [{ ...row(1, 'done', null), by_severity: { high: 0, medium: 0, low: 0 }, pages: 10 }], queue: { running: 0, waiting: 0, limit: 5 } }, true); assert.ok(!/running|waiting/i.test(box.querySelector('.alert') ? box.querySelector('.alert').textContent : ''), 'no banner when idle');
+  box.replaceChildren(); SW.renderSiteAudits(box, { audits: [{ ...row(1, 'done', null), by_severity: { high: 0, medium: 0, low: 0 } }] }, true); assert.ok(box.querySelector('table'), 'an older answer without a queue still renders');
+});
+test('sites page: a box per site, select all, one action chosen from a list, run on selected or on all; a bulk result lists what was skipped and why; all text is text', () => {
+  const { SW, box } = load();
+  SW.renderSites(box, [{ id: 1, name: 'A', base_url: 'https://a.example', last_status: 'ok', last_sync_at: null, plugin_version: '1.3.1', last_error: null, sync_enabled: 1 }, { id: 2, name: 'B', base_url: 'https://b.example', last_status: 'never', last_sync_at: null, plugin_version: null, last_error: null, sync_enabled: 0 }]);
+  assert.deepEqual([...box.querySelectorAll('.site-pick')].map(c => c.value), ['1', '2']); assert.equal(box.querySelector('#sites-pick-all').dataset.change, 'sites-pick-all');
+  assert.deepEqual([...box.querySelectorAll('#bulk-action option')].map(o => o.value), ['audit', 'seo', 'profile', 'expiry', 'sync', 'watch', 'connectors']);
+  assert.deepEqual([...box.querySelectorAll('[data-action="sites-bulk"], [data-action="sites-bulk-all"]')].map(b => b.dataset.action), ['sites-bulk', 'sites-bulk-all']);
+  assert.equal(box.querySelectorAll('.list-item').length, 2, 'the bar is not a site');
+  const r = box.querySelector('#bulk-result'); SW.renderBulkResult(r, { label: 'Site audit', queued: 3, skipped: [{ site: 'B', reason: 'an audit of this site is already waiting or running' }], unknown: 0 });
+  assert.match(r.textContent, /Site audit: 3 queued, 1 skipped\./); assert.match(r.textContent, /B: an audit of this site is already waiting/); assert.match(r.textContent, /follow them under Site audit/);
+  SW.renderBulkResult(r, { label: 'Watch the home page', queued: 0, skipped: [], unknown: 2 }); assert.match(r.textContent, /nothing queued/); assert.match(r.textContent, /2 chosen sites were not found/); assert.ok(r.querySelector('.alert-warn'));
+  SW.renderBulkResult(r, { label: 'Sync', queued: 1, skipped: [], unknown: 1 }); assert.match(r.textContent, /They run in the background/); assert.match(r.textContent, /1 chosen site was not found/);
+  const p = '<img src=x onerror=alert(1)>'; SW.renderBulkResult(r, { label: p, queued: 1, skipped: [{ site: p, reason: p }], unknown: 0 }); assert.equal(r.querySelectorAll('img').length, 0); assert.ok(r.textContent.includes(p));
+  box.replaceChildren(); SW.renderSites(box, [{ id: 1, name: p, base_url: p, last_status: p, last_sync_at: p, plugin_version: p, last_error: p, sync_enabled: 0 }]); assert.equal(box.querySelectorAll('img').length, 0);
+});
+
 test('watch from an analysis: the page is filed under the site that owns its address (www ignored, case ignored), never just the site chosen at the top; an address that is nobody\'s asks first', () => {
   const { SW } = load();
   const sites = [{ id: 1, name: 'LLP', base_url: 'https://livelaughpueblo.co' }, { id: 2, name: 'Lise', base_url: 'https://www.lisecook.art' }, { id: 3, name: 'Broken', base_url: 'not a url' }];

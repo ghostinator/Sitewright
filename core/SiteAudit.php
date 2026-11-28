@@ -53,6 +53,23 @@ final class SiteAudit
         return ['audit_id' => $id, 'job_id' => $job];
     }
 
+    /** @return array{running:int,waiting:int,limit:int} audits being crawled now, audits waiting for a free slot, and how many may run at once */
+    public static function queueState(): array
+    {
+        $db = Database::getInstance(); $j = $db->t('jobs');
+        $r = $db->fetchOne("SELECT SUM(status = 'running') running, SUM(status = 'queued') waiting FROM `$j` WHERE type = 'site_audit' AND status IN ('queued','running')") ?? [];
+        return ['running' => (int)($r['running'] ?? 0), 'waiting' => (int)($r['waiting'] ?? 0), 'limit' => max(1, (int)Config::get('audit.max_concurrent'))];
+    }
+
+    /** @return array<int,int> audit id => its place in line (1 is next) for every audit that is waiting, in the order they were started */
+    public static function positions(): array
+    {
+        $db = Database::getInstance();
+        $out = []; $n = 0;
+        foreach ($db->fetchAll('SELECT a.id FROM `' . $db->t('audits') . '` a JOIN `' . $db->t('jobs') . "` j ON j.id = a.job_id WHERE a.status = 'queued' AND j.type = 'site_audit' AND j.status = 'queued' ORDER BY j.id") as $r) { $out[(int)$r['id']] = ++$n; }
+        return $out;
+    }
+
     /** Called by the worker every minute: at most one new automatic audit per call. @return int audits queued */
     public static function scheduleDue(): int
     {

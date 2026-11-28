@@ -198,6 +198,7 @@ How often watched pages are checked, and when a change or an outage becomes an a
 | Failed checks before a page is "down" | `watch.down_after` | 2 | 1 to 10 |  | A page that cannot be fetched this many times in a row is reported down (once), and again when it recovers. |
 | Recheck a failing page after | `watch.retry_minutes` | 15 | 5 to 1440 minutes |  | A page that failed is checked again after this long instead of waiting for its normal interval. |
 | Keep watch history for | `watch.retention_days` | 365 | 7 to 3650 days |  | Scheduled analyses older than this are deleted. Manual analyses are kept. |
+| Site audits at once | `audit.max_concurrent` | 5 | 1 to 20 |  | At most this many site audits run at the same time; the rest wait their turn in the order they were started, and the audit page shows each one's place in line. Running that many needs that many workers (see the Administrator guide: extra workers); with one worker, audits run one after another regardless. |
 | Pages per site audit | `audit.max_pages` | 200 | 1 to 500 |  | An audit stops after this many pages (and never exceeds the crawl page limit). |
 | Longest site audit | `audit.max_seconds` | 600 | 60 to 1800 seconds |  | An audit stops after this long and reports what it found. |
 | Thin page below | `audit.thin_words` | 200 | 20 to 2000 words |  | Pages with fewer words than this are reported as thin content. |

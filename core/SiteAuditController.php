@@ -25,7 +25,8 @@ final class SiteAuditController
             Validator::fail('base_url', 'is not a valid address');
         }
         Audit::log('site_audit_started', null, '', $url);
-        Response::success('Audit queued', $r, 202);
+        $q = SiteAudit::queueState(); $place = SiteAudit::positions()[$r['audit_id']] ?? null;
+        Response::success($place === null ? 'Audit started' : 'Audit queued: number ' . $place . ' in line (' . $q['running'] . ' running, limit ' . $q['limit'] . ')', $r + ['position' => $place, 'queue' => $q], 202);
     }
 
     public function list(array $params): never
@@ -39,7 +40,10 @@ final class SiteAuditController
             $r['by_severity'] = $s['by_severity'] ?? null; $r['new'] = $s['new'] ?? null; $r['fixed'] = $s['fixed'] ?? null; $r['avg_score'] = $s['avg_score'] ?? null; $r['pages'] = (int)$r['pages'];
             unset($r['summary']);
         }
-        Response::success('Audits', ['audits' => $rows]);
+        $pos = SiteAudit::positions();
+        foreach ($rows as &$r) { $r['position'] = $pos[(int)$r['id']] ?? null; }
+        unset($r);
+        Response::success('Audits', ['audits' => $rows, 'queue' => SiteAudit::queueState()]);
     }
 
     public function show(array $params): never

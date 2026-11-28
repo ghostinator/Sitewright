@@ -192,8 +192,9 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                     <form id="audit-form" class="form form-inline" autocomplete="off">
                         <div class="form-group"><label for="audit-url">Site address</label><input type="url" id="audit-url" placeholder="https://example.com" required maxlength="500"></div>
                         <button type="submit" class="btn btn-primary">Run audit</button>
+                        <?php if ($user['role'] === 'admin'): ?><button type="button" class="btn btn-secondary" data-action="audit-all">Audit all sites</button><?php endif; ?>
                     </form>
-                    <p class="text-muted"><small>With a site chosen in the header its address is used. A site is audited by one run at a time.</small></p>
+                    <p class="text-muted"><small>With a site chosen in the header its address is used. A site is audited by one run at a time. A limited number of audits run at once (Settings, Monitoring); the rest wait in line and the list below shows each one\'s place.</small></p>
                     <?php endif; ?>
                     <div id="audit-runs" class="list-area"></div>
                     <div id="audit-report" class="list-area"></div>

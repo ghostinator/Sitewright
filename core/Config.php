@@ -39,7 +39,7 @@ final class Config
             'search' => ['min_impressions' => 100, 'striking_from' => 8, 'striking_to' => 20],
             'crawl' => ['skip_action_links' => true, 'skip_checkout_links' => true],
             'updates' => ['ignore_plugins' => []],
-            'audit' => ['max_pages' => 200, 'max_seconds' => 600, 'thin_words' => 200, 'external_links_max' => 50, 'repeat_days' => 0, 'keep' => 10],
+            'audit' => ['max_concurrent' => 5, 'max_pages' => 200, 'max_seconds' => 600, 'thin_words' => 200, 'external_links_max' => 50, 'repeat_days' => 0, 'keep' => 10],
             'dashboard' => ['window_days' => 30, 'cards' => ['seo', 'keywords', 'impressions', 'clicks']],
             'users' => ['default_role' => 'viewer', 'invite_days' => 7, 'reset_minutes' => 60],
             'content_ai' => ['default_tone' => 'professional', 'tones_enabled' => ['professional', 'casual', 'friendly', 'formal'],

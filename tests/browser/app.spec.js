@@ -432,6 +432,27 @@ test('switching the site clears the previous analysis; "Watch this page" files t
   await page.selectOption('#site-switch', { label: 'All sites' });
 });
 
+test('bulk: tick all sites, run a site audit on them, see what was queued, and find the audits (with the queue line) on the audit page', async ({ page }) => {
+  await login(page, ADMIN);
+  await page.goto('/sites');
+  await expect(page.locator('#sites-list .site-pick').first()).toBeVisible();
+  await page.check('#sites-pick-all');
+  expect(await page.locator('#sites-list .site-pick:checked').count()).toBeGreaterThanOrEqual(2);
+  await page.selectOption('#bulk-action', 'audit');
+  page.once('dialog', d => d.accept());
+  await page.click('[data-action=sites-bulk]');
+  await expect(page.locator('#bulk-result')).toContainText(/Site audit: \d+ queued/);
+  await expect(page.locator('#bulk-result')).toContainText('follow them under Site audit');
+  await page.goto('/site-audit');
+  await expect(page.locator('#audit-runs')).toContainText('Corner Shop');
+  await expect(page.locator('#audit-runs')).toContainText('Fixture Co');
+  await expect(page.locator('[data-action=audit-all]')).toBeVisible();
+  // with nothing ticked, "Run on selected" asks for a choice instead of doing anything
+  await page.goto('/sites');
+  await page.click('[data-action=sites-bulk]');
+  await expect(page.locator('#toast')).toContainText('Tick the sites first');
+});
+
 test('certificates: add a DNS account (shown untested, secret never shown again), a bad certificate name is refused, the account can be deleted', async ({ page }) => {
   await login(page, ADMIN);
   await page.goto('/certificates');
