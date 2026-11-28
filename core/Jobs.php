@@ -30,7 +30,7 @@ final class Jobs
     }
 
     /** Work that is queued on purpose and waits its turn: not counted against the per-user quota, but bounded together by limits.waiting_jobs. */
-    public const WAITING_TYPES = ['site_audit', 'site_seo', 'site_profile', 'site_expiry', 'site_sync', 'discourse_sync', 'piwigo_sync', 'piwigo_scan', 'media_scan'];
+    public const WAITING_TYPES = ['site_audit', 'site_seo', 'site_profile', 'site_expiry', 'site_sync', 'discourse_sync', 'piwigo_sync', 'piwigo_scan', 'media_scan', 'gsc_sync'];
 
     /** @param array<string,mixed> $payload */
     public static function enqueue(string $type, array $payload, ?int $userId = null, int $delaySeconds = 0, int $maxAttempts = 1): int

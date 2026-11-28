@@ -13,6 +13,26 @@ final class GscController
         Response::success('Search Console', ['configured' => Gsc::configured(), 'redirect_uri' => (string)Config::get('google.redirect_uri'), 'connections' => $rows]);
     }
 
+    /** Every Google account with the properties it can see, and which site is paired with which property. */
+    public function accounts(array $params): never
+    {
+        Response::success('Search Console accounts', ['configured' => Gsc::configured(), 'redirect_uri' => (string)Config::get('google.redirect_uri'), 'accounts' => Gsc::accounts(), 'links' => Gsc::links()]);
+    }
+
+    /** Pair a site with a property of an account (an empty property clears it) and start an import. */
+    public function link(array $params): never
+    {
+        $in = Request::json();
+        $site = Validator::siteId($in, 'site_id');
+        if ($site <= 0) { Validator::fail('site_id', 'choose a site'); }
+        $account = (int)($in['account_id'] ?? 0); $prop = trim((string)($in['property_url'] ?? ''));
+        if ($prop !== '' && ($account <= 0 || mb_strlen($prop) > 255)) { Validator::fail('property_url', 'choose an account and a property'); }
+        try { $id = Gsc::link($site, $account, $prop); } catch (GscException $e) { Response::error($e->getMessage(), 400); }
+        $job = null; try { $uid = (int)(Auth::user()['id'] ?? 0) ?: null; } catch (\Throwable) { $uid = null; }
+        if ($id > 0) { $job = Jobs::enqueue('gsc_sync', ['connection_id' => $id], $uid, 0, 1); }
+        Response::success($id > 0 ? 'Linked. Importing now.' : 'Link removed', ['connection_id' => $id, 'job_id' => $job]);
+    }
+
     public function connect(array $params): never
     {
         try { $url = Gsc::authUrl($_SESSION); } catch (GscException $e) { Response::error($e->getMessage(), 409); }

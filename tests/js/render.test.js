@@ -52,7 +52,7 @@ for (const p of PAYLOADS) {
       locations: () => SW.renderLocations(box, [{ id: 1, name: p, address: p, city: p, state: p, postal_code: p, country: p, latitude: p, longitude: p }]),
       users: () => SW.renderUsers(box, [{ id: 1, username: p, email: p, role: 'viewer', disabled: true, mfa: true, created_at: p }, { id: 2, username: 'me', email: 'me@example.test', role: 'admin', disabled: false, mfa: false, created_at: 'x' }], 2),
       sites: () => SW.renderSites(box, [{ id: 1, name: p, base_url: p, last_status: p, last_sync_at: p, plugin_version: p, last_error: p }]),
-      gsc: () => SW.renderGsc(box, { configured: true, redirect_uri: p, connections: [{ id: 1, property_url: p, last_status: p, last_sync_at: p, rows_synced: 5, last_error: p }] }, { 1: [{ site_url: p, permission: p }] }),
+      gsc: () => SW.renderGsc(box, { configured: true, redirect_uri: p, accounts: [{ id: 1, label: p, status: p, error: p, properties: [{ site_url: p, permission: p }] }], links: [{ connection_id: 2, site_id: 5, account_id: 1, property_url: p, last_sync_at: p, last_status: p, last_error: p, rows_synced: 5 }] }, [{ id: 5, name: p, base_url: p }]),
       audit: () => SW.renderAudit(box, [{ id: 1, created_at: p, username: p, action: p, ip: p, detail: p }]),
       sitemap: () => SW.renderSitemapResult(box, { fetched: p, total_found: p, added: p, stopped_early: true, max_pages: p }, '/api/sitemap/generate-xml'),
     };
@@ -354,12 +354,32 @@ test('sites list: a Discourse or Piwigo button appears only on a site detected a
   box.replaceChildren(); SW.renderSites(box, [{ ...base, id: 1, name: 'A', platform: 'WordPress', discourse: false, piwigo: false }, { ...base, id: 2, name: 'B', platform: 'WordPress', sync_enabled: 1, discourse: false, piwigo: false }]); assert.deepEqual([...box.querySelectorAll('.list-item')].map(i => !!i.querySelector('[data-action="site-enable-plugin"]')), [true, false]); 
   const p = '<img src=x onerror=alert(1)>'; box.replaceChildren(); SW.renderSites(box, [{ ...base, id: 1, name: p, platform: p, discourse: true, piwigo: true }]); assert.equal(box.querySelectorAll('img').length, 0); assert.ok(box.textContent.includes(p));
 });
-test('Search Console panel: each connection can be tied to a site', () => {
+test('Search Console: every account is listed with how many properties it sees; each site has a row whose list holds the properties of ALL accounts, grouped by account; the current link is selected; Save and Import now act on the site', () => {
   const { SW, box } = load();
-  SW.renderGsc(box, { configured: true, redirect_uri: 'x', connections: [{ id: 9, property_url: 'sc-domain:shop.example', site_id: 5, last_status: 'ok', last_sync_at: null, rows_synced: 0, last_error: null }] }, {}, [{ id: 4, name: 'Blog' }, { id: 5, name: 'Shop' }]);
-  const sel = box.querySelector('select[data-change="gsc-site"]');
-  assert.ok(sel && sel.dataset.id === '9'); assert.equal(sel.value, '5');
-  assert.deepEqual([...sel.options].map(o => o.textContent), ['Not tied to a site', 'Blog', 'Shop']);
+  const state = { configured: true, redirect_uri: 'x', accounts: [{ id: 1, label: 'Personal', status: 'ok', error: null, properties: [{ site_url: 'sc-domain:blog.example', permission: 'siteOwner' }, { site_url: 'https://shop.example/', permission: 'siteFullUser' }] },
+    { id: 2, label: 'Work', status: 'ok', error: null, properties: [{ site_url: 'sc-domain:other.example', permission: 'siteOwner' }] }],
+    links: [{ connection_id: 9, site_id: 5, account_id: 2, property_url: 'sc-domain:other.example', last_sync_at: '2026-11-28 10:00:00', last_status: 'ok', last_error: null, rows_synced: 3 }] };
+  SW.renderGsc(box, state, [{ id: 4, name: 'Blog', base_url: 'https://blog.example' }, { id: 5, name: 'Shop', base_url: 'https://shop.example' }, { id: 6, name: 'Nothing', base_url: 'https://nothing.example' }]);
+  assert.match(box.textContent, /Personal.*2 properties visible/s); assert.match(box.textContent, /Work.*1 property visible/s);
+  assert.deepEqual([...box.querySelectorAll('[data-action="gsc-disconnect"]')].map(b => b.dataset.id), ['1', '2']); assert.ok(box.querySelector('[data-action="gsc-connect"]'));
+  const sel = id => box.querySelector('#gsc-link-' + id);
+  assert.deepEqual([...sel(4).options].map(o => o.value), ['', '1|sc-domain:blog.example', '1|https://shop.example/', '2|sc-domain:other.example']); assert.deepEqual([...sel(4).querySelectorAll('optgroup')].map(g => g.label), ['Personal', 'Work']);
+  assert.equal(sel(5).value, '2|sc-domain:other.example', 'the saved link wins over the address match'); assert.match(box.querySelectorAll('tbody tr')[1].textContent, /ok.*2026-11-28 10:00:00 UTC/s);
+  assert.equal(sel(4).value, '1|sc-domain:blog.example', 'an unlinked site is preselected with the property that matches its address'); assert.match(box.querySelectorAll('tbody tr')[0].textContent, /Suggested: it matches this site's address/);
+  assert.equal(sel(6).value, '', 'nothing matches: not linked'); assert.match(box.querySelectorAll('tbody tr')[2].textContent, /Not linked/);
+  assert.deepEqual([...box.querySelectorAll('tbody [data-action]')].map(b => [b.dataset.action, b.dataset.id]), [['gsc-link-save', '4'], ['gsc-link-save', '5'], ['gsc-sync', '9'], ['gsc-link-save', '6']]);
+  box.replaceChildren(); SW.renderGsc(box, { ...state, accounts: [{ id: 1, label: 'Old', status: 'reauth', error: 'Google access was revoked or expired; connect again.', properties: [] }], links: [] }, [{ id: 4, name: 'Blog', base_url: 'https://blog.example' }]);
+  assert.match(box.textContent, /needs sign-in again/); assert.match(box.querySelector('.alert-error').textContent, /revoked or expired/); assert.equal(box.querySelector('#gsc-link-4').options.length, 1, 'only "Not linked" while the account cannot be read');
+  box.replaceChildren(); SW.renderGsc(box, { configured: true, redirect_uri: 'x', accounts: [], links: [] }, [{ id: 4, name: 'Blog', base_url: 'https://blog.example' }]); assert.match(box.textContent, /No Google account connected yet/); assert.equal(box.querySelector('table'), null, 'no table without an account'); assert.match(box.querySelector('[data-action="gsc-connect"]').textContent, /Connect Google Search Console/);
+  box.replaceChildren(); SW.renderGsc(box, { configured: false, redirect_uri: 'https://h/api/gsc/callback', accounts: [], links: [] }, []); assert.match(box.textContent, /Not configured yet/); assert.equal(box.querySelector('[data-action="gsc-connect"]'), null);
+});
+test('Search Console: the property that matches the site is preselected (domain property first; www and non-www are one site)', () => {
+  const { SW, box } = load();
+  const mk = props => ({ configured: true, redirect_uri: 'x', accounts: [{ id: 1, label: 'A', status: 'ok', error: null, properties: props }], links: [] });
+  const props = [{ site_url: 'https://other.example/', permission: 'owner' }, { site_url: 'https://www.shop.example/', permission: 'owner' }, { site_url: 'sc-domain:shop.example', permission: 'owner' }];
+  SW.renderGsc(box, mk(props), [{ id: 5, name: 'Shop', base_url: 'https://www.shop.example' }]); assert.equal(box.querySelector('#gsc-link-5').value, '1|sc-domain:shop.example');
+  box.replaceChildren(); SW.renderGsc(box, mk(props.slice(0, 2)), [{ id: 5, name: 'Shop', base_url: 'https://shop.example' }]); assert.equal(box.querySelector('#gsc-link-5').value, '1|https://www.shop.example/');
+  box.replaceChildren(); SW.renderGsc(box, mk(props.slice(0, 1)), [{ id: 5, name: 'Shop', base_url: 'https://shop.example' }]); assert.equal(box.querySelector('#gsc-link-5').value, ''); assert.doesNotMatch(box.textContent, /Suggested/);
 });
 
 const watchItem = (o = {}) => Object.assign({ id: 3, site: 'Corner', url: 'https://w.example/', label: 'Home', interval_hours: 24, enabled: true, last_run_at: '2026-11-17 02:00:00',
@@ -830,6 +850,15 @@ test('analytics with All sites: a row per site (with a way to open that site), e
   box.replaceChildren(); SW.renderAnalytics(box, { keywords: [kw('LLP', 1, 'chile', 900)], summary: {}, range: { start: 'a', end: 'b' }, sites: [] }); assert.ok(!/By site/.test(box.textContent)); assert.match(box.textContent, /Top Keywords/); assert.ok(!/LLP/.test(box.textContent), 'no site tag when one site is chosen');
   const p = '<img src=x onerror=alert(1)>'; box.replaceChildren(); SW.renderAnalytics(box, { keywords: [kw(p, 1, p, 1)], summary: {}, range: { start: p, end: p }, sites: [{ project_id: 1, site: p, keywords: 1, impressions: 1, clicks: 1, avg_position: p }] }); assert.equal(box.querySelectorAll('img').length, 0); assert.ok(box.textContent.includes(p));
 });
+test('all-sites summary: a row per site with its numbers, a dash for no data, the site name picks that site; text only', () => {
+  const { SW, box } = load();
+  SW.renderSiteSummary(box, { title: 'Watchlist, by site', columns: ['Pages watched', 'Down now'], rows: [{ id: 4, name: 'Blog', cells: ['3', '1'] }, { id: 5, name: 'Shop', cells: [null, null] }, { id: 6, name: 'Zero', cells: ['0', ''] }] });
+  assert.equal(box.querySelector('h4').textContent, 'Watchlist, by site'); assert.deepEqual([...box.querySelectorAll('th')].map(h => h.textContent), ['Site', 'Pages watched', 'Down now']);
+  const rows = [...box.querySelectorAll('tbody tr')]; assert.equal(rows.length, 3); assert.equal(rows[0].querySelector('[data-pick-site]').dataset.pickSite, '4');
+  assert.deepEqual([...rows[0].querySelectorAll('td')].slice(1).map(c => c.textContent), ['3', '1']); assert.deepEqual([...rows[1].querySelectorAll('td')].slice(1).map(c => c.textContent), ['–', '–'], 'no data is a dash'); assert.deepEqual([...rows[2].querySelectorAll('td')].slice(1).map(c => c.textContent), ['0', '–'], 'a real zero stays 0');
+  box.replaceChildren(); SW.renderSiteSummary(box, { title: 'T', columns: ['A'], rows: [] }); assert.match(box.textContent, /No sites yet/); assert.equal(box.querySelector('table'), null);
+  const p = '<img src=x onerror=alert(1)>'; box.replaceChildren(); SW.renderSiteSummary(box, { title: p, columns: [p], rows: [{ id: 1, name: p, cells: [p] }] }); assert.equal(box.querySelectorAll('img').length, 0); assert.ok(box.textContent.includes(p));
+});
 test('audit history: the audit being viewed is marked (and says Viewing instead of offering View again); the rest still offer View', () => {
   const { SW, box } = load();
   const done = (id, site) => ({ id, site, base_url: 'https://' + site + '.example', status: 'done', pages: 5, error: null, created_at: '2026-11-28 10:00:00', by_severity: { high: 1, medium: 0, low: 0 }, new: null, fixed: null, avg_score: 80, position: null });
@@ -968,15 +997,4 @@ test('image changes: what changed on the site is listed with Undo only while it 
   assert.deepEqual([...rows[0].querySelectorAll('[data-action]')].map(b => [b.dataset.action, b.dataset.id]), [['media-undo', '1']]); assert.equal(rows[1].querySelector('[data-action]'), null); assert.match(rows[1].textContent, /undone/);
   box.replaceChildren(); SW.renderMediaChanges(box, { changes: [] }); assert.equal(box.textContent, '');
   for (const p of PAYLOADS) { box.replaceChildren(); SW.renderMediaChanges(box, { changes: [{ id: 1, image_url: p, old_alt: p, new_alt: p, old_title: p, new_title: p, applied_at: p, undone_at: null }] }); assertInert(box, p, 'media changes'); assert.ok(box.textContent.includes(p)); }
-});
-test('Search Console: the property that matches the site is preselected (domain property first)', () => {
-  const { SW, box } = load();
-  const state = { configured: true, redirect_uri: 'x', connections: [{ id: 9, property_url: null, site_id: 5, last_status: 'ok', last_sync_at: null, rows_synced: 0, last_error: null }] };
-  const props = { 9: [{ site_url: 'https://other.example/', permission: 'owner' }, { site_url: 'https://www.shop.example/', permission: 'owner' }, { site_url: 'sc-domain:shop.example', permission: 'owner' }] };
-  SW.renderGsc(box, state, props, [{ id: 5, name: 'Shop', base_url: 'https://www.shop.example' }]);
-  assert.equal(box.querySelector('#gsc-prop-9').value, 'sc-domain:shop.example'); assert.match(box.textContent, /matches Shop/);
-  box.replaceChildren(); SW.renderGsc(box, state, { 9: [{ site_url: 'https://other.example/', permission: 'owner' }, { site_url: 'https://www.shop.example/', permission: 'owner' }] }, [{ id: 5, name: 'Shop', base_url: 'https://shop.example' }]);
-  assert.equal(box.querySelector('#gsc-prop-9').value, 'https://www.shop.example/', 'www and non-www are the same site');
-  box.replaceChildren(); SW.renderGsc(box, state, { 9: [{ site_url: 'https://other.example/', permission: 'owner' }] }, [{ id: 5, name: 'Shop', base_url: 'https://shop.example' }]);
-  assert.equal(box.querySelector('#gsc-prop-9').value, 'https://other.example/'); assert.doesNotMatch(box.textContent, /Preselected/);
 });

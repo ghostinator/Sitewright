@@ -609,6 +609,14 @@
             tableOf(['Site', 'Result', 'Pages', 'Average score', 'Actions'], rows));
     }
 
+    /** The "All sites" table of a page: d = {title, columns:[...], rows:[{id,name,cells:[text|null]}]}. A dash is "no data for this site". Choosing a name picks that site. */
+    function renderSiteSummary(container, d) {
+        const rows = (d.rows || []).map(r => el('tr', {}, el('td', {}, el('button', { class: 'btn-link', text: r.name, attrs: { type: 'button' }, data: { pickSite: r.id } })),
+            ...(r.cells || []).map(c => el('td', { text: c === null || c === undefined || c === '' ? '–' : String(c) }))));
+        setContent(container, el('h4', { text: d.title }), muted('Every site at a glance. Choose a site in the header, or click its name, to work on just that one.'),
+            rows.length ? tableOf(['Site'].concat(d.columns || []), rows) : muted('No sites yet. Add one under Sites.'));
+    }
+
     const BULK_ACTIONS = [['audit', 'Site audit'], ['seo', 'SEO analysis of the home page'], ['profile', 'Read the site again (setup guide)'], ['expiry', 'Check certificate and domain'], ['sync', 'Sync (sites with the plugin)'], ['watch', 'Watch the home page'], ['connectors', 'Read the Discourse and Piwigo connections']];
     /** What a bulk run did: d = {label, queued, skipped:[{site,reason}], unknown}. */
     function renderBulkResult(container, d) {
@@ -743,36 +751,41 @@
         const hit = urls.find(u => u === 'sc-domain:' + host) || urls.find(u => { try { return new URL(u).hostname.toLowerCase().replace(/^www\./, '') === host; } catch (e) { return false; } });
         return hit || null;
     }
-    function renderGsc(container, state, properties, sites) {
-        const nodes = [];
+    /**
+     * Google Search Console. state = {configured, redirect_uri, accounts:[{id,label,status,error,properties:[{site_url,permission}]}], links:[{connection_id,site_id,account_id,property_url,last_sync_at,last_status,last_error,rows_synced}]};
+     * sites = [{id,name,base_url}]. Accounts are the Google sign-ins; each site is paired with a property of ANY of them in the table below.
+     */
+    function renderGsc(container, state, sites) {
+        const nodes = [], accounts = state.accounts || [], links = state.links || [];
         if (!state.configured) {
             nodes.push(el('div', { class: 'alert' }, 'Not configured yet. Create an OAuth client (type "Web application") in the Google Cloud console, add ', el('code', { text: state.redirect_uri || 'https://YOUR-HOST/api/gsc/callback' }),
-                ' as an authorized redirect URI, then store the client with ', el('code', { text: 'sudo sw-set-secrets google' }), '. The redirect happens in your browser, so the server does not need to be reachable from the internet.'));
+                ' as an authorized redirect URI, then enter the client under Settings, Integrations. The redirect happens in your browser, so the server does not need to be reachable from the internet.'));
         }
-        for (const c of state.connections) {
-            const props = properties && properties[c.id];
-            const row = [el('strong', { text: c.property_url || 'No property chosen' }), ' ', el('span', { class: 'badge', text: c.last_status }), el('br'),
-                el('small', { class: 'text-muted', text: 'last sync: ' + (c.last_sync_at || 'never') + (c.rows_synced ? ' | ' + c.rows_synced + ' rows' : '') })];
-            if (c.last_error) row.push(el('div', { class: 'alert alert-error', text: c.last_error }));
-            const actions = [smallButton(c.property_url ? 'Change property' : 'Choose property', 'gsc-properties', c.id)];
-            if (c.property_url) actions.push(smallButton('Sync now', 'gsc-sync', c.id));
-            actions.push(smallButton('Disconnect', 'gsc-disconnect', c.id, 'btn-danger'));
-            nodes.push(listItem(row, actions));
-            if (Array.isArray(sites)) {
-                const pick = el('select', { attrs: { id: 'gsc-site-' + c.id, 'aria-label': 'Site this Search Console data belongs to' }, data: { change: 'gsc-site', id: c.id } },
-                    el('option', { text: 'Not tied to a site', attrs: { value: '0' } }), ...sites.map(s => el('option', { text: s.name, attrs: { value: String(s.id) } })));
-                pick.value = String(c.site_id || 0);
-                nodes.push(el('div', { class: 'form-inline' }, el('label', { class: 'inline-label', text: 'Belongs to site', attrs: { for: 'gsc-site-' + c.id } }), pick));
-            }
-            if (props) {
-                const sel = el('select', { attrs: { id: 'gsc-prop-' + c.id, 'aria-label': 'Search Console property' } }, ...props.map(p => el('option', { text: p.site_url + ' (' + p.permission + ')', attrs: { value: p.site_url } })));
-                const guess = suggestGscProperty((sites || []).find(s => s.id === c.site_id), props);
-                if (guess) sel.value = guess;
-                nodes.push(el('div', { class: 'form-inline' }, sel, smallButton('Use this property', 'gsc-set-property', c.id, 'btn-primary')));
-                if (guess) nodes.push(el('small', { class: 'text-muted', text: 'Preselected because it matches ' + sites.find(s => s.id === c.site_id).name + '.' }));
-            }
+        nodes.push(el('h5', { text: 'Google accounts' }));
+        if (!accounts.length) nodes.push(muted('No Google account connected yet. Each Google account you add shows all the Search Console properties it can see below.'));
+        for (const a of accounts) {
+            const bad = a.error || a.status === 'reauth';
+            nodes.push(listItem([el('strong', { text: a.label }), ' ', el('span', { class: 'badge' + (bad ? ' badge-bad' : ' badge-ok'), text: bad ? 'needs sign-in again' : (a.properties || []).length + ' propert' + ((a.properties || []).length === 1 ? 'y' : 'ies') + ' visible' }),
+                a.error ? el('div', { class: 'alert alert-error', text: a.error }) : null], [smallButton('Remove account', 'gsc-disconnect', a.id, 'btn-danger')]));
         }
-        if (state.configured) nodes.push(el('p', {}, smallButton(state.connections.length ? 'Connect another Google account' : 'Connect Google Search Console', 'gsc-connect', 0, 'btn-primary')));
+        if (state.configured) nodes.push(el('p', {}, smallButton(accounts.length ? 'Add another Google account' : 'Connect Google Search Console', 'gsc-connect', 0, 'btn-primary'),
+            accounts.length ? el('small', { class: 'text-muted', text: ' A property you cannot see here belongs to a different Google account: add that account.' }) : null));
+        if (accounts.length && Array.isArray(sites) && sites.length) {
+            const linkOf = id => links.find(l => Number(l.site_id) === Number(id));
+            const rows = sites.map(site => {
+                const l = linkOf(site.id);
+                const sel = el('select', { attrs: { id: 'gsc-link-' + site.id, 'aria-label': 'Search Console property for ' + site.name } }, el('option', { text: 'Not linked', attrs: { value: '' } }),
+                    ...accounts.filter(a => (a.properties || []).length).map(a => el('optgroup', { attrs: { label: a.label } }, ...a.properties.map(pr => el('option', { text: pr.site_url + ' (' + pr.permission + ')', attrs: { value: a.id + '|' + pr.site_url } })))));
+                let suggested = false;
+                if (l) sel.value = l.account_id + '|' + l.property_url;
+                else for (const a of accounts) { const g = suggestGscProperty(site, a.properties || []); if (g) { sel.value = a.id + '|' + g; suggested = true; break; } }
+                const status = l ? [el('span', { class: 'badge' + (l.last_status === 'ok' ? ' badge-ok' : l.last_status === 'error' || l.last_status === 'reauth' ? ' badge-bad' : ''), text: l.last_status }), l.last_sync_at ? ' ' + l.last_sync_at + ' UTC' : ' not imported yet', l.last_error ? el('div', { class: 'text-muted break-all', text: l.last_error }) : null] : [muted('Not linked')];
+                return el('tr', {}, el('th', { text: site.name, attrs: { scope: 'row' } }), el('td', {}, sel, suggested ? el('br') : null, suggested ? el('small', { class: 'text-muted', text: 'Suggested: it matches this site\'s address. Press Save to use it.' }) : null),
+                    el('td', {}, ...status), el('td', { class: 'row-actions' }, smallButton('Save', 'gsc-link-save', site.id, 'btn-primary'), l ? ' ' : null, l ? smallButton('Import now', 'gsc-sync', l.connection_id) : null));
+            });
+            nodes.push(el('h5', { text: 'Link each site to its property' }), el('div', { class: 'table-wrap' }, el('table', { class: 'data-table' },
+                el('thead', {}, el('tr', {}, ...['Site', 'Search Console property', 'Import', ''].map(h => el('th', { text: h, attrs: { scope: 'col' } })))), el('tbody', {}, ...rows))));
+        }
         setContent(container, el('h4', { text: 'Google Search Console' }), ...nodes);
     }
 
@@ -991,7 +1004,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderPiwigoPhotos, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderSiteSummary, renderPiwigoPhotos, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -1119,6 +1132,17 @@
         return TITLES[rel] ? rel : 'dashboard';
     }
 
+    // With "All sites" chosen, each of these pages starts with a table of what it knows about every site (what the dashboard does for the whole app).
+    const SUMMARY_VIEWS = new Set(['seo-analysis', 'competitor', 'watchlist', 'site-audit', 'opportunities', 'local-seo', 'image-seo', 'sitemaps', '404-monitor', 'redirections', 'alerts']);
+    async function loadAllSitesSummary(view) {
+        const card = document.querySelector('#view-' + view + ' .card'); if (!card) return;
+        let box = document.getElementById('summary-' + view);
+        if (siteId > 0 || !SUMMARY_VIEWS.has(view)) { if (box) box.remove(); return; }
+        if (!box) { box = el('div', { class: 'all-sites-summary', attrs: { id: 'summary-' + view } }); const h = card.querySelector(':scope > h3'); card.insertBefore(box, h ? h.nextSibling : card.firstChild); }
+        try { renderSiteSummary(box, await apiRequest('GET', '/site-summary?page=' + encodeURIComponent(view))); }
+        catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: 'Could not load the all-sites summary: ' + e.message })); }
+    }
+
     function switchView(view, push) {
         if (!TITLES[view]) view = 'dashboard';
         document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === view));
@@ -1129,6 +1153,7 @@
         const loaders = { 'image-seo': () => { loadMediaFill(); }, dashboard: loadDashboard, watchlist: loadWatchlist, alerts: loadAlerts, 'site-audit': loadSiteAudits, opportunities: loadOpportunities, analytics: () => { loadAnalytics(); loadGsc(); }, 'content-ai': loadAiStatus, 'local-seo': loadLocations, '404-monitor': load404, redirections: loadRedirections, sitemaps: loadSitemaps, account: loadAccount, sites: loadSites, certificates: loadCertificates, users: loadUsers, audit: () => loadAudit(false), settings: loadSettings };
         syncExportLinks();
         if (loaders[view]) loaders[view]();
+        loadAllSitesSummary(view);
     }
 
     function showError(container, message) {
@@ -1200,11 +1225,10 @@
     const load404 = () => { syncExportLinks(); loadSuggestions(); return loadInto('404-logs', '/404-monitor/logs?per_page=100' + siteQuery('&'), render404Logs, '404 log'); };
     const loadRedirections = () => { syncExportLinks(); return loadInto('redirections-list', '/redirections' + siteQuery('?'), renderRedirections, 'redirect rules'); };
     const loadLocations = () => loadInto('locations-list', '/local-seo/locations', (box, locs) => { locationsById = {}; locs.forEach(l => { locationsById[l.id] = l; }); renderLocations(box, locs); }, 'locations');
-    const gscProps = {};
     async function loadGsc() {
         const box = document.getElementById('gsc-box');
         if (cfg.user && cfg.user.role !== 'admin') { setContent(box, muted('Ask an administrator to connect Google Search Console.')); return; }
-        try { renderGsc(box, await apiRequest('GET', '/gsc'), gscProps, siteList); } catch (e) { showError(box, 'Could not load Search Console: ' + e.message); }
+        try { renderGsc(box, await apiRequest('GET', '/gsc/accounts'), siteList); } catch (e) { showError(box, 'Could not load Search Console: ' + e.message); }
     }
     let psiOn = false;
     apiRequest('GET', '/pagespeed/status').then(s => { psiOn = !!s.enabled; }).catch(() => {});
@@ -1536,8 +1560,6 @@
         if (e.target.closest('#alert-outcome')) { loadAlerts(); return; }
         const sw = e.target.closest('#site-switch');
         if (sw) { setSite(sw.value, true); return; }
-        const gs = e.target.closest('[data-change="gsc-site"]');
-        if (gs) { try { await apiRequest('POST', '/gsc/' + encodeURIComponent(gs.dataset.id) + '/site', { site_id: Number(gs.value) || 0 }); showToast('Saved'); } catch (err) { showToast(err.message, 'error'); loadGsc(); } return; }
         const t = e.target.closest('[data-change="user-role"]');
         if (!t) return;
         try { await apiRequest('PATCH', '/users/' + encodeURIComponent(t.dataset.id), { role: t.value }); showToast('Role updated'); } catch (err) { showToast(err.message, 'error'); loadUsers(); }
@@ -1813,10 +1835,13 @@
         'delete-audit': async t => { if (confirm('Delete this audit and its results?')) { await apiRequest('DELETE', '/site-audits/' + encodeURIComponent(t.dataset.id)); showToast('Audit deleted');  viewedAudit = null; setContent(document.getElementById('audit-report'), null); loadSiteAudits(); } },
         'delete-site': async t => { if (confirm('Remove this site from Sitewright? Its rules and 404 entries are kept.')) { await apiRequest('DELETE', '/sites/' + encodeURIComponent(t.dataset.id)); showToast('Site removed'); loadSites(); loadSiteOptions(); } },
         'gsc-connect': async () => { const d = await apiRequest('POST', '/gsc/connect', {}); window.location.assign(d.url); },
-        'gsc-properties': async t => { gscProps[t.dataset.id] = await apiRequest('GET', '/gsc/' + encodeURIComponent(t.dataset.id) + '/properties'); loadGsc(); },
-        'gsc-set-property': async t => { const v = document.getElementById('gsc-prop-' + t.dataset.id).value; await apiRequest('POST', '/gsc/' + encodeURIComponent(t.dataset.id) + '/property', { site_url: v }); delete gscProps[t.dataset.id]; showToast('Property saved'); loadGsc(); },
+        'gsc-link-save': async t => {
+            const v = document.getElementById('gsc-link-' + t.dataset.id).value, [acc, ...rest] = v.split('|');
+            try { await apiRequest('POST', '/gsc/link', { site_id: Number(t.dataset.id), account_id: v ? Number(acc) : 0, property_url: v ? rest.join('|') : '' }); showToast(v ? 'Linked. Importing now: refresh in a minute.' : 'Link removed'); } catch (e) { showToast(e.message, 'error'); }
+            loadGsc(); setTimeout(loadAnalytics, 20000);
+        },
         'gsc-sync': async t => { await apiRequest('POST', '/gsc/' + encodeURIComponent(t.dataset.id) + '/sync', {}); showToast('Sync started; refresh in a minute'); },
-        'gsc-disconnect': async t => { if (confirm('Disconnect Google Search Console? Imported keyword data is kept.')) { await apiRequest('DELETE', '/gsc/' + encodeURIComponent(t.dataset.id)); showToast('Disconnected'); loadGsc(); } },
+        'gsc-disconnect': async t => { if (confirm('Remove this Google account? Its site links are removed too. Keyword data already imported is kept.')) { await apiRequest('DELETE', '/gsc/' + encodeURIComponent(t.dataset.id)); showToast('Disconnected'); loadGsc(); } },
         'settings-group': t => { settingsState.group = t.dataset.id; settingsState.q = ''; document.getElementById('settings-search').value = ''; drawSettings(); },
         'settings-replace-secret': t => { settingsState.replacing[t.dataset.key] = true; drawSettings(); const c = document.getElementById(settingId(t.dataset.key)); if (c) c.focus(); },
         'settings-reset': async t => { if (confirm('Reset this setting? It falls back to the config file or built-in default.')) { const d = await apiRequest('DELETE', '/settings/' + encodeURIComponent(t.dataset.key)); delete settingsState.edits[t.dataset.key]; showToast('Reset to the ' + d.fallback); await loadSettings(); } },

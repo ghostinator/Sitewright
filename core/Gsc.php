@@ -64,7 +64,8 @@ final class Gsc
         if (!is_string($refresh) || $refresh === '') { throw new GscException('Google did not return a refresh token. Remove Sitewright under your Google account\'s third-party access and connect again.'); }
         if (!str_contains((string)($tok['scope'] ?? self::SCOPE), 'webmasters')) { throw new GscException('The Search Console permission was not granted.'); }
         $db = Database::getInstance();
-        $id = (int)$db->insert('gsc_connections', ['user_id' => $userId, 'refresh_token_enc' => 'pending']);
+        $n = (int)$db->fetchOne('SELECT COUNT(*) n FROM `' . $db->t('gsc_connections') . '` WHERE account_id IS NULL')['n'] + 1;
+        $id = (int)$db->insert('gsc_connections', ['user_id' => $userId, 'refresh_token_enc' => 'pending', 'label' => 'Google account ' . $n]);
         $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt($refresh, 'gsc:' . $id)], ['id' => $id]);
         Audit::log('gsc_connected', $userId);
         return $id;
@@ -143,9 +144,74 @@ final class Gsc
         Audit::log('gsc_site_set', null, '', "connection $connId -> site $siteId");
     }
 
+    /**
+     * Every Google sign-in with all the Search Console properties it can see (read live from Google; a sign-in that cannot be read says why instead of hiding).
+     * @return list<array{id:int,label:string,created_at:string,status:string,error:?string,properties:list<array{site_url:string,permission:string}>}>
+     */
+    public static function accounts(): array
+    {
+        $db = Database::getInstance(); $out = [];
+        foreach ($db->fetchAll('SELECT id, label, created_at, last_status FROM `' . $db->t('gsc_connections') . '` WHERE account_id IS NULL ORDER BY id') as $a) {
+            $row = ['id' => (int)$a['id'], 'label' => $a['label'] !== '' ? (string)$a['label'] : 'Google account ' . $a['id'], 'created_at' => (string)$a['created_at'], 'status' => (string)$a['last_status'], 'error' => null, 'properties' => []];
+            try { $row['properties'] = self::properties((int)$a['id']); } catch (GscException $e) { $row['error'] = mb_substr($e->getMessage(), 0, 200); }
+            $out[] = $row;
+        }
+        return $out;
+    }
+
+    /** @return list<array<string,mixed>> the site links: one per site that has a property, with how its last import went */
+    public static function links(): array
+    {
+        $db = Database::getInstance();
+        return $db->fetchAll('SELECT id AS connection_id, site_id, COALESCE(account_id, id) AS account_id, property_url, last_sync_at, last_status, last_error, rows_synced FROM `' . $db->t('gsc_connections') . "` WHERE site_id > 0 AND property_url <> '' ORDER BY site_id, id");
+    }
+
+    /**
+     * Pair a site with one property of one Google account (replacing the site's previous pairing), or clear it with an empty property. The property must be one the account
+     * can really see. Each link keeps its own encrypted copy of the account's sign-in, so removing a link never affects another.
+     * @return int the connection id of the link (0 when cleared) @throws GscException
+     */
+    public static function link(int $siteId, int $accountId, string $propertyUrl): int
+    {
+        $db = Database::getInstance(); $t = $db->t('gsc_connections');
+        if (!$db->fetchOne('SELECT 1 x FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId])) { throw new GscException('Site not found'); }
+        $existing = $db->fetchAll("SELECT * FROM `$t` WHERE site_id = :s ORDER BY id", ['s' => $siteId]);
+        if ($propertyUrl === '') {
+            foreach ($existing as $c) { if ($c['account_id'] === null) { $db->update('gsc_connections', ['site_id' => 0, 'property_url' => '', 'last_status' => 'new', 'last_error' => null], ['id' => (int)$c['id']]); } else { $db->delete('gsc_connections', ['id' => (int)$c['id']]); } }
+            Audit::log('gsc_unlinked', null, '', "site $siteId");
+            return 0;
+        }
+        $root = self::connection($accountId);
+        if ($root['account_id'] !== null) { throw new GscException('That is not a Google account.'); }
+        if (!in_array($propertyUrl, array_column(self::properties($accountId), 'site_url'), true)) { throw new GscException('That property is not available to this Google account.'); }
+        $keep = null;
+        foreach ($existing as $c) {
+            if ($keep === null && ($c['account_id'] !== null || (int)$c['id'] === $accountId)) { $keep = $c; continue; }   // reuse this site's own link (or the account itself when it is the one)
+            if ($c['account_id'] === null) { $db->update('gsc_connections', ['site_id' => 0, 'property_url' => '', 'last_status' => 'new', 'last_error' => null], ['id' => (int)$c['id']]); } else { $db->delete('gsc_connections', ['id' => (int)$c['id']]); }
+        }
+        if ($keep === null) {
+            $id = (int)$db->insert('gsc_connections', ['user_id' => (int)$root['user_id'], 'account_id' => $accountId, 'refresh_token_enc' => 'pending', 'label' => '']);
+            $db->update('gsc_connections', ['refresh_token_enc' => self::copyToken($root, $id)], ['id' => $id]);
+        } else {
+            $id = (int)$keep['id'];
+            if ($keep['account_id'] !== null && (int)$keep['account_id'] !== $accountId) { $db->update('gsc_connections', ['account_id' => $accountId, 'refresh_token_enc' => self::copyToken($root, $id)], ['id' => $id]); }
+        }
+        $db->update('gsc_connections', ['site_id' => $siteId, 'property_url' => $propertyUrl, 'last_status' => 'new', 'last_error' => null], ['id' => $id]);
+        Audit::log('gsc_linked', null, '', "site $siteId -> $propertyUrl");
+        return $id;
+    }
+
+    /** The account's refresh token, encrypted again for another connection row (each row has its own encryption context). */
+    private static function copyToken(array $root, int $newId): string
+    {
+        try { return Crypto::encrypt(Crypto::decrypt((string)$root['refresh_token_enc'], 'gsc:' . $root['id']), 'gsc:' . $newId); }
+        catch (ConfigException) { throw new GscException('The stored token cannot be decrypted (app_key changed?); connect again.'); }
+    }
+
     public static function disconnect(int $connId): void
     {
         $conn = self::connection($connId);
+        if ($conn['account_id'] === null) { Database::getInstance()->delete('gsc_connections', ['account_id' => $connId]); }   // removing an account removes the links made from it
         try {   // best effort: tell Google to forget the grant
             SafeHttpClient::default()->request('POST', self::REVOKE, ['headers' => ['Content-Type: application/x-www-form-urlencoded'], 'body' => http_build_query(['token' => Crypto::decrypt((string)$conn['refresh_token_enc'], 'gsc:' . $connId)]), 'follow' => false, 'max_bytes' => 4096, 'timeout' => 10]);
         } catch (\Throwable) {

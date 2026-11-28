@@ -472,6 +472,19 @@ test('analytics: switching the site refreshes the keyword list for that site; Al
   await expect(page.locator('#analytics-dashboard')).toContainText('Corner Shop'); await expect(page.locator('#analytics-dashboard')).toContainText('Fixture Co');   // the site each keyword belongs to, and a row per site
 });
 
+test('all sites: each site-scoped page starts with a table of every site; choosing a site (header or a name in the table) removes it and shows that site\'s own page', async ({ page }) => {
+  await login(page, ADMIN);
+  for (const [view, title] of [['watchlist', 'Watchlist, by site'], ['site-audit', 'Site audits, by site'], ['seo-analysis', 'SEO analysis, by site'], ['404-monitor', 'Missing pages (404), by site'], ['redirections', 'Redirect rules, by site'], ['image-seo', 'Images, by site'], ['alerts', 'Alerts, by site']]) {
+    await page.goto('/' + view);
+    await expect(page.locator('#summary-' + view + ' h4')).toHaveText(title); await expect(page.locator('#summary-' + view)).toContainText('Corner Shop'); await expect(page.locator('#summary-' + view)).toContainText('Fixture Co');
+  }
+  await page.goto('/watchlist');
+  await page.locator('#summary-watchlist [data-pick-site]', { hasText: 'Corner Shop' }).click();
+  await expect(page.locator('#site-switch option:checked')).toHaveText('Corner Shop'); await expect(page.locator('#summary-watchlist')).toHaveCount(0);
+  await page.selectOption('#site-switch', { label: 'All sites' }); await expect(page.locator('#summary-watchlist h4')).toHaveText('Watchlist, by site');
+  await page.goto('/analytics'); await expect(page.locator('#summary-analytics')).toHaveCount(0);   // analytics has its own By site table
+});
+
 test('certificates: add a DNS account (shown untested, secret never shown again), a bad certificate name is refused, the account can be deleted', async ({ page }) => {
   await login(page, ADMIN);
   await page.goto('/certificates');

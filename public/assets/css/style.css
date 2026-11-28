@@ -147,6 +147,9 @@ body {
     margin-bottom: 24px;
 }
 
+.all-sites-summary { margin: 0 0 18px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+.all-sites-summary h4 { margin-bottom: 6px; }
+
 .data-table tr.row-selected td { background: #eef4ff; }
 
 .card h3 {
