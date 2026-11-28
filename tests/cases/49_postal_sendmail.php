@@ -11,6 +11,7 @@ $conf = function (?string $url = null, ?string $key = null, ?string $from = null
 $run = function (string $message, array $args = ['-t', '-i'], ?string $confFile = null) use ($script, $conf, $log, $tmp): array {
     @unlink($log); $p = proc_open(array_merge([PHP_BINARY, $script], $args), [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $tmp, ['POSTAL_SENDMAIL_CONF' => $confFile ?? $conf(), 'PATH' => (string)getenv('PATH')]);
     fwrite($pipes[0], $message); fclose($pipes[0]); stream_get_contents($pipes[1]); $err = stream_get_contents($pipes[2]); $code = proc_close($p);
+    if ($code === 0 && $err !== '') { throw new RuntimeException('a successful run must be silent, but wrote to stderr: ' . $err); }   // a PHP warning (a bad regex, say) would otherwise pass unnoticed
     $line = is_file($log) ? trim((string)file_get_contents($log)) : ''; $req = $line === '' ? null : json_decode(explode("\n", $line)[0], true);
     if ($req) { $req['raw'] = base64_decode((string)($req['body']['data'] ?? '')); }
     return ['code' => $code, 'err' => $err, 'req' => $req];
@@ -149,4 +150,18 @@ test('a message that needs both rewrites gets ONE note (in the text part and the
     ok(str_contains($raw, "Content-Type: text/plain\r\n\r\nOriginal From: Art <webmaster@art.other.example>\r\n(re-addressed to noreply@postal.example.org so it is delivered and passes DMARC; update the sending system, or Postal, to stop this)\r\nOriginal recipient: webmaster@ours.example\r\n(redirected to boss@elsewhere.example because it is system mail; this server cannot deliver to that address)\r\n\r\nPLAIN"), $raw);
     ok(preg_match('#<body><p style="[^"]*">Original From: Art &lt;webmaster@art.other.example&gt;<br>\(re-addressed[^<]*<br>Original recipient: webmaster@ours.example<br>\(redirected to boss@elsewhere.example[^<]*</p>HTML</body>#', $raw) === 1, $raw);
     eq(substr_count($raw, 'Original recipient:'), 2, 'once in each readable part, nowhere else'); ok(str_contains($raw, 'X-Original-From:') && str_contains($raw, 'X-Original-To: webmaster@ours.example'));
+});
+
+test('display names with backslashes, quotes and angle brackets are cleaned (no PHP warnings, one From header); an empty or odd From is handled', function () use ($run, $withFrom, $SAFE, $parts) {
+    $cases = [
+        ['"Back\\\\slash \\"quoted\\" Name" <a@other.example>', 'Backslash quoted Name'],
+        ['Plain Name <a@other.example>', 'Plain Name'],
+        ['"Semi;colon, Comma" <a@other.example>', 'Semi;colon, Comma'],
+        ['a@other.example', 'other.example'],
+        ['"<b>Bold</b>" <a@other.example>', 'bBold/b'],
+    ];
+    foreach ($cases as [$from, $want]) {
+        $r = $run("From: $from\r\nTo: me@example.org\r\nSubject: s\r\n\r\nx", ['-t'], $withFrom()); eq($r['code'], 0, $r['err'] . " | $from"); [$head] = $parts($r['req']['raw']);
+        eq(preg_match_all('/^From:/mi', $head), 1, $from); ok(str_contains($head, 'From: "' . $want . '" <' . $SAFE . '>'), "$from -> " . $head);
+    }
 });

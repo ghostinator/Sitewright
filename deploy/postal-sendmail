@@ -154,8 +154,8 @@ if ($safe !== '') {
         $decoded = function_exists('iconv_mime_decode') ? (string)@iconv_mime_decode(trim($hdr['from']), ICONV_MIME_DECODE_CONTINUE_ON_ERROR, 'UTF-8') : trim($hdr['from']);
         $origText = $ascii(trim($decoded) !== '' ? trim($decoded) : '(none)');
         $name = '';
-        if (preg_match('/^\s*"((?:\\.|[^"\\])*)"\s*</', $decoded, $m)) { $name = stripslashes($m[1]); } elseif (preg_match('/^\s*([^<"]+?)\s*</', $decoded, $m)) { $name = $m[1]; }
-        $name = trim(preg_replace('/["\\<>]/', '', $ascii($name, 60)) ?? '');
+        if (preg_match('/^\s*"((?:\\\\.|[^"\\\\])*)"\s*</', $decoded, $m)) { $name = stripslashes($m[1]); } elseif (preg_match('/^\s*([^<"]+?)\s*</', $decoded, $m)) { $name = $m[1]; }
+        $name = trim(preg_replace('/["\\\\<>]/', '', $ascii($name, 60)) ?? '');
         if ($name === '' || filter_var($name, FILTER_VALIDATE_EMAIL) !== false) { $name = $origAddr !== null ? substr($origAddr, strrpos($origAddr, '@') + 1) : 'Website'; }
         $sendHead = preg_replace('/^From\s*:[^\r\n]*(\r?\n[ \t]+[^\r\n]*)*\r?\n?/im', '', $sendHead . "\r\n") ?? $sendHead;
         $sendHead = rtrim($sendHead, "\r\n") . $nl . 'From: "' . $name . '" <' . $safe . '>' . $nl . 'X-Original-From: ' . $origText;
