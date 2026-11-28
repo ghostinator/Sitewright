@@ -174,7 +174,7 @@ final class Piwigo
         $n = strtolower(trim((string)$name));
         if ($n === '') { return true; }
         $stem = strtolower(preg_replace('/\.[A-Za-z0-9]{2,5}$/', '', trim((string)$file)) ?? '');
-        return ($stem !== '' && $n === $stem) || preg_match('/^(img|dsc[nf]?|pxl|photo|image|scan|dji|gopr|mvi|p)[-_ ]?[0-9][0-9_ -]*$/i', $n) === 1 || preg_match('/^screen ?shot\\b/i', $n) === 1;
+        return ($stem !== '' && $n === $stem) || preg_match('/^(img|dsc[nf]?|pxl|photo|image|scan|dji|gopr|mvi|p)[-_ ]?[0-9][0-9_ -]*$/i', $n) === 1 || preg_match('/^screen ?shot\\b/i', $n) === 1 || preg_match('/^\\d{8}[-_ ]?\\d{6}\\b[a-z0-9 _-]*$/i', $n) === 1;   // 20220919 133848 HDR: a phone's timestamp
     }
 
     /** Job: payload {site_id}. Lists the gallery's photos and records which lack a real title, a description or tags. */
