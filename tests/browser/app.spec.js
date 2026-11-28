@@ -485,6 +485,18 @@ test('all sites: each site-scoped page starts with a table of every site; choosi
   await page.goto('/analytics'); await expect(page.locator('#summary-analytics')).toHaveCount(0);   // analytics has its own By site table
 });
 
+test('traffic: the page is in the menu and loads; with no account it says how to connect one; a token of the wrong shape is refused in plain words and the token box is a password box', async ({ page }) => {
+  await login(page, ADMIN);
+  await expect(page.locator('.nav-item[data-view=traffic]')).toBeVisible();
+  await page.goto('/traffic'); await expect(page.locator('#page-title')).toHaveText('Traffic');
+  await expect(page.locator('#traffic-view')).toContainText('No traffic source is connected yet'); await expect(page.locator('#traffic-sources')).toContainText('Zone: Analytics: Read');
+  expect(await page.locator('#traffic-token').getAttribute('type')).toBe('password');
+  await page.fill('#traffic-name', 'Test'); await page.fill('#traffic-token', 'short'); await page.click('#traffic-add-form button[type=submit]');
+  await expect(page.locator('#toast')).toContainText('does not look like a Cloudflare API token'); await expect(page.locator('#traffic-token')).toHaveValue('short');
+  await page.selectOption('#site-switch', { label: 'Corner Shop' }); await expect(page.locator('#traffic-view')).toContainText('not linked to a Cloudflare zone yet'); await page.selectOption('#site-switch', { label: 'All sites' });
+  await signOut(page); await login(page, VIEW); await page.goto('/traffic'); await expect(page.locator('#traffic-view')).toContainText('Ask an administrator'); await expect(page.locator('#traffic-sources')).toHaveCount(0);
+});
+
 test('certificates: add a DNS account (shown untested, secret never shown again), a bad certificate name is refused, the account can be deleted', async ({ page }) => {
   await login(page, ADMIN);
   await page.goto('/certificates');

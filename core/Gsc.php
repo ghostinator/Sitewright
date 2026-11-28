@@ -38,7 +38,8 @@ final class Gsc
         $g = (array)Config::get('google');
         return self::AUTH . '?' . http_build_query([
             'client_id' => $g['client_id'], 'redirect_uri' => $g['redirect_uri'], 'response_type' => 'code', 'scope' => self::SCOPE,
-            'access_type' => 'offline', 'prompt' => 'consent', 'include_granted_scopes' => 'false', 'state' => $state,
+            'access_type' => 'offline', 'prompt' => 'select_account consent',   // always offer the account chooser: with several Google accounts, the browser's current one must not be reused by mistake
+             'include_granted_scopes' => 'false', 'state' => $state,
             'code_challenge' => self::b64url(hash('sha256', $verifier, true)), 'code_challenge_method' => 'S256',
         ], '', '&', PHP_QUERY_RFC3986);
     }
@@ -146,7 +147,7 @@ final class Gsc
 
     /**
      * Every Google sign-in with all the Search Console properties it can see (read live from Google; a sign-in that cannot be read says why instead of hiding).
-     * @return list<array{id:int,label:string,created_at:string,status:string,error:?string,properties:list<array{site_url:string,permission:string}>}>
+     * @return list<array{id:int,label:string,created_at:string,status:string,error:?string,properties:list<array{site_url:string,permission:string}>,same_as?:string}> (same_as: the label of an earlier account that sees exactly the same properties)
      */
     public static function accounts(): array
     {
@@ -154,9 +155,13 @@ final class Gsc
         foreach ($db->fetchAll('SELECT id, label, created_at, last_status FROM `' . $db->t('gsc_connections') . '` WHERE account_id IS NULL ORDER BY id') as $a) {
             $row = ['id' => (int)$a['id'], 'label' => $a['label'] !== '' ? (string)$a['label'] : 'Google account ' . $a['id'], 'created_at' => (string)$a['created_at'], 'status' => (string)$a['last_status'], 'error' => null, 'properties' => []];
             try { $row['properties'] = self::properties((int)$a['id']); } catch (GscException $e) { $row['error'] = mb_substr($e->getMessage(), 0, 200); }
+            // two sign-ins that see exactly the same properties are almost certainly the same Google account added twice
+            $sig = $row['properties'] ? implode('|', array_column($row['properties'], 'site_url')) : '';
+            if ($sig !== '') { $sig = md5(implode('|', (function (array $u): array { sort($u); return $u; })(array_column($row['properties'], 'site_url')))); foreach ($out as $o) { if (($o['_sig'] ?? '') === $sig) { $row['same_as'] = $o['label']; break; } } }
+            $row['_sig'] = $sig;
             $out[] = $row;
         }
-        return $out;
+        return array_map(static function (array $r): array { unset($r['_sig']); return $r; }, $out);
     }
 
     /** @return list<array<string,mixed>> the site links: one per site that has a property, with how its last import went */

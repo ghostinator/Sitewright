@@ -617,6 +617,78 @@
             rows.length ? tableOf(['Site'].concat(d.columns || []), rows) : muted('No sites yet. Add one under Sites.'));
     }
 
+    const pctChange = (cur, prev) => cur === null || cur === undefined || prev === null || prev === undefined ? null : Number(prev) === 0 ? (Number(cur) === 0 ? 0 : null) : Math.round((Number(cur) - Number(prev)) / Number(prev) * 100);
+    const changeText = c => c === null ? 'no comparison yet' : c === 0 ? 'no change' : (c > 0 ? '+' : '') + c + '%';
+    /** A small line chart scaled to its own range (sparkline() assumes scores from 0 to 100). */
+    function trendSvg(values, label) {
+        const v = (values || []).map(Number).filter(Number.isFinite); if (v.length < 2) return null;
+        const W = 280, H = 56, min = Math.min(...v), max = Math.max(...v), span = max - min || 1, step = W / (v.length - 1);
+        const svg = document.createElementNS(SVG_NS, 'svg');
+        for (const [k, val] of Object.entries({ class: 'trend', viewBox: '0 0 ' + W + ' ' + H, width: W, height: H, role: 'img', 'aria-label': label + ': ' + v.join(', ') })) svg.setAttribute(k, String(val));
+        const line = document.createElementNS(SVG_NS, 'polyline');
+        line.setAttribute('points', v.map((x, i) => (i * step).toFixed(1) + ',' + (H - 3 - ((x - min) / span) * (H - 6)).toFixed(1)).join(' '));
+        svg.append(line); return svg;
+    }
+    /**
+     * The Traffic page. All sites: d = {sites:[{id,name,linked,status,last_sync_at,requests,visits,prev_requests,prev_visits}], has_sources}. One site: d = {site_id, sources:[{label,account,zone,host,last_sync_at,status,error,note,since,
+     * days:[[day,requests,visits]], last7:{requests,visits}, prev7:{..}|null, paths:[[path,n]], referrers:[[host,n]]}]}. A dash is "nothing to compare or show", never a made-up zero.
+     */
+    function renderTraffic(container, d, canAdmin) {
+        const num = v => v === null || v === undefined ? '–' : fmtInt(v);
+        if (Array.isArray(d.sites)) {
+            if (!d.has_sources) return setContent(container, muted('No traffic source is connected yet.' + (canAdmin ? ' Add your Cloudflare account under Traffic sources below.' : ' Ask an administrator to connect one.')));
+            const rows = d.sites.map(s => el('tr', {}, el('td', {}, el('button', { class: 'btn-link', text: s.name, attrs: { type: 'button' }, data: { pickSite: s.id } })),
+                ...(s.linked ? [el('td', { text: num(s.visits) }), el('td', { text: changeText(pctChange(s.visits, s.prev_visits)) }), el('td', { text: num(s.requests) }), el('td', { text: changeText(pctChange(s.requests, s.prev_requests)) }),
+                    el('td', {}, s.status === 'error' ? el('span', { class: 'badge badge-bad', text: 'could not read' }) : s.last_sync_at ? el('span', { text: s.last_sync_at + ' UTC' }) : el('span', { class: 'badge', text: 'waiting for the first read' }))]
+                    : [el('td', { class: 'text-muted', text: 'Not linked to a Cloudflare zone', attrs: { colspan: '5' } })])));
+            return setContent(container, el('h4', { text: 'All sites: the last 7 days' }), tableOf(['Site', 'Visits', 'vs the week before', 'Requests', 'vs the week before', 'Last read'], rows),
+                muted('Visits are Cloudflare\'s count of page visits; requests count everything browsers asked for (pages, images, files). Both include bots and are sampled estimates.'));
+        }
+        if (!(d.sources || []).length) return setContent(container, muted('This site is not linked to a Cloudflare zone yet.' + (canAdmin ? ' Link it under Traffic sources below.' : '')));
+        const nodes = [];
+        for (const s of d.sources) {
+            nodes.push(el('h4', { text: s.label + ': ' + s.host }), muted('Account "' + s.account + '", zone ' + s.zone + '. Cloudflare edge requests, bots included.'));
+            if (s.status === 'error' && s.error) nodes.push(el('div', { class: 'alert alert-error', text: s.error }));
+            if (s.note) nodes.push(el('div', { class: 'alert alert-warn', text: s.note }));
+            if (!s.days.length) { nodes.push(muted(s.last_sync_at ? 'No traffic recorded yet.' : 'Reading the first numbers now. This takes a minute or two.')); continue; }
+            const stat = (label, cur, prev) => el('p', {}, el('strong', { text: label + ': ' + num(cur) }), ' ', el('span', { class: 'text-muted', text: changeText(pctChange(cur, prev)) + ' (the 7 days before)' }));
+            nodes.push(stat('Visits, last 7 days', s.last7.visits, s.prev7 ? s.prev7.visits : null), stat('Requests, last 7 days', s.last7.requests, s.prev7 ? s.prev7.requests : null),
+                el('div', {}, trendSvg(s.days.map(x => x[1]), 'Requests per day'), el('br'), el('small', { class: 'text-muted', text: 'Requests per day, ' + s.days[0][0] + ' to ' + s.days[s.days.length - 1][0] + (s.since && s.since > s.days[0][0] ? '' : '') })));
+            if (s.paths.length) nodes.push(el('h5', { text: 'Top pages (28 days)' }), tableOf(['Page', 'Requests'], s.paths.map(([p, n]) => el('tr', {}, el('td', { class: 'break-all', text: p }), el('td', { text: fmtInt(n) })))));
+            if (s.referrers.length) nodes.push(el('h5', { text: 'Where visitors came from (28 days)' }), tableOf(['Referrer', 'Requests'], s.referrers.map(([h, n]) => el('tr', {}, el('td', { class: 'break-all', text: h }), el('td', { text: fmtInt(n) })))));
+            nodes.push(el('small', { class: 'text-muted', text: 'Last read ' + (s.last_sync_at || 'never') + ' UTC. Kept by Sitewright since ' + (s.since || '–') + '.' }));
+        }
+        setContent(container, ...nodes);
+    }
+    /** The accounts that traffic is read from: state = {sources:[{id,name,check_ok,check_msg,zones:[{id,name}],zones_error}], links:[{site_id,source_id,zone_id,zone_name,last_status,last_sync_at,last_error,note}]}. The token is only ever typed here. */
+    function renderTrafficSources(container, state, sites) {
+        const nodes = [], sources = state.sources || [], links = state.links || [];
+        if (!sources.length) nodes.push(muted('No account connected yet. Create a read-only API token in Cloudflare (My Profile, API Tokens, Custom token) with two permissions, Zone: Zone: Read and Zone: Analytics: Read, and paste it below. It is stored encrypted and never shown again.'));
+        for (const s of sources) {
+            const bad = s.check_ok === false || s.zones_error;
+            nodes.push(listItem([el('strong', { text: s.name }), ' ', el('span', { class: 'badge' + (bad ? ' badge-bad' : s.check_ok ? ' badge-ok' : ''), text: bad ? 'problem' : s.check_ok ? 'working' : 'not checked' }), el('br'), el('small', { class: 'text-muted', text: s.check_msg || '' }),
+                s.zones_error ? el('div', { class: 'alert alert-error', text: s.zones_error }) : null], [smallButton('Test', 'traffic-test', s.id), smallButton('Remove', 'traffic-remove', s.id, 'btn-danger')]));
+            if (!s.zones_error && Array.isArray(sites) && sites.length) {
+                const rows = sites.map(site => {
+                    const l = links.find(x => Number(x.site_id) === Number(site.id) && Number(x.source_id) === Number(s.id));
+                    const sel = el('select', { attrs: { id: 'traffic-zone-' + s.id + '-' + site.id, 'aria-label': 'Cloudflare zone for ' + site.name } }, el('option', { text: 'Not linked', attrs: { value: '' } }), ...(s.zones || []).map(z => el('option', { text: z.name, attrs: { value: z.id } })));
+                    sel.value = l ? l.zone_id : '';
+                    const save = el('button', { class: 'btn btn-sm btn-primary', text: 'Save', attrs: { type: 'button' }, data: { action: 'traffic-link-save', id: site.id, source: s.id } });
+                    return el('tr', {}, el('th', { text: site.name, attrs: { scope: 'row' } }), el('td', {}, sel), el('td', {}, l ? [el('span', { class: 'badge' + (l.last_status === 'ok' ? ' badge-ok' : l.last_status === 'error' ? ' badge-bad' : ''), text: l.last_status }), l.last_error ? el('div', { class: 'text-muted break-all', text: l.last_error }) : null] : muted('Not linked')), el('td', {}, save));
+                });
+                nodes.push(el('div', { class: 'table-wrap' }, el('table', { class: 'data-table' }, el('thead', {}, el('tr', {}, ...['Site', 'Cloudflare zone', 'Reading', ''].map(h => el('th', { text: h, attrs: { scope: 'col' } })))), el('tbody', {}, ...rows))));
+            }
+        }
+        const form = el('form', { class: 'form', attrs: { id: 'traffic-add-form', autocomplete: 'off' } },
+            el('div', { class: 'form-row' }, el('label', { text: 'Name ', attrs: { for: 'traffic-name' } }, el('input', { attrs: { id: 'traffic-name', required: 'required', maxlength: '100', placeholder: 'Main Cloudflare' } })),
+                el('label', { text: 'API token ', attrs: { for: 'traffic-token' } }, el('input', { attrs: { id: 'traffic-token', type: 'password', required: 'required', maxlength: '100', autocomplete: 'new-password' } }))),
+            muted('Sites are matched to the zone their address belongs to; you can change that above afterwards.'), el('button', { class: 'btn btn-primary', text: 'Connect Cloudflare', attrs: { type: 'submit' } }));
+        nodes.push(el('details', {}, el('summary', { text: sources.length ? 'Add another Cloudflare account' : 'Connect Cloudflare' }), form));
+        if (!sources.length) nodes[nodes.length - 1].setAttribute('open', 'open');
+        if (sources.length) nodes.push(el('p', {}, smallButton('Read all sites now', 'traffic-sync', 0, 'btn-primary')));
+        setContent(container, ...nodes);
+    }
+
     const BULK_ACTIONS = [['audit', 'Site audit'], ['seo', 'SEO analysis of the home page'], ['profile', 'Read the site again (setup guide)'], ['expiry', 'Check certificate and domain'], ['sync', 'Sync (sites with the plugin)'], ['watch', 'Watch the home page'], ['connectors', 'Read the Discourse and Piwigo connections']];
     /** What a bulk run did: d = {label, queued, skipped:[{site,reason}], unknown}. */
     function renderBulkResult(container, d) {
@@ -766,7 +838,8 @@
         for (const a of accounts) {
             const bad = a.error || a.status === 'reauth';
             nodes.push(listItem([el('strong', { text: a.label }), ' ', el('span', { class: 'badge' + (bad ? ' badge-bad' : ' badge-ok'), text: bad ? 'needs sign-in again' : (a.properties || []).length + ' propert' + ((a.properties || []).length === 1 ? 'y' : 'ies') + ' visible' }),
-                a.error ? el('div', { class: 'alert alert-error', text: a.error }) : null], [smallButton('Remove account', 'gsc-disconnect', a.id, 'btn-danger')]));
+                a.error ? el('div', { class: 'alert alert-error', text: a.error }) : null,
+                a.same_as ? el('div', { class: 'alert alert-warn', text: 'This sees exactly the same properties as "' + a.same_as + '", so it is probably the same Google account added twice. Remove one of them, then add the other account (Google will ask which account to use).' }) : null], [smallButton('Remove account', 'gsc-disconnect', a.id, 'btn-danger')]));
         }
         if (state.configured) nodes.push(el('p', {}, smallButton(accounts.length ? 'Add another Google account' : 'Connect Google Search Console', 'gsc-connect', 0, 'btn-primary'),
             accounts.length ? el('small', { class: 'text-muted', text: ' A property you cannot see here belongs to a different Google account: add that account.' }) : null));
@@ -1004,7 +1077,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderSiteSummary, renderPiwigoPhotos, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -1122,7 +1195,7 @@
 
     // ------------------------------------------------------------------ navigation
 
-    const TITLES = { dashboard: 'Dashboard', 'seo-analysis': 'SEO Analysis', competitor: 'Competitor Analysis', watchlist: 'Watchlist', alerts: 'Alerts', 'site-audit': 'Site Audit', opportunities: 'Search Opportunities', analytics: 'Analytics', 'content-ai': 'Content AI',
+    const TITLES = { dashboard: 'Dashboard', 'seo-analysis': 'SEO Analysis', competitor: 'Competitor Analysis', watchlist: 'Watchlist', alerts: 'Alerts', 'site-audit': 'Site Audit', opportunities: 'Search Opportunities', analytics: 'Analytics', traffic: 'Traffic', 'content-ai': 'Content AI',
         'local-seo': 'Local SEO', 'image-seo': 'Image SEO', sitemaps: 'Sitemaps', '404-monitor': '404 Log', redirections: 'Redirect Rules',
         account: 'My Account', sites: 'Sites', certificates: 'Certificates', users: 'Users', audit: 'Audit Log', settings: 'Settings' };
     const viewUrl = v => BASE + (v === 'dashboard' ? '/' : '/' + v);
@@ -1150,7 +1223,7 @@
         document.getElementById('page-title').textContent = TITLES[view];
         document.title = 'Sitewright - ' + TITLES[view];
         if (push) history.pushState({ view }, '', viewUrl(view));
-        const loaders = { 'image-seo': () => { loadMediaFill(); }, dashboard: loadDashboard, watchlist: loadWatchlist, alerts: loadAlerts, 'site-audit': loadSiteAudits, opportunities: loadOpportunities, analytics: () => { loadAnalytics(); loadGsc(); }, 'content-ai': loadAiStatus, 'local-seo': loadLocations, '404-monitor': load404, redirections: loadRedirections, sitemaps: loadSitemaps, account: loadAccount, sites: loadSites, certificates: loadCertificates, users: loadUsers, audit: () => loadAudit(false), settings: loadSettings };
+        const loaders = { 'image-seo': () => { loadMediaFill(); }, dashboard: loadDashboard, watchlist: loadWatchlist, alerts: loadAlerts, 'site-audit': loadSiteAudits, opportunities: loadOpportunities, analytics: () => { loadAnalytics(); loadGsc(); }, traffic: () => { loadTraffic(); loadTrafficSources(); }, 'content-ai': loadAiStatus, 'local-seo': loadLocations, '404-monitor': load404, redirections: loadRedirections, sitemaps: loadSitemaps, account: loadAccount, sites: loadSites, certificates: loadCertificates, users: loadUsers, audit: () => loadAudit(false), settings: loadSettings };
         syncExportLinks();
         if (loaders[view]) loaders[view]();
         loadAllSitesSummary(view);
@@ -1259,6 +1332,14 @@
             if (d.audits.some(a => a.status === 'queued' || a.status === 'running') && viewFromLocation() === 'site-audit') auditPoll = setTimeout(loadSiteAudits, 4000);
         } catch (e) { showError(box, 'Could not load audits: ' + e.message); }
     }
+    const loadTraffic = async () => {
+        const box = document.getElementById('traffic-view'); if (!box) return;
+        try { renderTraffic(box, await apiRequest('GET', '/traffic' + (siteId > 0 ? '?site_id=' + siteId : '')), isAdmin()); } catch (e) { showError(box, 'Could not load traffic: ' + e.message); }
+    };
+    const loadTrafficSources = async () => {
+        const box = document.getElementById('traffic-sources'); if (!box || !isAdmin()) return;
+        try { renderTrafficSources(box, await apiRequest('GET', '/traffic/sources'), siteList); } catch (e) { showError(box, 'Could not load the accounts: ' + e.message); }
+    };
     let piwigoSiteId = null;
     const piwigoPhotos = { issue: 'any', offset: 0, limit: 50 };
     const loadPiwigoPhotos = async () => {
@@ -1394,6 +1475,13 @@
     let lastGenerated = '';
 
     const submitHandlers = {
+        'traffic-add-form': async form => {
+            try {
+                const d = await apiRequest('POST', '/traffic/sources', { name: form.querySelector('#traffic-name').value.trim(), token: form.querySelector('#traffic-token').value.trim() });
+                form.querySelector('#traffic-token').value = ''; showToast(d.linked + ' site' + (d.linked === 1 ? '' : 's') + ' matched a zone and are being read now');
+                loadTrafficSources(); setTimeout(loadTraffic, 15000);
+            } catch (e) { showToast(e.message, 'error'); }   // what was typed stays, so a typo can be fixed
+        },
         'piwigo-form': async form => {
             const box = document.getElementById('piwigo-panel'), id = form.dataset.id;
             try {
@@ -1658,6 +1746,14 @@
         catch (e) { showToast(e.message, 'error'); }
     };
     const clickActions = {
+        'traffic-test': async t => { try { const r = await apiRequest('POST', '/traffic/sources/' + encodeURIComponent(t.dataset.id) + '/test', {}); showToast(r.message, r.ok ? undefined : 'error'); } catch (e) { showToast(e.message, 'error'); } loadTrafficSources(); },
+        'traffic-remove': async t => { if (!confirm('Remove this Cloudflare account? The numbers already kept stay; no new ones are read.')) return; await apiRequest('DELETE', '/traffic/sources/' + encodeURIComponent(t.dataset.id)); showToast('Removed'); loadTrafficSources(); loadTraffic(); },
+        'traffic-link-save': async t => {
+            const z = document.getElementById('traffic-zone-' + t.dataset.source + '-' + t.dataset.id).value;
+            try { await apiRequest('POST', '/traffic/link', { site_id: Number(t.dataset.id), source_id: Number(t.dataset.source), zone_id: z }); showToast(z ? 'Linked. Reading its traffic now.' : 'Link removed'); } catch (e) { showToast(e.message, 'error'); }
+            loadTrafficSources(); setTimeout(loadTraffic, 15000);
+        },
+        'traffic-sync': async () => { try { const r = await apiRequest('POST', '/traffic/sync', {}); showToast(r.queued + ' read' + (r.queued === 1 ? '' : 's') + ' queued'); } catch (e) { showToast(e.message, 'error'); } setTimeout(loadTraffic, 20000); },
         'sites-bulk': () => runBulk(false),
         'sites-bulk-all': () => runBulk(true),
         'audit-all': async () => {

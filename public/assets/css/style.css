@@ -147,6 +147,8 @@ body {
     margin-bottom: 24px;
 }
 
+.trend { display: block; } .trend polyline { fill: none; stroke: var(--primary-color); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+
 .all-sites-summary { margin: 0 0 18px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
 .all-sites-summary h4 { margin-bottom: 6px; }
 

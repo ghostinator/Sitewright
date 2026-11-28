@@ -37,6 +37,7 @@ final class Config
             'watch' => ['max_items' => 100, 'max_per_tick' => 5, 'score_drop' => 10, 'down_after' => 2, 'retry_minutes' => 15, 'retention_days' => 365],
             'pagespeed' => ['enabled' => false, 'api_key' => '', 'strategy' => 'mobile', 'watch_days' => 7],
             'search' => ['min_impressions' => 100, 'striking_from' => 8, 'striking_to' => 20],
+            'traffic' => ['sync_minutes' => 60, 'keep_days' => 400],
             'crawl' => ['skip_action_links' => true, 'skip_checkout_links' => true],
             'updates' => ['ignore_plugins' => []],
             'audit' => ['max_concurrent' => 5, 'max_pages' => 200, 'max_seconds' => 600, 'thin_words' => 200, 'external_links_max' => 50, 'repeat_days' => 0, 'keep' => 10],

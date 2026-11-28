@@ -199,6 +199,8 @@ How often watched pages are checked, and when a change or an outage becomes an a
 | Failed checks before a page is "down" | `watch.down_after` | 2 | 1 to 10 |  | A page that cannot be fetched this many times in a row is reported down (once), and again when it recovers. |
 | Recheck a failing page after | `watch.retry_minutes` | 15 | 5 to 1440 minutes |  | A page that failed is checked again after this long instead of waiting for its normal interval. |
 | Keep watch history for | `watch.retention_days` | 365 | 7 to 3650 days |  | Scheduled analyses older than this are deleted. Manual analyses are kept. |
+| Read traffic every | `traffic.sync_minutes` | 60 | 15 to 1440 minutes |  | How often each linked site's traffic is read from Cloudflare (a few requests per site). The newest days are re-read each time because Cloudflare is still finishing them. |
+| Keep top pages and referrers for | `traffic.keep_days` | 400 | 30 to 3650 days |  | Daily totals are kept for ever (they are tiny); the day-by-day lists of top pages and referrers older than this are deleted. |
 | Site audits at once | `audit.max_concurrent` | 5 | 1 to 20 |  | At most this many site audits run at the same time; the rest wait their turn in the order they were started, and the audit page shows each one's place in line. Running that many needs that many workers (see the Administrator guide: extra workers); with one worker, audits run one after another regardless. |
 | Pages per site audit | `audit.max_pages` | 200 | 1 to 500 |  | An audit stops after this many pages (and never exceeds the crawl page limit). |
 | Longest site audit | `audit.max_seconds` | 600 | 60 to 1800 seconds |  | An audit stops after this long and reports what it found. |

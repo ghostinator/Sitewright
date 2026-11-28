@@ -16,7 +16,7 @@ if (!Config::hostAllowed((string)($_SERVER['HTTP_HOST'] ?? ''))) {
 foreach (App::pageHeaders() as $k => $v) { header("$k: $v"); }
 
 $views = [
-    'dashboard' => 'Dashboard', 'seo-analysis' => 'SEO Analysis', 'competitor' => 'Competitor Analysis', 'watchlist' => 'Watchlist', 'site-audit' => 'Site Audit', 'opportunities' => 'Search Opportunities', 'analytics' => 'Analytics',
+    'dashboard' => 'Dashboard', 'seo-analysis' => 'SEO Analysis', 'competitor' => 'Competitor Analysis', 'watchlist' => 'Watchlist', 'site-audit' => 'Site Audit', 'opportunities' => 'Search Opportunities', 'analytics' => 'Analytics', 'traffic' => 'Traffic',
     'content-ai' => 'Content AI', 'local-seo' => 'Local SEO', 'image-seo' => 'Image SEO', 'sitemaps' => 'Sitemaps',
     '404-monitor' => '404 Log', 'redirections' => 'Redirect Rules', 'account' => 'My Account', 'sites' => 'Sites', 'certificates' => 'Certificates', 'alerts' => 'Alerts', 'users' => 'Users', 'audit' => 'Audit Log', 'settings' => 'Settings',
 ];
@@ -214,6 +214,18 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                     <select id="opp-type"><option value="">All types</option><option value="ctr_gap">Low click-through</option><option value="striking_distance">Within reach of page one</option><option value="cannibalisation">Pages competing</option><option value="falling">Losing clicks</option></select>
                     <div id="opp-list" class="list-area"></div>
                 </div></div>
+
+                <div class="view" id="view-traffic"><div class="card">
+                    <h3>Website traffic</h3>
+                    <p class="text-muted">How many people reach each site, as counted by Cloudflare at its edge, so ad blockers cannot hide them. These are estimates, they include bots, and numbers from different sources are shown side by side and never added together. Sitewright keeps its own daily copy, because Cloudflare keeps only about a month.</p>
+                    <div id="traffic-view" class="list-area"></div>
+                </div>
+                <?php if ($user && $user['role'] === 'admin'): ?>
+                <div class="card" id="traffic-sources-card">
+                    <h3>Traffic sources</h3>
+                    <div id="traffic-sources" class="list-area"></div>
+                </div>
+                <?php endif; ?></div>
 
                 <div class="view" id="view-analytics"><div class="card">
                     <h3>Keyword Analytics</h3>

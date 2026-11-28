@@ -71,3 +71,12 @@ test('API: the account list and the link call; a link starts an import; a cleare
     $x = call($c, 'link', ['method' => 'POST', 'body' => ['site_id' => $s1, 'account_id' => 0, 'property_url' => '']]); eq([$x['status'], $x['json']['data']['job_id']], [200, null]); eq(count(call($c, 'accounts')['json']['data']['links']), 0);
     foreach ([['site_id' => 0, 'account_id' => $a, 'property_url' => 'x'], ['site_id' => $s1, 'account_id' => 0, 'property_url' => 'sc-domain:one.example'], ['site_id' => $s1, 'account_id' => $a, 'property_url' => 'sc-domain:nope.example'], ['account_id' => $a, 'property_url' => 'x']] as $bad) { eq(call($c, 'link', ['method' => 'POST', 'body' => $bad])['status'], 400, json_encode($bad)); }
 });
+
+test('two sign-ins that see exactly the same properties are flagged as probably the same Google account; different ones are not; the sign-in always offers the account chooser; the daily scheduler ignores accounts without a property', function () use ($reset, $google, $db) {
+    [$acct, $site] = $reset(); $a = $acct('1//ACCOUNT-A', 'Personal'); $a2 = $acct('1//ACCOUNT-A2', 'Personal again'); $b = $acct('1//ACCOUNT-B', 'Work'); $google();
+    $r = array_column(Gsc::accounts(), null, 'id'); ok(!isset($r[$a]['same_as']), 'the first is not a duplicate of anything'); eq($r[$a2]['same_as'], 'Personal'); ok(!isset($r[$b]['same_as']), 'a different account is not flagged'); ok(!array_key_exists('_sig', $r[$a]), 'no internal fields leak');
+    $s = []; parse_str((string)parse_url(Gsc::authUrl($s), PHP_URL_QUERY), $q); eq($q['prompt'], 'select_account consent');
+    $s1 = $site('one'); $google(); Gsc::link($s1, $a, 'sc-domain:one.example'); $db->query("TRUNCATE sw_jobs"); $db->query("UPDATE sw_gsc_connections SET last_sync_at = NULL, last_status = 'new'");
+    eq(Gsc::scheduleDue(), 1, 'only the link: the three accounts have no property'); $linkId = (int)$db->fetchOne('SELECT id FROM sw_gsc_connections WHERE site_id = :s', ['s' => $s1])['id']; eq(json_decode($db->fetchOne("SELECT payload FROM sw_jobs WHERE type = 'gsc_sync'")['payload'], true)['connection_id'], $linkId);
+    $db->query("TRUNCATE sw_jobs"); $db->query("UPDATE sw_gsc_connections SET last_status = 'reauth' WHERE id = $linkId"); eq(Gsc::scheduleDue(), 0, 'a link that needs sign-in again is not retried every day');
+});
