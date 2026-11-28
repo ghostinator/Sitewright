@@ -1,0 +1,102 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+/**
+ * A drop-in for `sendmail -t -i` that delivers through a Postal server's HTTP API (POST /api/v1/send/raw) instead of SMTP. Point PHP at it with
+ * sendmail_path (per PHP-FPM pool: php_admin_value[sendmail_path] = /usr/local/bin/postal-sendmail -t -i) and every mail() call from that pool,
+ * including PHPMailer's default transport (Piwigo, for one), goes out through Postal. It reads the whole message from stdin, takes the recipients from
+ * the To/Cc/Bcc headers (or from its arguments), removes the Bcc header from what is sent, and takes the sender from -f or the From header.
+ *
+ * Configuration: /etc/postal-sendmail.conf (root-owned, readable by the PHP user, mode 0640):   url=https://postal.example   key=<server API key>
+ * Exit status: 0 sent; 75 could not reach Postal (try later); 1 refused or unusable (bad key, sender not verified, no recipients).
+ * Extra command-line options are ignored, so a caller of mail() cannot redirect it (no way to name another config file or server).
+ */
+
+const MAX_BYTES = 26214400;
+const MAX_RECIPIENTS = 100;
+
+function fail(string $why, int $code): never
+{
+    fwrite(STDERR, "postal-sendmail: $why\n");
+    if (function_exists('syslog')) { openlog('postal-sendmail', LOG_PID, LOG_MAIL); syslog(LOG_ERR, $why); }   // never the message or the key
+    exit($code);
+}
+
+/** @return list<string> valid addresses found in a header value ("Name" <a@b>, c@d, group: e@f;) */
+function addresses(string $header): array
+{
+    $h = preg_replace('/"(?:\\\\.|[^"\\\\])*"/', '', $header) ?? '';
+    $h = preg_replace('/\((?:\\\\.|[^()\\\\])*\)/', '', $h) ?? '';
+    preg_match_all('/<([^<>\s]+@[^<>\s]+)>|([^\s,;:<>()"]+@[^\s,;:<>()"]+)/', $h, $m, PREG_SET_ORDER);
+    $out = [];
+    foreach ($m as $x) {
+        $a = trim($x[1] !== '' ? $x[1] : ($x[2] ?? ''));
+        if ($a !== '' && filter_var($a, FILTER_VALIDATE_EMAIL) !== false) { $out[strtolower($a)] ??= $a; }
+    }
+    return array_values($out);
+}
+
+// ---- arguments: only recipients, -t, -f/-r <sender> matter; everything else is ignored
+$readHeaders = false; $envelope = null; $args = [];
+for ($i = 1; $i < $argc; $i++) {
+    $a = $argv[$i];
+    if ($a === '-t') { $readHeaders = true; }
+    elseif ($a === '-f' || $a === '-r') { $envelope = $argv[++$i] ?? null; }
+    elseif (str_starts_with($a, '-f') || str_starts_with($a, '-r')) { $envelope = substr($a, 2); }
+    elseif ($a !== '' && $a[0] === '-') { if (in_array($a, ['-F', '-C', '-O', '-B', '-N', '-R', '-X'], true)) { $i++; } }
+    else { $args[] = $a; }
+}
+
+// ---- configuration
+$confFile = getenv('POSTAL_SENDMAIL_CONF') ?: '/etc/postal-sendmail.conf';   // the env var exists for tests; mail() cannot set it
+$conf = [];
+foreach (is_readable($confFile) ? (file($confFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []) : [] as $line) {
+    if (preg_match('/^\s*(url|key)\s*=\s*(\S+)\s*$/', $line, $m)) { $conf[$m[1]] = $m[2]; }
+}
+$url = rtrim($conf['url'] ?? '', '/'); $key = $conf['key'] ?? '';
+$loopback = preg_match('#^http://(127\.0\.0\.1|localhost)(:\d+)?$#D', $url) === 1;   // plain http only for a local test server
+if (preg_match('#^https://[A-Za-z0-9.-]+(:\d+)?$#D', $url) !== 1 && !$loopback) { fail('the config file needs url=https://your-postal-host', 1); }
+if (preg_match('/^[A-Za-z0-9_-]{16,128}$/', $key) !== 1) { fail('the config file needs key=<Postal server API key>', 1); }
+
+// ---- the message
+$raw = stream_get_contents(STDIN, MAX_BYTES + 1);
+if ($raw === false || $raw === '') { fail('no message on standard input', 1); }
+if (strlen($raw) > MAX_BYTES) { fail('the message is larger than 25 MB', 1); }
+$split = preg_split('/\r?\n\r?\n/', $raw, 2);
+$head = preg_replace('/\r?\n[ \t]+/', ' ', $split[0]) ?? '';   // unfold
+$body = $split[1] ?? '';
+$hdr = ['to' => '', 'cc' => '', 'bcc' => '', 'from' => ''];
+$keep = [];
+foreach (preg_split('/\r?\n/', $head) ?: [] as $line) {
+    if (preg_match('/^(To|Cc|Bcc|From)\s*:\s*(.*)$/i', $line, $m)) { $hdr[strtolower($m[1])] .= ' ' . $m[2]; }
+}
+// the original (folded) header block, without any Bcc header: those recipients must not see each other
+$sendHead = preg_replace('/^Bcc\s*:[^\r\n]*(\r?\n[ \t]+[^\r\n]*)*\r?\n?/im', '', $split[0] . "\r\n") ?? $split[0];
+$sendHead = rtrim($sendHead, "\r\n");
+
+$rcpt = [];
+foreach ($args as $a) { foreach (addresses($a) as $x) { $rcpt[strtolower($x)] ??= $x; } }
+if ($readHeaders || !$args) { foreach (['to', 'cc', 'bcc'] as $f) { foreach (addresses($hdr[$f]) as $x) { $rcpt[strtolower($x)] ??= $x; } } }
+$rcpt = array_values($rcpt);
+if (!$rcpt) { fail('no valid recipient (To, Cc or Bcc header, or arguments)', 1); }
+if (count($rcpt) > MAX_RECIPIENTS) { fail('more than ' . MAX_RECIPIENTS . ' recipients', 1); }
+$from = $envelope !== null && $envelope !== '' ? (addresses($envelope)[0] ?? null) : (addresses($hdr['from'])[0] ?? null);
+if ($from === null) { fail('no valid sender (-f option or From header)', 1); }
+
+// ---- send
+$payload = json_encode(['mail_from' => $from, 'rcpt_to' => $rcpt, 'data' => base64_encode($sendHead . "\r\n\r\n" . $body)], JSON_UNESCAPED_SLASHES);
+$ctx = stream_context_create(['http' => ['method' => 'POST', 'header' => "Content-Type: application/json\r\nX-Server-API-Key: $key\r\nAccept: application/json\r\n", 'content' => $payload, 'timeout' => 25, 'ignore_errors' => true, 'follow_location' => 0],
+    'ssl' => ['verify_peer' => true, 'verify_peer_name' => true]]);
+$res = @file_get_contents($url . '/api/v1/send/raw', false, $ctx);
+$status = isset($http_response_header[0]) && preg_match('#\s(\d{3})\s#', $http_response_header[0], $s) ? (int)$s[1] : 0;
+if ($res === false || $status === 0) { fail('could not reach the Postal server', 75); }
+$j = json_decode($res, true);
+if ($status === 200 && is_array($j) && ($j['status'] ?? '') === 'success') { exit(0); }
+$code = is_array($j) && is_string($j['data']['code'] ?? null) ? preg_replace('/[^A-Za-z0-9_]/', '', $j['data']['code']) : '';
+fail(match (true) {
+    $status === 401 || $status === 403 || $code === 'InvalidServerAPIKey' => 'Postal rejected the API key',
+    $code === 'UnauthenticatedFromAddress' => 'the From address (' . $from . ') is not on a domain verified in Postal',
+    $status >= 500 || $status === 429 => 'Postal answered HTTP ' . $status,
+    default => 'Postal refused the message (HTTP ' . $status . ($code !== '' ? ", $code" : '') . ')',
+}, $status >= 500 || $status === 429 ? 75 : 1);
