@@ -1,5 +1,5 @@
 <?php
-use Sitewright\Core\{Config, Crypto, SiteController, SiteProfile};
+use Sitewright\Core\{Config, Crypto, OverviewController, SiteController, SiteProfile};
 
 // Which connector buttons a site gets: decided by what its home page says it is built with, or by an existing connection.
 $page = fn (string $head, string $body = '') => "<!doctype html><html><head><title>T</title>$head</head><body>$body</body></html>";
@@ -41,4 +41,18 @@ test('Connect plugin: a site added without the plugin gets a secret (shown once,
     eq(call(SiteController::class, 'enablePlugin', ['method' => 'POST'], ['id' => '99999'])['status'], 404);
     $id2 = (int)$db->insert('sites', ['name' => 'b2', 'base_url' => 'https://b2.example', 'secret_enc' => '', 'sync_enabled' => 0]); Config::set('app_key', '');
     eq(call(SiteController::class, 'enablePlugin', ['method' => 'POST'], ['id' => (string)$id2])['status'], 409, 'no key to encrypt with'); eq((int)$db->fetchOne('SELECT sync_enabled FROM sw_sites WHERE id = :i', ['i' => $id2])['sync_enabled'], 0);
+});
+
+test('overview: updates waiting are gathered from what each site reports (WordPress counts, Discourse, Piwigo); "reports and none waiting" is told apart from "reports nothing"', function () use ($db) {
+    foreach (['sites', 'site_remote'] as $t) { $db->query("TRUNCATE sw_$t"); }
+    $mk = fn (string $n) => (int)$db->insert('sites', ['name' => $n, 'base_url' => "https://$n.example", 'secret_enc' => '', 'sync_enabled' => 0]);
+    $wp = $mk('wp'); $wpOk = $mk('wpok'); $forum = $mk('forum'); $gal = $mk('gallery'); $silent = $mk('silent'); $broken = $mk('broken'); $both = $mk('both');
+    $put = fn (int $id, string $kind, array $d, string $state = 'ok') => $db->query('INSERT INTO sw_site_remote (site_id, kind, state, data, items) VALUES (:s, :k, :st, :d, 1)', ['s' => $id, 'k' => $kind, 'st' => $state, 'd' => json_encode($d)]);
+    $put($wp, 'versions', ['core_update' => true, 'plugin_updates' => 2, 'theme_updates' => 1]); $put($wpOk, 'versions', ['core_update' => false, 'plugin_updates' => 0, 'theme_updates' => 0]);
+    $put($forum, 'discourse', ['behind' => 2, 'latest' => '3.5.0', 'themes_behind' => [['name' => 'a'], ['name' => 'b']]]); $put($gal, 'piwigo', ['need_update' => true, 'extensions_need_update' => true]);
+    $put($broken, 'versions', ['plugin_updates' => 9], 'error'); $put($both, 'versions', ['plugin_updates' => 1]); $put($both, 'piwigo', ['need_update' => false, 'extensions_need_update' => null]);
+    $u = OverviewController::updates();
+    eq($u[$wp], ['WordPress', '2 plugins', '1 theme']); eq($u[$wpOk], [], 'reports, none waiting'); eq($u[$forum], ['Discourse 3.5.0', '2 theme/components']); eq($u[$gal], ['Piwigo', 'plugins/themes']);
+    ok(!isset($u[$silent]) && !isset($u[$broken]), 'a site that reports nothing, or whose last read failed, is not "none"'); eq($u[$both], ['1 plugin'], 'unknown (null) is not an update');
+    $by = array_column(call(OverviewController::class, 'sites')['json']['data']['sites'], null, 'id'); eq($by[$silent]['updates'], null); eq($by[$wpOk]['updates'], []); eq($by[$forum]['updates'], ['Discourse 3.5.0', '2 theme/components']);
 });

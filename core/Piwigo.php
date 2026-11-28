@@ -32,6 +32,7 @@ final class Piwigo
     {
         $db = Database::getInstance();
         $db->query('DELETE FROM `' . $db->t('site_piwigo') . '` WHERE site_id = :s', ['s' => $siteId]);
+        $db->query('DELETE FROM `' . $db->t('piwigo_photos') . '` WHERE site_id = :s', ['s' => $siteId]);
         $db->query('DELETE FROM `' . $db->t('site_remote') . '` WHERE site_id = :s AND kind = :k', ['s' => $siteId, 'k' => self::KIND]);
     }
 
@@ -86,23 +87,7 @@ final class Piwigo
     {
         $deadline = microtime(true) + self::BUDGET_SECONDS;
         $base = rtrim($baseUrl, '/');
-        $call = static function (string $method, bool $required) use ($base, $key, $deadline): mixed {
-            $fail = static function (string $m, int $s) use ($required, $key): mixed { if ($required) { throw new JobFailedException(str_replace($key, '[hidden]', $m), $s); } return null; };   // the gallery's own words can repeat the key
-            if (microtime(true) > $deadline) { return $fail('The gallery took too long to answer', 504); }
-            try {
-                $res = SafeHttpClient::default()->request('GET', $base . '/ws.php?format=json&method=' . $method, ['headers' => ['Accept: application/json', 'X-Piwigo-API: ' . $key], 'follow' => false, 'max_bytes' => 4194304, 'timeout' => 25, 'accept' => 'application/json']);
-            } catch (FetchException $e) { return $fail('Could not reach the gallery: ' . $e->getMessage(), 502); }
-            $s = (int)$res['status'];
-            if ($s >= 300 && $s < 400) { return $fail('The gallery redirected the API call (check the site address: http vs https, www, a sub-folder)', 502); }
-            $j = json_decode((string)$res['body'], true);
-            if ($s === 404 || !is_array($j)) { return $fail($s === 404 ? 'This address does not look like a Piwigo gallery (ws.php was not found)' : 'The gallery returned something that is not Piwigo\'s JSON (HTTP ' . $s . ')', 502); }
-            if (($j['stat'] ?? '') !== 'ok') {
-                $code = (int)($j['err'] ?? 0);
-                if ($code === 401 || $code === 403 || $s === 401 || $s === 403) { return $fail('The gallery did not accept the key for administrator access. Check that the key is current and belongs to an administrator (Piwigo: Profile, API keys), and that it has not expired.', 403); }
-                return $fail('Piwigo said: ' . (SiteProfile::clean($j['message'] ?? null, 120) ?? 'an error') . ' (' . $method . ')', 502);
-            }
-            return $j['result'] ?? null;
-        };
+        $call = static fn (string $method, bool $required): mixed => self::api($base, $key, $method, $deadline, $required);
 
         $v = $call('pwg.getVersion', true);
         $version = is_string($v) && preg_match('/^[0-9][0-9A-Za-z.+-]{0,29}$/', $v) === 1 ? $v : null;
@@ -124,6 +109,32 @@ final class Piwigo
             if ($name !== null && $name !== '') { $out['plugins'][] = ['name' => $name, 'version' => SiteProfile::clean($p['version'] ?? null, 30), 'state' => in_array($p['state'] ?? '', ['active', 'inactive', 'uninstalled'], true) ? $p['state'] : 'inactive']; }
         }
         return $out;
+    }
+
+    /**
+     * One read-only call to the gallery's web service: the key goes in a header, the answer is checked, and a failure says what to check (never the key).
+     * @param string $method e.g. "pwg.getInfos", or with query parameters "pwg.categories.getImages&recursive=true&per_page=500"
+     * @return mixed the "result" of the answer, or null for an optional call that failed
+     * @throws JobFailedException when the call is required and fails
+     */
+    private static function api(string $base, string $key, string $method, float $deadline, bool $required): mixed
+    {
+
+        $fail = static function (string $m, int $s) use ($required, $key): mixed { if ($required) { throw new JobFailedException(str_replace($key, '[hidden]', $m), $s); } return null; };   // the gallery's own words can repeat the key
+        if (microtime(true) > $deadline) { return $fail('The gallery took too long to answer', 504); }
+        try {
+            $res = SafeHttpClient::default()->request('GET', $base . '/ws.php?format=json&method=' . $method, ['headers' => ['Accept: application/json', 'X-Piwigo-API: ' . $key], 'follow' => false, 'max_bytes' => 4194304, 'timeout' => 25, 'accept' => 'application/json']);
+        } catch (FetchException $e) { return $fail('Could not reach the gallery: ' . $e->getMessage(), 502); }
+        $s = (int)$res['status'];
+        if ($s >= 300 && $s < 400) { return $fail('The gallery redirected the API call (check the site address: http vs https, www, a sub-folder)', 502); }
+        $j = json_decode((string)$res['body'], true);
+        if ($s === 404 || !is_array($j)) { return $fail($s === 404 ? 'This address does not look like a Piwigo gallery (ws.php was not found)' : 'The gallery returned something that is not Piwigo\'s JSON (HTTP ' . $s . ')', 502); }
+        if (($j['stat'] ?? '') !== 'ok') {
+            $code = (int)($j['err'] ?? 0);
+            if ($code === 401 || $code === 403 || $s === 401 || $s === 403) { return $fail('The gallery did not accept the key for administrator access. Check that the key is current and belongs to an administrator (Piwigo: Profile, API keys), and that it has not expired.', 403); }
+            return $fail('Piwigo said: ' . (SiteProfile::clean($j['message'] ?? null, 120) ?? 'an error') . ' (' . $method . ')', 502);
+        }
+        return $j['result'] ?? null;
     }
 
     /** Piwigo's JSON for a named list is {"infos":[{"name":..,"value":..}]} (some versions nest it under "item"). @return array<string,mixed> */
@@ -151,6 +162,109 @@ final class Piwigo
         if (($now['need_update'] ?? null) === true && ($before['need_update'] ?? null) !== true) { $parts[] = 'a Piwigo update (installed: ' . $now['version'] . ')'; }
         if (($now['extensions_need_update'] ?? null) === true && ($before['extensions_need_update'] ?? null) !== true) { $parts[] = 'plugin, theme or language updates'; }
         if ($parts) { Alerts::notify('updates_waiting', $site['name'] . ' has ' . implode(' and ', $parts) . ' waiting. Updates fix security problems; install them in Piwigo (Administration, Updates).', 'warning', 'upd' . (int)$site['id'], (int)$site['id']); }
+    }
+
+    // ------------------------------------------------------------------ photos that need attention (read-only)
+
+    private const SCAN_SECONDS = 420; private const SCAN_PAGE = 500; private const SCAN_MAX_PHOTOS = 20000; private const SCAN_MAX_REQUESTS = 1500;
+
+    /** True when a title is only the file name or a camera / scanner / screenshot style code, not something a person wrote. */
+    public static function titleIsFileName(?string $name, ?string $file): bool
+    {
+        $n = strtolower(trim((string)$name));
+        if ($n === '') { return true; }
+        $stem = strtolower(preg_replace('/\.[A-Za-z0-9]{2,5}$/', '', trim((string)$file)) ?? '');
+        return ($stem !== '' && $n === $stem) || preg_match('/^(img|dsc[nf]?|pxl|photo|image|scan|dji|gopr|mvi|p)[-_ ]?[0-9][0-9_ -]*$/i', $n) === 1 || preg_match('/^screen ?shot\\b/i', $n) === 1;
+    }
+
+    /** Job: payload {site_id}. Lists the gallery's photos and records which lack a real title, a description or tags. */
+    public static function handleScanJob(array $p): array
+    {
+        $id = (int)($p['site_id'] ?? 0);
+        $db = Database::getInstance();
+        $site = $db->fetchOne('SELECT id, name, base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $id]);
+        if (!$site) { throw new JobFailedException('Site no longer exists', 404); }
+        $key = self::key($id);
+        if ($key === null) { throw new JobFailedException('No Piwigo key is stored for this site', 409); }
+        $base = rtrim((string)$site['base_url'], '/'); $host = preg_replace('/^www\./', '', strtolower((string)parse_url($base, PHP_URL_HOST)));
+        $deadline = microtime(true) + self::SCAN_SECONDS; $requests = 0;
+        $get = static function (string $m, bool $required) use ($base, $key, $deadline, &$requests): mixed { $requests++; Jobs::touch(); return self::api($base, $key, $m, $deadline, $required); };
+        $photos = []; $complete = false;
+        try {
+            for ($page = 0; $requests < self::SCAN_MAX_REQUESTS && count($photos) < self::SCAN_MAX_PHOTOS; $page++) {
+                $r = $get('pwg.categories.getImages&recursive=true&order=id&per_page=' . self::SCAN_PAGE . '&page=' . $page, true);
+                $list = is_array($r['images'] ?? null) ? $r['images'] : [];
+                foreach ($list as $im) {
+                    if (!is_array($im) || !is_int($im['id'] ?? null) || $im['id'] <= 0) { continue; }
+                    $pu = is_string($im['page_url'] ?? null) ? Url::normalize($im['page_url']) : null;
+                    $photos[$im['id']] = ['name' => SiteProfile::clean($im['name'] ?? null, 200), 'file' => SiteProfile::clean($im['file'] ?? null, 200), 'comment' => trim((string)(SiteProfile::clean(strip_tags((string)($im['comment'] ?? '')), 500) ?? '')) !== '',
+                        'url' => $pu !== null && strlen($pu) <= 500 && preg_replace('/^www\./', '', strtolower((string)parse_url($pu, PHP_URL_HOST))) === $host ? $pu : null];
+                }
+                if (count($list) < self::SCAN_PAGE) { $complete = true; break; }
+            }
+        } catch (JobFailedException $e) { throw new JobFailedException(str_replace($key, '[hidden]', $e->getMessage()), $e->httpStatus); }
+        // tags: a photo's tag list is not in the photo listing, so read each tag's photos (tags known only if every tag could be read)
+        $tagCount = array_fill_keys(array_keys($photos), 0); $tagsKnown = false;
+        $tags = $get('pwg.tags.getList', false);
+        if (is_array($tags) && array_is_list($tags)) {
+            $tagsKnown = true;
+            foreach (array_slice($tags, 0, 1000) as $t) {
+                $tid = is_array($t) && is_numeric($t['id'] ?? null) ? (int)$t['id'] : 0;
+                if ($tid <= 0 || (int)($t['counter'] ?? 1) === 0) { continue; }
+                for ($pg = 0; $pg < 40; $pg++) {
+                    $r = $get('pwg.tags.getImages&tag_id=' . $tid . '&per_page=' . self::SCAN_PAGE . '&page=' . $pg, false);
+                    if (!is_array($r)) { $tagsKnown = false; break 2; }
+                    $imgs = is_array($r['images'] ?? null) ? $r['images'] : [];
+                    foreach ($imgs as $im) { if (is_array($im) && isset($tagCount[$im['id'] ?? 0])) { $tagCount[$im['id']]++; } }
+                    if (count($imgs) < self::SCAN_PAGE) { break; }
+                }
+                if ($requests >= self::SCAN_MAX_REQUESTS || microtime(true) > $deadline) { $tagsKnown = false; break; }
+            }
+        }
+        $now = gmdate('Y-m-d H:i:s'); $t = $db->t('piwigo_photos'); $rows = [];
+        foreach ($photos as $pid => $ph) {
+            $issues = [];
+            if (self::titleIsFileName($ph['name'], $ph['file'])) { $issues[] = 'title'; }
+            if (!$ph['comment']) { $issues[] = 'description'; }
+            if ($tagsKnown && $tagCount[$pid] === 0) { $issues[] = 'tags'; }
+            $rows[] = [$pid, $ph['name'], $ph['file'], $ph['comment'] ? 1 : 0, $tagsKnown ? $tagCount[$pid] : null, implode(',', $issues), $ph['url']];
+        }
+        foreach (array_chunk($rows, 200) as $chunk) {
+            $ph = []; $bind = [];
+            foreach ($chunk as $n => [$pid, $name, $file, $hc, $tc, $iss, $url]) { $ph[] = "(:s$n, :p$n, :n$n, :f$n, :h$n, :t$n, :i$n, :u$n, :d$n)"; $bind += ["s$n" => $id, "p$n" => $pid, "n$n" => $name, "f$n" => $file, "h$n" => $hc, "t$n" => $tc, "i$n" => $iss, "u$n" => $url, "d$n" => $now]; }
+            $db->query("INSERT INTO `$t` (site_id, photo_id, name, file, has_comment, tag_count, issues, page_url, scanned_at) VALUES " . implode(',', $ph)
+                . ' ON DUPLICATE KEY UPDATE name = VALUES(name), file = VALUES(file), has_comment = VALUES(has_comment), tag_count = VALUES(tag_count), issues = VALUES(issues), page_url = VALUES(page_url), scanned_at = VALUES(scanned_at)', $bind);
+        }
+        if ($complete) {   // photos that are gone from the gallery
+            $gone = array_values(array_filter(array_map('intval', array_column($db->fetchAll("SELECT photo_id FROM `$t` WHERE site_id = :s", ['s' => $id]), 'photo_id')), static fn (int $i): bool => !isset($photos[$i])));
+            foreach (array_chunk($gone, 500) as $chunk) { $db->query("DELETE FROM `$t` WHERE site_id = :s AND photo_id IN (" . implode(',', $chunk) . ')', ['s' => $id]); }
+        }
+        return ['message' => 'Read ' . count($photos) . ' photos' . ($complete ? '' : ' (stopped early; scan again)') . ($tagsKnown ? '' : '; tags could not be read, so photos without tags are not listed'), 'data' => ['photos' => count($photos), 'complete' => $complete, 'tags_known' => $tagsKnown]];
+    }
+
+    /** @return array{total:int,title:int,description:int,tags:?int,tags_known:bool,scanned_at:?string} */
+    public static function photoSummary(int $siteId): array
+    {
+        $db = Database::getInstance();
+        $r = $db->fetchOne('SELECT COUNT(*) n, SUM(FIND_IN_SET(\'title\', issues) > 0) t, SUM(FIND_IN_SET(\'description\', issues) > 0) d, SUM(FIND_IN_SET(\'tags\', issues) > 0) g, SUM(tag_count IS NOT NULL) known, MAX(scanned_at) at FROM `' . $db->t('piwigo_photos') . '` WHERE site_id = :s', ['s' => $siteId]) ?? [];
+        $n = (int)($r['n'] ?? 0); $known = $n > 0 && (int)($r['known'] ?? 0) === $n;
+        return ['total' => $n, 'title' => (int)($r['t'] ?? 0), 'description' => (int)($r['d'] ?? 0), 'tags' => $known ? (int)($r['g'] ?? 0) : null, 'tags_known' => $known, 'scanned_at' => $r['at'] ?? null];
+    }
+
+    /** @return list<array<string,mixed>> photos with a given issue (or any issue), lowest id first */
+    public static function photos(int $siteId, string $issue, int $limit, int $offset): array
+    {
+        $db = Database::getInstance();
+        $w = in_array($issue, ['title', 'description', 'tags'], true) ? ' AND FIND_IN_SET(:i, issues) > 0' : " AND issues <> ''";
+        $q = ['s' => $siteId] + ($w !== " AND issues <> ''" ? ['i' => $issue] : []);
+        return $db->fetchAll('SELECT photo_id id, name, file, issues, page_url FROM `' . $db->t('piwigo_photos') . "` WHERE site_id = :s$w ORDER BY photo_id LIMIT " . max(1, min(200, $limit)) . ' OFFSET ' . max(0, $offset), $q);
+    }
+
+    public static function queueScanUnlessOpen(int $siteId, ?int $userId): int
+    {
+        $db = Database::getInstance();
+        $open = $db->fetchOne('SELECT id FROM `' . $db->t('jobs') . "` WHERE type = 'piwigo_scan' AND status IN ('queued','running') AND payload = :p", ['p' => (string)json_encode(['site_id' => $siteId])]);
+        return $open ? (int)$open['id'] : Jobs::enqueue('piwigo_scan', ['site_id' => $siteId], $userId, 0, 1);
     }
 
     // ------------------------------------------------------------------ scheduling

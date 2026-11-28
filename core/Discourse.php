@@ -179,6 +179,14 @@ final class Discourse
         if ((int)$now['behind'] > (int)($before['behind'] ?? 0)) { $parts[] = 'Discourse ' . $now['latest'] . ' is available (installed: ' . $now['installed'] . ')'; }
         $nb = count($now['themes_behind']); $bb = count($before['themes_behind'] ?? []);
         if ($nb > $bb) { $parts[] = $nb . ' theme or component update' . ($nb === 1 ? '' : 's'); }
+        // a problem Discourse itself lists as high priority (e-mail not working, ...) that was not there at the previous check: one alert each, at most five per check
+        $seen = array_flip(array_map(static fn (array $p): string => md5((string)$p['message']), array_filter((array)($before['problems'] ?? []), 'is_array')));
+        $n = 0;
+        foreach ((array)$now['problems'] as $p) {
+            if (($p['priority'] ?? '') !== 'high' || isset($seen[md5((string)$p['message'])]) || $n >= 5) { continue; }
+            $n++;
+            Alerts::notify('forum_problem', $site['name'] . ': Discourse reports a high-priority problem: ' . $p['message'] . ' (see its admin dashboard).', 'error', 'dprob' . (int)$site['id'] . '-' . md5((string)$p['message']), (int)$site['id']);
+        }
         if ($parts) { Alerts::notify('updates_waiting', $site['name'] . ': ' . implode(', ', $parts) . ' waiting. Updates fix security problems; update from your forum\'s /admin/upgrade page.', 'warning', 'upd' . (int)$site['id'], (int)$site['id']); }
     }
 

@@ -41,6 +41,20 @@ final class PiwigoController
         Response::success('Reading the gallery', ['job_id' => Piwigo::queueUnlessOpen($id, self::uid())], 202);
     }
 
+    public function scan(array $params): never
+    {
+        $id = $this->site($params);
+        if (!Piwigo::status($id)['connected']) { Response::error('This site has no Piwigo key yet', 409); }
+        Response::success('Reading the photos', ['job_id' => Piwigo::queueScanUnlessOpen($id, self::uid())], 202);
+    }
+
+    public function photos(array $params): never
+    {
+        $id = $this->site($params);
+        $issue = (string)Request::query('issue', 'any');
+        Response::success('Photos', ['summary' => Piwigo::photoSummary($id), 'items' => Piwigo::photos($id, $issue, Request::queryInt('limit', 50, 1, 200), Request::queryInt('offset', 0, 0, 1000000))]);
+    }
+
     public function disconnect(array $params): never
     {
         $id = $this->site($params);

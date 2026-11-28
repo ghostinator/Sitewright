@@ -847,22 +847,52 @@ test('watch from an analysis: the page is filed under the site that owns its add
   const e = SW.watchTarget('https://stranger.example/', sites, 0); assert.deepEqual([e.project, e.note, e.ask], [0, '', null], 'no site chosen and no owner: nothing to ask');
 });
 
+test('piwigo photos: before the first read it explains it only reads; afterwards counts, a filter, one row per photo with what is missing and a link to edit it; unknown tags are not "no tags"; text only', () => {
+  const { SW, box } = load();
+  const site = { id: 7, name: 'Art', base_url: 'https://art.example/' };
+  SW.renderPiwigoPhotos(box, site, { summary: { total: 0, title: 0, description: 0, tags: null, tags_known: false, scanned_at: null }, items: [] });
+  assert.match(box.textContent, /Not read yet.*nothing in the gallery is changed/s); assert.ok(box.querySelector('[data-action="piwigo-scan"]'));
+  const data = { summary: { total: 624, title: 600, description: 610, tags: 20, tags_known: true, scanned_at: '2026-11-28 12:00:00' }, items: [
+    { id: 5, name: 'DSC_0005', file: 'DSC_0005.jpg', issues: 'title,description,tags', page_url: 'https://art.example/picture.php?/5' }, { id: 6, name: 'Sunset', file: 'sunset.jpg', issues: 'description', page_url: null }] };
+  box.replaceChildren(); SW.renderPiwigoPhotos(box, site, data);
+  assert.match(box.textContent, /624 photos read on 2026-11-28 12:00:00 UTC: 600 with the file name as the title, 610 without a description, 20 without tags\./);
+  const rows = [...box.querySelectorAll('tbody tr')]; assert.equal(rows.length, 2); assert.match(rows[0].textContent, /DSC_0005/); assert.match(rows[0].textContent, /title is the file name.*no description.*no tags/s); assert.match(rows[1].textContent, /Sunset.*sunset\.jpg.*no description/s);
+  const edit = rows[0].querySelector('a'); assert.equal(edit.getAttribute('href'), 'https://art.example/admin.php?page=photo-5'); assert.equal(edit.getAttribute('rel'), 'noopener noreferrer'); assert.equal(rows[1].querySelectorAll('a').length, 1, 'no View link without a page address');
+  assert.equal(box.querySelector('#piwigo-issue').dataset.change, 'piwigo-issue'); assert.deepEqual([...box.querySelectorAll('#piwigo-issue option')].map(o => o.value), ['any', 'title', 'description', 'tags']);
+  box.replaceChildren(); SW.renderPiwigoPhotos(box, site, { ...data, summary: { ...data.summary, tags: null, tags_known: false } }); assert.match(box.textContent, /tags could not be read, so photos without tags are not listed/); assert.ok(!/without tags\./.test(box.textContent));
+  box.replaceChildren(); SW.renderPiwigoPhotos(box, site, { summary: { ...data.summary, title: 0, description: 0, tags: 0 }, items: [] }); assert.match(box.textContent, /Every photo has a title, a description and tags/);
+  box.replaceChildren(); SW.renderPiwigoPhotos(box, site, { summary: data.summary, items: [] }, { issue: 'tags', offset: 0, limit: 50 }); assert.match(box.textContent, /Nothing to show here/); assert.equal(box.querySelector('#piwigo-issue').value, 'tags');
+  box.replaceChildren(); SW.renderPiwigoPhotos(box, site, data, { issue: 'any', offset: 50, limit: 2 }); assert.deepEqual([...box.querySelectorAll('[data-action^="piwigo-photos-"]')].map(b => b.dataset.action), ['piwigo-photos-prev', 'piwigo-photos-next']);
+  for (const p of PAYLOADS) { box.replaceChildren(); SW.renderPiwigoPhotos(box, { id: 7, name: p, base_url: 'https://art.example' }, { summary: { ...data.summary, scanned_at: p }, items: [{ id: 9, name: p, file: p, issues: p, page_url: null }] });
+    [...box.querySelectorAll('select')].forEach(i => i.remove()); assertInert(box, p, 'piwigo photos'); }
+});
+
 test('piwigo: before connecting it explains what is needed and shows only the key form; when connected it shows version, update flags, counts and plugins; unknown is not "up to date"; everything is text', () => {
   const { SW, box } = load();
   const site = { id: 7, name: 'Art' };
   SW.renderPiwigo(box, site, { connected: false, state: null, error: null, fetched_at: null, data: null });
   assert.match(box.textContent, /no plugin to install.*GET requests only.*Piwigo 14 or newer/s); assert.equal(box.querySelector('#piwigo-key').type, 'password'); assert.equal(box.querySelector('#piwigo-key-id').type, 'text'); assert.match(box.textContent, /Piwigo shows an ID and a secret; enter both/); assert.match(box.textContent, /does not accept the secret alone/); assert.equal(box.querySelector('#piwigo-form').dataset.id, '7');
-  assert.equal(box.querySelector('details').hasAttribute('open'), true); assert.equal(box.querySelectorAll('[data-action]').length, 0); assert.equal(box.querySelector('#piwigo-user'), null);
+  assert.equal(box.querySelector('details').hasAttribute('open'), true); assert.equal(box.querySelectorAll('[data-action]').length, 0); assert.equal(box.querySelector('#piwigo-user'), null); assert.equal(box.querySelector('#piwigo-photos'), null, 'no photos section before connecting');
   const data = { version: '16.5.0', need_update: false, extensions_need_update: true, plugins: [{ name: 'GThumb+', version: '2.0', state: 'active' }, { name: 'Off', version: null, state: 'inactive' }], counts: { photos: 3200, albums: 41, comments_waiting: 2, bogus: 9 }, first_date: '2019-05-04' };
   box.replaceChildren(); SW.renderPiwigo(box, site, { connected: true, state: 'ok', error: null, fetched_at: '2026-11-28 10:00:00', data });
   assert.match(box.textContent, /Piwigo 16\.5\.0.*Up to date.*read 2026-11-28 10:00:00 UTC/s); assert.match(box.textContent, /updates waiting: Yes/); assert.ok(box.querySelectorAll('.badge-bad').length >= 1);
   assert.match(box.textContent, /Photos3,200/); assert.match(box.textContent, /Comments waiting for approval2/); assert.ok(!/bogus/i.test(box.textContent)); assert.match(box.textContent, /First photo added 2019-05-04/); assert.match(box.textContent, /1 of 2 plugins active: GThumb\+ 2\.0/);
-  assert.deepEqual([...box.querySelectorAll('[data-action]')].map(b => b.dataset.action), ['piwigo-check', 'piwigo-disconnect']); assert.equal(box.querySelector('details').hasAttribute('open'), false); assert.equal(box.querySelector('#piwigo-key').value, ''); assert.equal(box.querySelector('#piwigo-key-id').value, '');
+  assert.deepEqual([...box.querySelectorAll('[data-action]')].map(b => b.dataset.action), ['piwigo-check', 'piwigo-disconnect']); assert.ok(box.querySelector('#piwigo-photos'), 'the photos section is there once connected'); assert.equal(box.querySelector('details').hasAttribute('open'), false); assert.equal(box.querySelector('#piwigo-key').value, ''); assert.equal(box.querySelector('#piwigo-key-id').value, '');
   box.replaceChildren(); SW.renderPiwigo(box, site, { connected: true, state: 'ok', error: null, fetched_at: 'x', data: { ...data, need_update: null, extensions_need_update: null } }); assert.match(box.textContent, /Update status unknown/); assert.match(box.textContent, /updates waiting: Unknown/); assert.ok(!/Up to date/.test(box.textContent));
   box.replaceChildren(); SW.renderPiwigo(box, site, { connected: true, state: 'ok', error: null, fetched_at: 'x', data: { ...data, need_update: true } }); assert.match(box.textContent, /An update is available/);
   box.replaceChildren(); SW.renderPiwigo(box, site, { connected: true, state: 'error', error: 'The gallery did not accept the key.', fetched_at: null, data: null }); assert.match(box.querySelector('.alert-error').textContent, /did not accept the key/); assert.match(box.textContent, /Nothing read yet/);
   for (const p of PAYLOADS) { box.replaceChildren(); SW.renderPiwigo(box, { id: 7, name: p }, { connected: true, state: 'ok', error: p, fetched_at: p, data: { ...data, version: p, first_date: p, plugins: [{ name: p, version: p, state: 'active' }] } });
     [...box.querySelectorAll('input,form')].forEach(i => i.remove()); assertInert(box, p, 'piwigo'); }
+});
+
+test('overview: an "Updates waiting" column says what is waiting, "none" when a site reports and nothing is, and a dash when nothing reports; text only', () => {
+  const { SW, box } = load();
+  const site = (id, name, updates) => ({ id, name, base_url: 'https://' + name + '.example', plugin: false, last_score: null, last_analyzed_at: null, impressions: null, clicks: null, not_found: 0, watched: 0, down: 0, updates });
+  SW.renderOverview(box, { sites: [site(1, 'a', ['WordPress', '2 plugins']), site(2, 'b', []), site(3, 'c', null), site(4, 'd', undefined)] });
+  assert.ok([...box.querySelectorAll('th')].some(h => h.textContent === 'Updates waiting'));
+  const cell = i => box.querySelectorAll('tbody tr')[i].querySelectorAll('td')[3];
+  assert.equal(cell(0).textContent, 'WordPress, 2 plugins'); assert.ok(cell(0).querySelector('.badge-bad')); assert.equal(cell(1).textContent, 'none'); assert.ok(cell(1).querySelector('.badge-ok')); assert.equal(cell(2).textContent, '–'); assert.equal(cell(3).textContent, '–');
+  const p = '<img src=x onerror=alert(1)>'; box.replaceChildren(); SW.renderOverview(box, { sites: [site(1, 'a', [p])] }); assert.equal(box.querySelectorAll('img').length, 0); assert.ok(box.textContent.includes(p));
 });
 
 test('discourse: before connecting it explains what is needed and shows only the form; when connected it shows version, what is behind, problems and counts; the key is a password box; everything from the forum is text', () => {

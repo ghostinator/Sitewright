@@ -53,8 +53,8 @@ final class ExportController
 
     public function overview(array $params): never
     {
-        $rows = array_map(static fn (array $r): array => [$r['name'], $r['base_url'], $r['last_score'], $r['watched'], $r['down'], $r['impressions'], $r['clicks'], $r['not_found']], OverviewController::rows());
-        $this->send('sites-overview', ['Site', 'Address', 'Latest score', 'Watched pages', 'Pages down', 'Impressions (28d)', 'Clicks (28d)', '404s (30d)'], $rows);
+        $rows = array_map(static fn (array $r): array => [$r['name'], $r['base_url'], $r['last_score'], $r['watched'], $r['down'], $r['impressions'], $r['clicks'], $r['not_found'], $r['updates'] === null ? '' : ($r['updates'] ? implode(', ', $r['updates']) : 'none')], OverviewController::rows());
+        $this->send('sites-overview', ['Site', 'Address', 'Latest score', 'Watched pages', 'Pages down', 'Impressions (28d)', 'Clicks (28d)', '404s (30d)', 'Updates waiting'], $rows);
     }
 
     public function opportunities(array $params): never

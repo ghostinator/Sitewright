@@ -71,6 +71,8 @@ return [
     ['GET',    '/api/sites/{id}/piwigo',        $C . 'PiwigoController@show',          ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/piwigo',        $C . 'PiwigoController@connect',       ['role' => 'admin', 'limit' => 'media']],
     ['POST',   '/api/sites/{id}/piwigo/check',  $C . 'PiwigoController@check',         ['role' => 'admin', 'limit' => 'media']],
+    ['POST',   '/api/sites/{id}/piwigo/scan',   $C . 'PiwigoController@scan',          ['role' => 'admin', 'limit' => 'media']],
+    ['GET',    '/api/sites/{id}/piwigo/photos', $C . 'PiwigoController@photos',        ['role' => 'admin']],
     ['DELETE', '/api/sites/{id}/piwigo',        $C . 'PiwigoController@disconnect',    ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/sync',          $C . 'SiteController@sync',      ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/enable-plugin', $C . 'SiteController@enablePlugin', ['role' => 'admin']],

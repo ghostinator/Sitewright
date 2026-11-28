@@ -297,8 +297,31 @@
             muted('Both parts are needed: Piwigo does not accept the secret alone. They are stored encrypted, together, and the secret is never shown again. Saving replaces any key stored before.'), el('button', { class: 'btn btn-primary', text: d.connected ? 'Replace the key' : 'Connect', attrs: { type: 'submit' } }));
         const det = el('details', {}, el('summary', { text: d.connected ? 'Change the key' : 'Connect' }), form);
         if (!d.connected) det.setAttribute('open', 'open');
+        if (d.connected) nodes.push(el('div', { class: 'list-area', attrs: { id: 'piwigo-photos' } }));
         nodes.push(det);
         setContent(container, ...nodes);
+    }
+
+    const PHOTO_ISSUES = { title: 'title is the file name', description: 'no description', tags: 'no tags' };
+    /**
+     * A gallery's photos that need attention. data = {summary:{total,title,description,tags,tags_known,scanned_at}, items:[{id,name,file,issues,page_url}]}; state = {issue, offset, limit}.
+     * Read-only: each photo links to its edit page in Piwigo.
+     */
+    function renderPiwigoPhotos(container, site, data, state = { issue: 'any', offset: 0, limit: 50 }) {
+        const s = data.summary, items = data.items || [], head = [el('h4', { text: 'Photos that need attention' })];
+        if (!s.scanned_at) return setContent(container, ...head, muted('Not read yet. Sitewright can list the photos whose title is only the file name, that have no description, or that have no tags, with a link to edit each one in Piwigo. It only reads; nothing in the gallery is changed.'), el('p', {}, smallButton('Read the photos', 'piwigo-scan', site.id, 'btn-primary')));
+        const sel = el('select', { attrs: { id: 'piwigo-issue', 'aria-label': 'Show' }, data: { change: 'piwigo-issue' } }, ...[['any', 'Any issue'], ['title', 'Title is the file name'], ['description', 'No description'], ['tags', 'No tags']].map(([v, l]) => el('option', { text: l, attrs: { value: v } })));
+        sel.value = state.issue;
+        const base = String(site.base_url || '').replace(/\/+$/, '');
+        const rows = items.map(i => el('tr', {}, el('td', { class: 'break-all' }, el('strong', { text: i.name || i.file || ('Photo ' + i.id) }), i.file && i.name !== i.file ? el('br') : null, i.file && i.name !== i.file ? el('small', { class: 'text-muted', text: i.file }) : null),
+            el('td', {}, ...String(i.issues || '').split(',').filter(Boolean).flatMap((k, n) => [n ? ' ' : null, el('span', { class: 'badge', text: PHOTO_ISSUES[k] || k })])),
+            el('td', {}, el('a', { text: 'Edit in Piwigo', attrs: { href: base + '/admin.php?page=photo-' + encodeURIComponent(String(i.id)), target: '_blank', rel: 'noopener noreferrer' } }), i.page_url ? ' ' : null, i.page_url ? el('a', { text: 'View', attrs: { href: i.page_url, target: '_blank', rel: 'noopener noreferrer' } }) : null)));
+        const shown = state.issue === 'any' ? (Number(s.title) + Number(s.description) + (s.tags_known ? Number(s.tags) : 0) > 0) : true;
+        const more = items.length === state.limit;
+        setContent(container, ...head, el('p', { text: fmtInt(s.total) + ' photos read on ' + s.scanned_at + ' UTC: ' + fmtInt(s.title) + ' with the file name as the title, ' + fmtInt(s.description) + ' without a description, ' + (s.tags_known ? fmtInt(s.tags) + ' without tags.' : 'tags could not be read, so photos without tags are not listed.') }),
+            el('p', {}, smallButton('Read the photos again', 'piwigo-scan', site.id), ' ', sel),
+            rows.length ? tableOf(['Photo', 'What is missing', ''], rows) : muted(shown ? 'Nothing to show here.' : 'Every photo has a title, a description and tags.'),
+            el('p', {}, state.offset > 0 ? smallButton('Previous ' + state.limit, 'piwigo-photos-prev', site.id) : null, ' ', more ? smallButton('Next ' + state.limit, 'piwigo-photos-next', site.id) : null));
     }
 
     const CHECK_ACTION = { 'profile-refresh': 'Read the site', 'profile-watch': 'Watch the home page', 'profile-audit': 'Run a first audit' };
@@ -697,12 +720,13 @@
         const sites = data.sites || [];
         if (!sites.length) return setContent(container, muted('No sites yet. Add your first site under Sites.'));
         const num = v => (v === null || v === undefined) ? '–' : fmtInt(v);
-        const head = el('thead', {}, el('tr', {}, ...['Site', 'Latest score', 'Watched pages', 'Impressions (28d)', 'Clicks (28d)', '404s (30d)'].map(h => el('th', { text: h, attrs: { scope: 'col' } }))));
+        const head = el('thead', {}, el('tr', {}, ...['Site', 'Latest score', 'Watched pages', 'Updates waiting', 'Impressions (28d)', 'Clicks (28d)', '404s (30d)'].map(h => el('th', { text: h, attrs: { scope: 'col' } }))));
         const body = el('tbody', {}, ...sites.map(s => el('tr', {},
             el('td', {}, el('button', { class: 'btn-link', text: s.name, attrs: { type: 'button' }, data: { pickSite: s.id } }), ' ', Number(s.plugin) ? null : el('span', { class: 'badge', text: 'no plugin' }), el('br'),
                 el('small', { class: 'text-muted break-all', text: s.base_url + (s.last_analyzed_at ? ' | analysed ' + s.last_analyzed_at : '') })),
             el('td', { text: s.last_score === null || s.last_score === undefined ? '–' : String(s.last_score) }),
             el('td', {}, s.watched ? String(s.watched) : '–', ...(Number(s.down) > 0 ? [' ', el('span', { class: 'badge badge-bad', text: s.down + ' down' })] : [])),
+            el('td', {}, s.updates === null || s.updates === undefined ? '–' : s.updates.length ? el('span', { class: 'badge badge-bad', text: s.updates.join(', ') }) : el('span', { class: 'badge badge-ok', text: 'none' })),
             el('td', { text: num(s.impressions) }), el('td', { text: num(s.clicks) }), el('td', { text: num(s.not_found) }))));
         setContent(container, el('p', { class: 'no-print' }, exportLink('/overview', 'Download CSV'), ' ', printButton('All sites overview')), el('div', { class: 'table-wrap' }, el('table', { class: 'data-table' }, head, body)));
     }
@@ -963,7 +987,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderPiwigoPhotos, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -1205,10 +1229,17 @@
         } catch (e) { showError(box, 'Could not load audits: ' + e.message); }
     }
     let piwigoSiteId = null;
+    const piwigoPhotos = { issue: 'any', offset: 0, limit: 50 };
+    const loadPiwigoPhotos = async () => {
+        const box = document.getElementById('piwigo-photos'); if (!box || !piwigoSiteId) return;
+        const site = siteList.find(s => s.id === Number(piwigoSiteId)); if (!site) return;
+        try { renderPiwigoPhotos(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/photos?issue=' + piwigoPhotos.issue + '&limit=' + piwigoPhotos.limit + '&offset=' + piwigoPhotos.offset), piwigoPhotos); }
+        catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
+    };
     const loadPiwigo = async () => {
         const box = document.getElementById('piwigo-panel'); if (!box || !piwigoSiteId) return;
         const site = siteList.find(s => s.id === Number(piwigoSiteId)); if (!site) return;
-        try { renderPiwigo(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo')); box.classList.remove('hidden'); }
+        try { renderPiwigo(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo')); box.classList.remove('hidden'); loadPiwigoPhotos(); }
         catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); box.classList.remove('hidden'); }
     };
     let discourseSiteId = null;
@@ -1575,6 +1606,7 @@
     window.addEventListener('beforeunload', e => { if (settingsData && Object.keys(settingsState.edits).length) { e.preventDefault(); e.returnValue = ''; } });
     document.addEventListener('input', e => {
         if (e.target.id === 'settings-search') { settingsState.q = e.target.value.trim(); if (settingsData) drawSettings(); return; }
+        if (e.target.dataset && e.target.dataset.change === 'piwigo-issue') { piwigoPhotos.issue = e.target.value; piwigoPhotos.offset = 0; loadPiwigoPhotos(); return; }
         if (e.target.dataset && e.target.dataset.change === 'sites-pick-all') { for (const c of document.querySelectorAll('#sites-list .site-pick')) c.checked = e.target.checked; return; }
         if (e.target.dataset && e.target.dataset.change === 'media-conf') { mediaFill.conf = e.target.value; mediaFill.offset = 0; loadMediaFill(); return; }
         if (e.target.dataset && e.target.dataset.change === 'dns-type') { for (const g of document.querySelectorAll('#dns-create-form [data-type-group]')) g.classList.toggle('hidden', g.dataset.typeGroup !== e.target.value); return; }
@@ -1604,6 +1636,13 @@
             try { const d = await apiRequest('POST', '/sites/bulk', { action: 'audit', all: true }); showToast(d.queued + ' audit' + (d.queued === 1 ? '' : 's') + ' queued' + (d.skipped.length ? ', ' + d.skipped.length + ' skipped (already waiting or running)' : '')); loadSiteAudits(); }
             catch (e) { showToast(e.message, 'error'); }
         },
+        'piwigo-scan': async t => {
+            const box = document.getElementById('piwigo-photos');
+            try { const r = await runJob('/sites/' + encodeURIComponent(t.dataset.id) + '/piwigo/scan', {}, box, 'Reading the photos (a large gallery takes a few minutes)'); showToast('Read ' + r.photos + ' photos'); piwigoPhotos.offset = 0; } catch (e) { showToast(e.message, 'error'); }
+            loadPiwigoPhotos();
+        },
+        'piwigo-photos-next': () => { piwigoPhotos.offset += piwigoPhotos.limit; loadPiwigoPhotos(); },
+        'piwigo-photos-prev': () => { piwigoPhotos.offset = Math.max(0, piwigoPhotos.offset - piwigoPhotos.limit); loadPiwigoPhotos(); },
         'piwigo-open': t => { piwigoSiteId = t.dataset.id; loadPiwigo().then(() => { const b = document.getElementById('piwigo-panel'); if (b && b.scrollIntoView) b.scrollIntoView({ block: 'nearest' }); }); },
         'piwigo-check': async t => {
             const box = document.getElementById('piwigo-panel');

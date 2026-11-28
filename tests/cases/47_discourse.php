@@ -93,3 +93,18 @@ test('API: administrators only; connecting queues a read and never echoes the ke
     $forum(); Discourse::handleJob(['site_id' => $id]);
     $sc = new Sitewright\Core\SiteController(); $del = resp(fn () => $sc->delete(['id' => (string)$id])); eq($del['status'], 200); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_site_discourse')['n'], 0); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_site_remote')['n'], 0);
 });
+
+test('forum_problem: each new high-priority problem Discourse lists alerts once (never again while it stays, never for a low one), at most five per check, and a fixed one that returns alerts again', function () use ($reset, $db, $KEY, $json, $F, $forum) {
+    $id = $reset(); Discourse::connect($id, 'adm', $KEY);
+    Config::set('alerts', ['email_to' => [], 'teams_webhook' => 'https://example.webhook.office.com/x', 'telegram_token' => '', 'telegram_chat_id' => '', 'cooldown' => 0, 'login_failures' => 3, 'events' => ['forum_problem']]);
+    $probs = fn (array $list) => ["$F/admin/dashboard.json" => $json(['problems' => array_map(fn ($p) => ['id' => 1, 'priority' => $p[0], 'message' => $p[1]], $list)])];
+    $n = fn () => (int)$db->fetchOne("SELECT COUNT(*) n FROM sw_jobs WHERE type = 'alert'")['n'];
+    $forum($probs([['high', 'Email is not working'], ['low', 'A minor thing']])); Discourse::handleJob(['site_id' => $id]); eq($n(), 1, 'one high problem, one alert; the low one is quiet');
+    $m = json_decode($db->fetchOne("SELECT payload FROM sw_jobs WHERE type = 'alert' ORDER BY id")['payload'], true); eq($m['event'], 'forum_problem'); ok(str_contains($m['message'], 'Forum: Discourse reports a high-priority problem: Email is not working'), $m['message']);
+    Discourse::handleJob(['site_id' => $id]); eq($n(), 1, 'the same problem again: quiet');
+    $forum($probs([['high', 'Email is not working'], ['high', 'Sidekiq is not running']])); Discourse::handleJob(['site_id' => $id]); eq($n(), 2, 'only the new one');
+    $forum($probs([])); Discourse::handleJob(['site_id' => $id]); eq($n(), 2, 'fixed: nothing');
+    $forum($probs([['high', 'Email is not working']])); Discourse::handleJob(['site_id' => $id]); eq($n(), 3, 'it comes back: alert again');
+    $many = array_map(fn ($i) => ['high', "Problem number $i"], range(1, 9)); $forum($probs($many)); Discourse::handleJob(['site_id' => $id]); eq($n(), 3 + 5, 'at most five per check');
+    ok(in_array('forum_problem', Sitewright\Core\Alerts::EVENTS, true) && in_array('forum_problem', (array)Sitewright\Core\Config::defaults()['alerts']['events'], true), 'registered, and on by default');
+});
