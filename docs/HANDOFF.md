@@ -14,7 +14,7 @@ SEO and site-monitoring toolkit: PHP 8.1 to 8.4, MariaDB/MySQL, nginx or Apache,
 - Secrets are typed by the owner into hidden UI fields or server prompts, never in chat or on a command line.
 - Leave any `podium-*` Docker containers alone. Do not put the owner's customer domain names, server addresses or email into the repo.
 - Never claim a test passed without reading its verdict line; say plainly what was only tested against a fake.
-- A deploy must not cut running jobs (see section 4). Commit trailers: `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` and the `Claude-Session:` URL from the system reminder.
+- A deploy must not cut running jobs (see section 4). Commit trailers: use exactly the attribution lines the session's system reminder gives (it has been `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`, sometimes plus a `Claude-Session:` URL; do not invent one).
 - An advisor tool exists: call it before big builds and before declaring done.
 
 ## 4. Working on it
@@ -23,7 +23,7 @@ SEO and site-monitoring toolkit: PHP 8.1 to 8.4, MariaDB/MySQL, nginx or Apache,
 - **Gotchas that cost time:** `el()` in `public/assets/js/app.js` does not flatten arrays (an array child renders as `[object HTMLSpanElement]`; spread it; there is a test guard) and sets ids only via `attrs`; PDO native prepares forbid reusing one named placeholder in a statement; zsh does not split `$VAR` into arguments (use wrapper scripts); `Config::set('group', [...])` replaces the whole group (copy first); fakes in tests must behave like the real service (Piwigo, Discourse and Cloudflare each answered differently from the first fakes); in PHP single-quoted strings `'\\'` is one backslash (a regex bug hid this); the shared JS payload test bans `<input>`/`<svg>` in output, so tests strip legitimate controls/charts first. Every config leaf must be in the settings registry (`core/Settings.php`) or read-only, with a default in `core/Config.php` (a test enforces it).
 
 ## 5. Built and deployed
-Phases 0 to 6 of the original plan (sites, plugin, alerts, audits, watchlist, certificates/ACME with ten DNS providers, ...) plus:
+Phases 0 to 6 of the original plan (sites, plugin, alerts, audits, watchlist, certificates/ACME with nine DNS providers, plus Namecheap as a registrar-only account, ...) plus:
 - **WordPress plugin 1.3.1**: per-type owner consent (`media_list`, `media_write`, plugin update names). Alt-text worklist (`MediaFill`, `AltText`, migration 022): good suggestions applied on the main site, the rest left for a person. "Connect plugin" makes a secret for an existing no-plugin WordPress site.
 - **Plugin-free connectors**: Discourse (`Discourse`, 023; working against a real forum), Piwigo (`Piwigo`, 024/025; read-only photo worklist). `forum_problem` alert. Buttons appear only for sites detected as running them.
 - **Mail**: `deploy/postal-sendmail` + `deploy/postal-sendmail-setup.sh` send one PHP pool's mail through Postal's HTTP API, re-addressing From to the Postal domain and redirecting system mail to the owner, with the originals noted in the body (tests: `49_postal_sendmail`, `tests/postal-setup-test.sh`). Live; Postal accepted a test message but the owner never received it (open, section 7).
@@ -36,7 +36,7 @@ Phases 0 to 6 of the original plan (sites, plugin, alerts, audits, watchlist, ce
 ## 6. State of the code at the end of the session
 Everything is committed, pushed (last commit: Traffic v2) and deployed to the VM, with migration 028 applied. Verified on that exact code: PHP 806/806 on all four database combinations, JS 86/86, browser 26/26, VM 806/806 and healthy, and a live read on one site per Cloudflare account (both ok; countries, device types and response codes stored; referrers refused by Cloudflare's plan on both, remembered until the stored date). **Not yet run on this code:** the WordPress e2e, the ACME e2e and the mail-setup test (they did not change; last passed at the previous commit).
 Traffic v2 summary: migration `028_traffic_facets.sql` (table `traffic_breakdown`, column `traffic_links.unavailable`); `Traffic.php` reads `FACETS` (pages, countries, device types, response codes, referrers); a plan limit on referrers is a fact (remembered 7 days, shown as a plain line), not a warning; the Traffic sources "Reading" column no longer shows `[object HTMLSpanElement]`.
-One finding worth telling the owner: the forum site had about 8,100 responses with code 429 (rate limited) and 4,700 with 404 over the 31 days read; worth a look in Discourse's rate-limit and bot settings.
+One finding worth telling the owner: over the 31 days read, the forum site had about 8,100 responses with code 429 (too many requests) and 4,700 with 404. Cloudflare's numbers do not say who sent the 429s (Discourse's own rate limiting, or a Cloudflare rule), so check both before changing anything.
 
 ## 7. Open items, in the order I would do them
 1. Ask the owner to look at the Traffic page for a few sites and fix what looks off; add a "Read now" per site.
@@ -48,7 +48,9 @@ One finding worth telling the owner: the forum site had about 8,100 responses wi
 7. Liked but not built: Piwigo title/tag suggestions (writes: needs the owner's editorial say), a first-party analytics beacon (design first), a Discourse/Piwigo card on the dashboard.
 
 ## 8. Only the owner can do (remind them)
-Fix or remove the WordPress "Checkout" menu item (WooCommerce redirects it to the cart for empty carts; the audit now ignores it); a second Cloudflare token for any zone in another account; the phone number in the SEO plugin; renew the domains/certificates the alerts mention; set the Google Cloud consent screen to **In production** (in Testing, sign-ins expire after 7 days); replace the broken Backuply Pro copy; remove the temporary SSH keys.
+Link each site to its Search Console property in the new table on the Analytics page (the owner added several Google accounts; nothing is imported for a site until it is linked); Fix or remove the WordPress "Checkout" menu item (WooCommerce redirects it to the cart for empty carts; the audit now ignores it); a second Cloudflare token for any zone in another account; the phone number in the SEO plugin; renew the domains/certificates the alerts mention; set the Google Cloud consent screen to **In production** (in Testing, sign-ins expire after 7 days); replace the broken Backuply Pro copy; remove the temporary SSH keys.
+
+The owner's wrapper scripts for ssh/rsync lived in the old session's scratchpad and are gone: recreate them (an `ssh -i <new key> -o IdentitiesOnly=yes` wrapper per server, and one `rsync -rlptz --itemize-changes` with the exclusions in section 4).
 
 ## 9. Facts learned from real systems (do not re-derive)
 - Cloudflare GraphQL `httpRequestsAdaptiveGroups`: dimensions `date`, `clientRequestPath` (filter `edgeResponseContentTypeName: html`), `clientCountryName`, `clientDeviceType`, `edgeResponseStatus`, `clientRequestHTTPHost` work; `clientRefererHost`/`clientRequestReferer` exist but are plan-gated; `refererHost` and `deviceType` do not exist; schema introspection returned nothing for these tokens. Filters `clientRequestHTTPHost_in` and `requestSource: eyeball`, and `sum { visits edgeResponseBytes }`, `count` work. Seen plan limits: window 30 days, 31 days back, 10,000 rows.
