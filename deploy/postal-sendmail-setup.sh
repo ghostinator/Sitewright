@@ -33,12 +33,15 @@ read -rp "Send the test message TO which address: " TO
 [[ "$TO" =~ ^[^[:space:]@\<\>\"]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || die "that is not an e-mail address"
 read -rp "Sender name shown to recipients (blank for none): " NAME
 [[ "$NAME" =~ ^[A-Za-z0-9\ ._\'-]{0,60}$ ]] || die "the sender name may use letters, digits, spaces and . _ ' -"
+CATCH=""; read -rp "Deliver SYSTEM mail (to your own domain's addresses such as webmaster@, or local ones such as root@localhost) to which address? (blank: leave as it is): " CATCH || true
+if [ -n "$CATCH" ]; then [[ "$CATCH" =~ ^[^[:space:]@\<\>\"]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || die "that is not an e-mail address"; fi
 echo "Mail will be sent from: ${NAME:+$NAME }<$FROM>   (test message to: $TO)"
 
 TS=$(date +%Y%m%d-%H%M%S); NEW_CONF=0; [ -e "$CONF" ] && cp -p "$CONF" "$CONF.bak-$TS" || NEW_CONF=1
 restore() { echo "Restoring what was changed..."; if [ "$NEW_CONF" = 1 ]; then rm -f "$CONF"; elif [ -e "$CONF.bak-$TS" ]; then cp -p "$CONF.bak-$TS" "$CONF"; fi
   [ -e "$POOL.bak-$TS" ] && cp -p "$POOL.bak-$TS" "$POOL" || true; [ -n "$PIWIGO" ] && [ -e "$PIWIGO.bak-$TS" ] && cp -p "$PIWIGO.bak-$TS" "$PIWIGO" || true; }
-printf 'url=%s\nkey=%s\n' "$URL" "$KEY" > "$CONF"; chown "root:$POOL_GROUP" "$CONF" 2>/dev/null || true; chmod 640 "$CONF"
+# from=: mail from any other domain is re-addressed to this one, with the original From noted in the body
+{ printf 'url=%s\nkey=%s\nfrom=%s\n' "$URL" "$KEY" "$FROM"; [ -n "$CATCH" ] && printf 'to=%s\nredirect=system\nredirect_domains=%s\n' "$CATCH" "${CATCH#*@}"; true; } > "$CONF"; chown "root:$POOL_GROUP" "$CONF" 2>/dev/null || true; chmod 640 "$CONF"
 unset KEY
 
 echo "Sending a test message through the script as $POOL_USER ..."

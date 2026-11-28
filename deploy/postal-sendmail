@@ -8,7 +8,16 @@ declare(strict_types=1);
  * including PHPMailer's default transport (Piwigo, for one), goes out through Postal. It reads the whole message from stdin, takes the recipients from
  * the To/Cc/Bcc headers (or from its arguments), removes the Bcc header from what is sent, and takes the sender from -f or the From header.
  *
- * Configuration: /etc/postal-sendmail.conf (root-owned, readable by the PHP user, mode 0640):   url=https://postal.example   key=<server API key>
+ * Configuration: /etc/postal-sendmail.conf (root-owned, readable by the PHP user, mode 0640):   url=https://postal.example   key=<server API key>   [from=noreply@postal.example]
+ *
+ * from= (optional): the address mail must come FROM for DMARC to pass (an address on the Postal host's own domain). A message whose From address is on another domain
+ * is re-addressed: its From becomes this address (keeping the original display name, or the original domain), Reply-To is set to the original sender unless the message
+ * has one, an X-Original-From header is added, and a plain note with the original From is put at the top of the body (in the text part and the HTML part, whatever the
+ * encoding) so you can tell which system sent it and fix it at the source. A message already From that domain (or a subdomain) is passed through untouched.
+ *
+ * to= (optional): where SYSTEM mail goes. Recipients with no real domain (root@localhost) or on redirect_domains=a.example,b.example (and their subdomains) are replaced by this
+ * address (once, even if several), X-Original-To names them, and the same note at the top of the body says who the message was meant for. redirect=all sends EVERYTHING
+ * to this address instead, which also stops mail reaching real users. Without redirect=, only system recipients move; other recipients are untouched.
  * Exit status: 0 sent; 75 could not reach Postal (try later); 1 refused or unusable (bad key, sender not verified, no recipients).
  * Extra command-line options are ignored, so a caller of mail() cannot redirect it (no way to name another config file or server).
  */
@@ -32,9 +41,56 @@ function addresses(string $header): array
     $out = [];
     foreach ($m as $x) {
         $a = trim($x[1] !== '' ? $x[1] : ($x[2] ?? ''));
-        if ($a !== '' && filter_var($a, FILTER_VALIDATE_EMAIL) !== false) { $out[strtolower($a)] ??= $a; }
+        if ($a !== '' && (filter_var($a, FILTER_VALIDATE_EMAIL) !== false || preg_match('/^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}$/', $a) === 1)) { $out[strtolower($a)] ??= $a; }   // root@localhost has no dot, so PHP's validator refuses it
     }
     return array_values($out);
+}
+
+function headerValue(string $unfolded, string $name): ?string
+{
+    return preg_match('/^' . preg_quote($name, '/') . '\s*:\s*(.*)$/im', $unfolded, $m) === 1 ? trim($m[1]) : null;
+}
+
+function decodeBody(string $body, string $cte): string
+{
+    return match ($cte) { 'base64' => (string)base64_decode(preg_replace('/\s+/', '', $body) ?? '', false), 'quoted-printable' => quoted_printable_decode($body), default => $body };
+}
+
+function encodeBody(string $s, string $cte, string $nl): string
+{
+    return match ($cte) { 'base64' => rtrim(chunk_split(base64_encode($s), 76, $nl), "\r\n"), 'quoted-printable' => quoted_printable_encode($s), default => $s };
+}
+
+/**
+ * Put the note at the top of the readable body: the first text/plain part and the first text/html part, found through multipart/* (any depth), never in an attachment.
+ * The part's own transfer encoding (7bit, quoted-printable, base64) is undone and redone, so the rest of the message is unchanged. @param array{plain:bool,html:bool} $done
+ */
+function putNote(string $head, string $body, string $text, string $html, array &$done, string $nl): string
+{
+    $h = preg_replace('/\r?\n[ \t]+/', ' ', $head) ?? '';
+    $ct = headerValue($h, 'Content-Type') ?? 'text/plain';
+    $type = strtolower(trim(explode(';', $ct)[0]));
+    $cte = strtolower(trim(headerValue($h, 'Content-Transfer-Encoding') ?? '7bit'));
+    if (preg_match('/^\s*attachment/i', headerValue($h, 'Content-Disposition') ?? '') === 1) { return $body; }
+    if (str_starts_with($type, 'multipart/') && preg_match('/boundary\s*=\s*"?([^";\s]+)"?/i', $ct, $m) === 1) {
+        $parts = preg_split('/(\r?\n--' . preg_quote($m[1], '/') . '(?:--)?[ \t]*)/', "\n" . $body, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [];
+        for ($i = 2; $i < count($parts); $i += 2) {
+            if (str_ends_with(rtrim($parts[$i - 1]), '--') || !preg_match('/^(\r?\n)(.*)$/s', $parts[$i], $pm)) { continue; }
+            $rest = $pm[2];
+            if (preg_match('/^(\r?\n)(.*)$/s', $rest, $e)) { $ph = ''; $sep = $e[1]; $pb = $e[2]; }
+            elseif (preg_match('/^(.*?)(\r?\n\r?\n)(.*)$/s', $rest, $e)) { $ph = $e[1]; $sep = $e[2]; $pb = $e[3]; }
+            else { continue; }
+            $parts[$i] = $pm[1] . $ph . $sep . putNote($ph, $pb, $text, $html, $done, $nl);
+        }
+        return substr(implode('', $parts), 1);
+    }
+    if ($type === 'text/plain' && !$done['plain']) { $done['plain'] = true; return encodeBody($text . $nl . $nl . decodeBody($body, $cte), $cte, $nl); }
+    if ($type === 'text/html' && !$done['html']) {
+        $done['html'] = true; $s = decodeBody($body, $cte);
+        $s = preg_match('/<body\b[^>]*>/i', $s) === 1 ? (string)preg_replace_callback('/<body\b[^>]*>/i', static fn (array $x): string => $x[0] . $html, $s, 1) : $html . $s;
+        return encodeBody($s, $cte, $nl);
+    }
+    return $body;
 }
 
 // ---- arguments: only recipients, -t, -f/-r <sender> matter; everything else is ignored
@@ -52,7 +108,7 @@ for ($i = 1; $i < $argc; $i++) {
 $confFile = getenv('POSTAL_SENDMAIL_CONF') ?: '/etc/postal-sendmail.conf';   // the env var exists for tests; mail() cannot set it
 $conf = [];
 foreach (is_readable($confFile) ? (file($confFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []) : [] as $line) {
-    if (preg_match('/^\s*(url|key)\s*=\s*(\S+)\s*$/', $line, $m)) { $conf[$m[1]] = $m[2]; }
+    if (preg_match('/^\s*(url|key|from|to|redirect|redirect_domains)\s*=\s*(\S+)\s*$/', $line, $m)) { $conf[$m[1]] = $m[2]; }
 }
 $url = rtrim($conf['url'] ?? '', '/'); $key = $conf['key'] ?? '';
 $loopback = preg_match('#^http://(127\.0\.0\.1|localhost)(:\d+)?$#D', $url) === 1;   // plain http only for a local test server
@@ -83,6 +139,61 @@ if (!$rcpt) { fail('no valid recipient (To, Cc or Bcc header, or arguments)', 1)
 if (count($rcpt) > MAX_RECIPIENTS) { fail('more than ' . MAX_RECIPIENTS . ' recipients', 1); }
 $from = $envelope !== null && $envelope !== '' ? (addresses($envelope)[0] ?? null) : (addresses($hdr['from'])[0] ?? null);
 if ($from === null) { fail('no valid sender (-f option or From header)', 1); }
+
+// ---- re-address mail whose From is not on the allowed domain, and say who it really came from
+$safe = $conf['from'] ?? '';
+if ($safe !== '' && filter_var($safe, FILTER_VALIDATE_EMAIL) === false) { fail('the config file\'s from= is not an e-mail address', 1); }
+$noteLines = [];
+$nl = str_contains($split[0], "\r\n") || str_contains($raw, "\r\n") ? "\r\n" : "\n";
+$ascii = static fn (string $s, int $max = 120): string => substr(preg_replace('/[^\x20-\x7E]/', '?', preg_replace('/[\r\n]+/', ' ', $s) ?? '') ?? '', 0, $max);
+if ($safe !== '') {
+    $safeDomain = strtolower(substr($safe, strrpos($safe, '@') + 1));
+    $allowed = static fn (?string $a): bool => $a !== null && (($d = strtolower(substr($a, strrpos($a, '@') + 1))) === $safeDomain || str_ends_with($d, '.' . $safeDomain));
+    $origAddr = addresses($hdr['from'])[0] ?? null;
+    if (!$allowed($origAddr)) {
+        $decoded = function_exists('iconv_mime_decode') ? (string)@iconv_mime_decode(trim($hdr['from']), ICONV_MIME_DECODE_CONTINUE_ON_ERROR, 'UTF-8') : trim($hdr['from']);
+        $origText = $ascii(trim($decoded) !== '' ? trim($decoded) : '(none)');
+        $name = '';
+        if (preg_match('/^\s*"((?:\\.|[^"\\])*)"\s*</', $decoded, $m)) { $name = stripslashes($m[1]); } elseif (preg_match('/^\s*([^<"]+?)\s*</', $decoded, $m)) { $name = $m[1]; }
+        $name = trim(preg_replace('/["\\<>]/', '', $ascii($name, 60)) ?? '');
+        if ($name === '' || filter_var($name, FILTER_VALIDATE_EMAIL) !== false) { $name = $origAddr !== null ? substr($origAddr, strrpos($origAddr, '@') + 1) : 'Website'; }
+        $sendHead = preg_replace('/^From\s*:[^\r\n]*(\r?\n[ \t]+[^\r\n]*)*\r?\n?/im', '', $sendHead . "\r\n") ?? $sendHead;
+        $sendHead = rtrim($sendHead, "\r\n") . $nl . 'From: "' . $name . '" <' . $safe . '>' . $nl . 'X-Original-From: ' . $origText;
+        if ($origAddr !== null && !preg_match('/^Reply-To\s*:/im', $sendHead)) { $sendHead .= $nl . 'Reply-To: ' . $origAddr; }
+        $noteLines[] = 'Original From: ' . $origText;
+        $noteLines[] = '(re-addressed to ' . $safe . ' so it is delivered and passes DMARC; update the sending system, or Postal, to stop this)';
+    }
+    if ($from === null || !$allowed($from)) { $from = $safe; }   // the envelope sender must be on the allowed domain too
+}
+
+// ---- system mail: recipients on our own domain or with no real domain go to one person instead, and the body says who they were meant for
+$target = $conf['to'] ?? '';
+if ($target !== '' && filter_var($target, FILTER_VALIDATE_EMAIL) === false) { fail('the config file\'s to= is not an e-mail address', 1); }
+if ($target !== '') {
+    $all = strtolower($conf['redirect'] ?? 'system') === 'all';
+    $own = array_values(array_filter(array_map('trim', explode(',', strtolower($conf['redirect_domains'] ?? '')))));
+    $isSystem = static function (string $a) use ($all, $own): bool {
+        if ($all) { return true; }
+        $d = strtolower(substr($a, strrpos($a, '@') + 1));
+        if (!str_contains($d, '.') || preg_match('/\.(local|localdomain|localhost|internal|invalid|lan)$/', $d) === 1) { return true; }   // root@localhost, www-data@host.localdomain
+        foreach ($own as $o) { if ($d === $o || str_ends_with($d, '.' . $o)) { return true; } }
+        return false;
+    };
+    $moved = []; $keep = [];
+    foreach ($rcpt as $a) { if (strcasecmp($a, $target) !== 0 && $isSystem($a)) { $moved[] = $a; } else { $keep[] = $a; } }
+    if ($moved) {
+        $rcpt = array_values(array_unique(array_merge($keep, [$target])));
+        $noteLines[] = 'Original recipient' . (count($moved) > 1 ? 's' : '') . ': ' . $ascii(implode(', ', $moved), 300);
+        $noteLines[] = '(redirected to ' . $target . ' because it is system mail; this server cannot deliver to that address)';
+        $sendHead = rtrim($sendHead, "\r\n") . $nl . 'X-Original-To: ' . $ascii(implode(', ', $moved), 300);
+    }
+}
+if ($noteLines) {
+    $text = implode($nl, $noteLines);
+    $html = '<p style="font:12px/1.4 sans-serif;color:#555;border-bottom:1px solid #ccc;padding-bottom:6px;margin:0 0 12px">' . implode('<br>', array_map(static fn (string $l): string => htmlspecialchars($l, ENT_QUOTES), $noteLines)) . '</p>';
+    $done = ['plain' => false, 'html' => false];
+    $body = putNote($sendHead, $body, $text, $html, $done, $nl);
+}
 
 // ---- send
 $payload = json_encode(['mail_from' => $from, 'rcpt_to' => $rcpt, 'data' => base64_encode($sendHead . "\r\n\r\n" . $body)], JSON_UNESCAPED_SLASHES);

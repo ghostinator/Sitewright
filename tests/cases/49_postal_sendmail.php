@@ -6,7 +6,7 @@ $stub = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", "$root/tests/fixtures/po
 for ($i = 0; $i < 50; $i++) { if (@fsockopen('127.0.0.1', $port, $e, $s, 0.2)) { break; } usleep(100000); }
 register_shutdown_function(function () use ($stub, $tmp) { proc_terminate($stub); foreach (glob("$tmp/*") ?: [] as $f) { @unlink($f); } @rmdir($tmp); });
 $KEY = 'goodkeygoodkeygoodkey1234';
-$conf = function (?string $url = null, ?string $key = null) use ($tmp, $port, $KEY): string { $f = "$tmp/conf-" . bin2hex(random_bytes(3)); file_put_contents($f, "url=" . ($url ?? "http://127.0.0.1:$port") . "\nkey=" . ($key ?? $KEY) . "\n"); return $f; };
+$conf = function (?string $url = null, ?string $key = null, ?string $from = null) use ($tmp, $port, $KEY): string { $f = "$tmp/conf-" . bin2hex(random_bytes(3)); file_put_contents($f, "url=" . ($url ?? "http://127.0.0.1:$port") . "\nkey=" . ($key ?? $KEY) . "\n" . ($from !== null ? "from=$from\n" : '')); return $f; };
 /** @return array{code:int,err:string,req:?array} */
 $run = function (string $message, array $args = ['-t', '-i'], ?string $confFile = null) use ($script, $conf, $log, $tmp): array {
     @unlink($log); $p = proc_open(array_merge([PHP_BINARY, $script], $args), [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $tmp, ['POSTAL_SENDMAIL_CONF' => $confFile ?? $conf(), 'PATH' => (string)getenv('PATH')]);
@@ -54,4 +54,99 @@ test('refusals: a wrong key, an unverified sender, a Postal outage, an unreachab
 test('header tricks do not add recipients or change the sender: a newline-injected Bcc inside another header, a comment, a group', function () use ($run) {
     $r = $run("From: a@ghostinator.co\r\nTo: x@example.org\r\nSubject: Re: test\r\n Bcc: sneaky@example.org\r\n\r\nx"); eq($r['code'], 0, $r['err']); eq($r['req']['body']['rcpt_to'], ['x@example.org'], 'a folded line belongs to Subject, not a Bcc header');
     $r = $run("From: a@ghostinator.co (comment b@evil.example)\r\nTo: friends: x@example.org, (c@evil.example) y@example.org;\r\n\r\nx"); eq($r['code'], 0, $r['err']); eq([$r['req']['body']['mail_from'], $r['req']['body']['rcpt_to']], ['a@ghostinator.co', ['x@example.org', 'y@example.org']]);
+});
+
+// ---- re-addressing: a message From some other domain is sent From the allowed address, and says who it really came from
+$SAFE = 'noreply@postal.example.org'; $withFrom = fn () => $conf(null, null, $SAFE);
+$parts = fn (string $raw): array => explode("\r\n\r\n", str_replace("\n", "\r\n", str_replace("\r\n", "\n", $raw)), 2);
+
+test('From re-addressing: a message from another domain goes out From the allowed address, keeps its display name, replies go to the original sender, and the body starts with who it really came from', function () use ($run, $withFrom, $SAFE, $parts) {
+    $r = $run("From: Art Gallery <webmaster@art.ghostinator.co>\r\nTo: me@example.org\r\nSubject: Welcome\r\n\r\nHello there\r\nSecond line\r\n", ['-t', '-i', '-f', 'webmaster@art.ghostinator.co'], $withFrom()); eq($r['code'], 0, $r['err']);
+    $q = $r['req']; eq($q['body']['mail_from'], $SAFE, 'the envelope sender is the allowed address too'); [$head, $body] = $parts($q['raw']);
+    eq(preg_match_all('/^From:/mi', $head), 1, 'exactly one From header'); ok(str_contains($head, 'From: "Art Gallery" <' . $SAFE . '>'), $head);
+    ok(str_contains($head, 'X-Original-From: Art Gallery <webmaster@art.ghostinator.co>') && str_contains($head, 'Reply-To: webmaster@art.ghostinator.co') && str_contains($head, 'Subject: Welcome') && str_contains($head, 'To: me@example.org'), $head);
+    ok(str_starts_with($body, "Original From: Art Gallery <webmaster@art.ghostinator.co>\r\n(re-addressed to $SAFE so it is delivered and passes DMARC; update the sending system, or Postal, to stop this)\r\n\r\nHello there"), $body); ok(str_contains($body, 'Second line'));
+    eq($q['body']['rcpt_to'], ['me@example.org'], 'recipients are untouched');
+});
+
+test('mail already From the allowed domain or one of its subdomains passes through untouched (no note, no extra headers); an existing Reply-To is kept; no From at all gets one', function () use ($run, $withFrom, $SAFE, $parts) {
+    foreach (['noreply@postal.example.org', 'Bob <bob@mail.postal.example.org>', 'NOREPLY@POSTAL.EXAMPLE.ORG'] as $from) {
+        $r = $run("From: $from\r\nTo: me@example.org\r\nSubject: s\r\n\r\nBody only\r\n", ['-t'], $withFrom()); eq($r['code'], 0, $r['err']); [$head, $body] = $parts($r['req']['raw']);
+        ok(!str_contains($head, 'X-Original-From') && !str_contains($head, 'Reply-To') && str_contains($head, "From: $from") && $body === "Body only\r\n", "$from | $head | $body");
+    }
+    $r = $run("From: Shop <shop@other.example>\r\nReply-To: support@other.example\r\nTo: me@example.org\r\nSubject: s\r\n\r\nx", ['-t'], $withFrom()); [$head] = $parts($r['req']['raw']); eq(preg_match_all('/^Reply-To:/mi', $head), 1); ok(str_contains($head, 'Reply-To: support@other.example'), $head);
+    $r = $run("To: me@example.org\r\nSubject: s\r\n\r\nno from header", ['-t', '-f', 'sender@other.example'], $withFrom()); eq($r['code'], 0, $r['err']); [$head, $body] = $parts($r['req']['raw']);
+    ok(str_contains($head, 'From: "Website" <' . $SAFE . '>') && str_contains($head, 'X-Original-From: (none)') && str_contains($body, 'Original From: (none)') && $r['req']['body']['mail_from'] === $SAFE, $head);
+});
+
+test('the note goes into the readable body whatever the encoding or structure: HTML after <body>, quoted-printable, base64, nested multipart; attachments and other parts are left alone', function () use ($run, $withFrom, $SAFE, $parts) {
+    $orig = 'Original From: Art <w@art.example.net>';
+    $html = $run("From: Art <w@art.example.net>\r\nTo: me@example.org\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<html><body class=\"x\"><p>Hi &amp; bye</p></body></html>", ['-t'], $withFrom()); [, $b] = $parts($html['req']['raw']);
+    ok(preg_match('#<body class="x"><p style="[^"]*">Original From: Art &lt;w@art.example.net&gt;<br>\(re-addressed to noreply@postal.example.org#', $b) === 1 && str_contains($b, '<p>Hi &amp; bye</p>'), $b);
+    $bare = $run("From: Art <w@art.example.net>\r\nTo: me@example.org\r\nContent-Type: text/html\r\n\r\n<p>fragment</p>", ['-t'], $withFrom()); [, $b] = $parts($bare['req']['raw']); ok(str_starts_with($b, '<p style=') && str_ends_with($b, '<p>fragment</p>'), $b);
+    $qp = $run("From: Art <w@art.example.net>\r\nTo: me@example.org\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nCaf=C3=A9 =3D done\r\n", ['-t'], $withFrom()); [, $b] = $parts($qp['req']['raw']);
+    $dec = quoted_printable_decode($b); ok(str_starts_with($dec, $orig) && str_contains($dec, "Caf\xC3\xA9 = done"), $dec);
+    $b64 = $run("From: Art <w@art.example.net>\r\nTo: me@example.org\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode("Caf\xC3\xA9 body"), 76, "\r\n"), ['-t'], $withFrom()); [, $b] = $parts($b64['req']['raw']);
+    $dec = base64_decode(str_replace(["\r", "\n"], '', $b)); ok(str_starts_with($dec, $orig) && str_ends_with($dec, "Caf\xC3\xA9 body"), $dec);
+    $multi = "From: Art <w@art.example.net>\r\nTo: me@example.org\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"OUTER\"\r\n\r\nPreamble\r\n--OUTER\r\nContent-Type: multipart/alternative; boundary=\"INNER\"\r\n\r\n--INNER\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nPLAIN BODY\r\n--INNER\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode('<html><body><b>HTML BODY</b></body></html>'), 76, "\r\n") . "--INNER--\r\n--OUTER\r\nContent-Type: text/plain; name=\"notes.txt\"\r\nContent-Disposition: attachment; filename=\"notes.txt\"\r\n\r\nATTACHMENT TEXT\r\n--OUTER\r\nContent-Type: image/png\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n--OUTER--\r\nEpilogue\r\n";
+    $m = $run($multi, ['-t'], $withFrom()); eq($m['code'], 0, $m['err']); $raw = $m['req']['raw'];
+    ok(str_contains($raw, "Content-Type: text/plain; charset=UTF-8\r\n\r\nOriginal From: Art <w@art.example.net>\r\n(re-addressed") && str_contains($raw, "\r\n\r\nPLAIN BODY"), 'the plain part');
+    preg_match('/Content-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+\/=\r\n]+?)\r\n--INNER--/', $raw, $hm); $h = base64_decode(str_replace(["\r", "\n"], '', $hm[1] ?? '')); ok(preg_match('#<body><p style="[^"]*">Original From: Art &lt;w@art.example.net&gt;#', $h) === 1 && str_contains($h, '<b>HTML BODY</b>'), $h);
+    ok(str_contains($raw, "\r\n\r\nATTACHMENT TEXT\r\n--OUTER") && str_contains($raw, "\r\n\r\niVBORw0KGgo=\r\n--OUTER--") && str_contains($raw, "Preamble\r\n--OUTER") && str_ends_with($raw, "Epilogue\r\n"), 'attachments, preamble and epilogue are untouched');
+    eq(substr_count($raw, 'Original From:'), 1, 'readable once in the plain part (the HTML part is base64, checked above), and not in the attachment');
+    foreach (['--OUTER', '--INNER', '--INNER--', '--OUTER--'] as $d) { ok(str_contains($raw, $d), "boundary $d kept"); }
+});
+
+test('the original From is made safe before it is used: odd display names, encoded names, a name that is an address, line breaks and markup cannot add headers, recipients or HTML', function () use ($run, $withFrom, $SAFE, $parts) {
+    $cases = [
+        ['"Evil\" <x@y>, \"z" <a@other.example>', 'other.example'],
+        ['=?UTF-8?B?' . base64_encode("Gal\xC3\xA9rie d'art") . '?= <a@other.example>', 'Gal?rie'],
+        ['"admin@other.example" <a@other.example>', 'other.example'],
+        ['<script>alert(1)</script> <a@other.example>', 'scriptalert(1)/script'],
+    ];
+    foreach ($cases as [$from, $nameBit]) {
+        $r = $run("From: $from\r\nTo: me@example.org\r\nContent-Type: text/html\r\n\r\n<body>x</body>", ['-t'], $withFrom()); eq($r['code'], 0, $r['err'] . " | $from"); [$head, $body] = $parts($r['req']['raw']);
+        eq(preg_match_all('/^From:/mi', $head), 1, $from); ok(!preg_match('/^(Bcc|Cc|To):.*(evil|y\.)/mi', $head), $head); eq($r['req']['body']['rcpt_to'], ['me@example.org'], $from); ok(!str_contains($body, '<script>') && !preg_match('/<(img|iframe|svg)/i', $body), $body);
+        preg_match('/^From: "([^"]*)" <' . preg_quote($SAFE, '/') . '>\r?$/m', $head, $m); ok(isset($m[1]) && !preg_match('/["\\<>\r\n]/', $m[1]) && mb_strlen($m[1]) <= 60, $head); ok(!preg_match('/[^\x20-\x7E\r\n]/', $head), 'only plain ASCII in the headers: ' . $head);
+    }
+    $long = $run("From: " . str_repeat('N', 300) . " <a@other.example>\r\nTo: me@example.org\r\n\r\nx", ['-t'], $withFrom()); [$head] = $parts($long['req']['raw']); ok(preg_match('/^From: "N{1,60}" </m', $head) === 1 && strlen($head) < 900, substr($head, 0, 200));
+});
+
+test('from= must be an address; without it nothing is rewritten', function () use ($run, $conf, $msg) {
+    $r = $run($msg, ['-t'], $conf(null, null, 'not-an-address')); eq($r['code'], 1); ok(str_contains($r['err'], 'from= is not an e-mail address'), $r['err']);
+    $r = $run("From: Art <w@other.example>\r\nTo: me@example.org\r\nSubject: s\r\n\r\nbody", ['-t'], $conf()); eq($r['code'], 0, $r['err']); [$h, $b] = explode("\r\n\r\n", $r['req']['raw'], 2); ok(str_contains($h, 'From: Art <w@other.example>') && !str_contains($h, 'X-Original') && $b === 'body');
+});
+
+// ---- system mail: recipients on our own domain (or with no real domain) go to one person, and the body says who it was meant for
+$confKv = function (array $kv) use ($tmp, $port, $KEY): string { $f = "$tmp/conf-" . bin2hex(random_bytes(3)); $lines = ["url=http://127.0.0.1:$port", "key=$KEY"]; foreach ($kv as $k => $v) { $lines[] = "$k=$v"; } file_put_contents($f, implode("\n", $lines) . "\n"); return $f; };
+$sysConf = fn (array $more = []) => $confKv($more + ['from' => 'noreply@postal.example.org', 'to' => 'boss@elsewhere.example', 'redirect_domains' => 'ours.example']);
+
+test('system recipients (our own domain and its subdomains, addresses with no real domain) are replaced by the one address, once, and the body names who they were meant for; everyone else still gets their mail', function () use ($run, $sysConf, $parts) {
+    $msg = "From: noreply@postal.example.org\r\nTo: webmaster@art.ours.example, Real Person <real@customer.example>\r\nCc: root@localhost, www-data@host.localdomain, ADMIN@OURS.EXAMPLE\r\nSubject: Nightly\r\n\r\nBody text\r\n";
+    $r = $run($msg, ['-t'], $sysConf()); eq($r['code'], 0, $r['err']); $q = $r['req']; eq($q['body']['rcpt_to'], ['real@customer.example', 'boss@elsewhere.example'], 'the real person keeps their mail; the system addresses become one'); [$head, $body] = $parts($q['raw']);
+    ok(str_contains($head, 'X-Original-To: webmaster@art.ours.example, root@localhost, www-data@host.localdomain, ADMIN@OURS.EXAMPLE'), $head);
+    ok(str_starts_with($body, "Original recipients: webmaster@art.ours.example, root@localhost, www-data@host.localdomain, ADMIN@OURS.EXAMPLE\r\n(redirected to boss@elsewhere.example because it is system mail; this server cannot deliver to that address)\r\n\r\nBody text"), $body);
+    ok(!str_contains($head, 'Original From') && str_contains($head, 'From: noreply@postal.example.org'), 'From was already fine: untouched');
+    $one = $run("From: noreply@postal.example.org\r\nTo: webmaster@ours.example\r\nSubject: s\r\n\r\nx", ['-t'], $sysConf()); eq($one['req']['body']['rcpt_to'], ['boss@elsewhere.example']); ok(str_contains($one['req']['raw'], 'Original recipient: webmaster@ours.example'), 'singular for one address');
+});
+
+test('nothing moves when there is nothing to move: the target is already a recipient, or all recipients are outside; a lookalike domain is not "ours"; without to= nothing changes', function () use ($run, $sysConf, $confKv, $parts) {
+    $same = $run("From: noreply@postal.example.org\r\nTo: boss@elsewhere.example, webmaster@ours.example\r\nSubject: s\r\n\r\nx", ['-t'], $sysConf()); eq($same['req']['body']['rcpt_to'], ['boss@elsewhere.example'], 'one copy only, even when the target was already there'); ok(str_contains($same['req']['raw'], 'Original recipient: webmaster@ours.example'));
+    $none = $run("From: noreply@postal.example.org\r\nTo: a@customer.example, b@notours.example, c@ours.example.evil.example\r\nSubject: s\r\n\r\nplain", ['-t'], $sysConf()); eq($none['req']['body']['rcpt_to'], ['a@customer.example', 'b@notours.example', 'c@ours.example.evil.example']); [$h, $b] = $parts($none['req']['raw']); ok(!str_contains($h, 'X-Original-To') && $b === 'plain', "$h | $b");
+    $own = $run("From: noreply@postal.example.org\r\nTo: boss@elsewhere.example\r\nSubject: s\r\n\r\nplain", ['-t'], $sysConf()); [$h, $b] = $parts($own['req']['raw']); eq($b, 'plain', 'a message to the target itself gets no note');
+    $off = $run("From: noreply@postal.example.org\r\nTo: webmaster@ours.example\r\nSubject: s\r\n\r\nplain", ['-t'], $confKv(['from' => 'noreply@postal.example.org'])); eq($off['req']['body']['rcpt_to'], ['webmaster@ours.example']);
+    $bad = $run("From: a@postal.example.org\r\nTo: x@ours.example\r\n\r\nx", ['-t'], $confKv(['to' => 'not-an-address'])); eq($bad['code'], 1); ok(str_contains($bad['err'], 'to= is not an e-mail address'), $bad['err']);
+});
+
+test('redirect=all sends every message to the one address, whoever it was for', function () use ($run, $sysConf, $parts) {
+    $r = $run("From: noreply@postal.example.org\r\nTo: a@customer.example, b@other.example\r\nBcc: c@third.example\r\nSubject: s\r\n\r\nbody", ['-t'], $sysConf(['redirect' => 'all'])); eq($r['req']['body']['rcpt_to'], ['boss@elsewhere.example']);
+    [, $b] = $parts($r['req']['raw']); ok(str_starts_with($b, 'Original recipients: a@customer.example, b@other.example, c@third.example'), $b);
+});
+
+test('a message that needs both rewrites gets ONE note (in the text part and the HTML part) saying who it was from and who it was for; the other parts are untouched', function () use ($run, $sysConf, $parts) {
+    $multi = "From: Art <webmaster@art.other.example>\r\nTo: webmaster@ours.example\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"B\"\r\n\r\n--B\r\nContent-Type: text/plain\r\n\r\nPLAIN\r\n--B\r\nContent-Type: text/html\r\n\r\n<html><body>HTML</body></html>\r\n--B--\r\n";
+    $r = $run($multi, ['-t'], $sysConf()); eq($r['code'], 0, $r['err']); $raw = $r['req']['raw']; eq($r['req']['body']['rcpt_to'], ['boss@elsewhere.example']); eq($r['req']['body']['mail_from'], 'noreply@postal.example.org');
+    ok(str_contains($raw, "Content-Type: text/plain\r\n\r\nOriginal From: Art <webmaster@art.other.example>\r\n(re-addressed to noreply@postal.example.org so it is delivered and passes DMARC; update the sending system, or Postal, to stop this)\r\nOriginal recipient: webmaster@ours.example\r\n(redirected to boss@elsewhere.example because it is system mail; this server cannot deliver to that address)\r\n\r\nPLAIN"), $raw);
+    ok(preg_match('#<body><p style="[^"]*">Original From: Art &lt;webmaster@art.other.example&gt;<br>\(re-addressed[^<]*<br>Original recipient: webmaster@ours.example<br>\(redirected to boss@elsewhere.example[^<]*</p>HTML</body>#', $raw) === 1, $raw);
+    eq(substr_count($raw, 'Original recipient:'), 2, 'once in each readable part, nowhere else'); ok(str_contains($raw, 'X-Original-From:') && str_contains($raw, 'X-Original-To: webmaster@ours.example'));
 });

@@ -59,8 +59,14 @@ check "...and still parses" php -l $T/config.inc.php
 check "...other settings were not touched" has "\$conf['smtp_host'] = '';" $T/config.inc.php
 check "the config file is mode 640" [ "$(stat -c %a $T/postal.conf)" = 640 ]
 check "...holds the key" has "key=goodkeygoodkeygoodkey1234" $T/postal.conf
+check "...and the From address mail is re-addressed to" has "from=noreply@ghostinator.co" $T/postal.conf
 check "...and the key is not in the script's output" no goodkeygoodkey $T/out
 check "backups of the pool and the Piwigo config exist" ls $T/art.conf.bak-* $T/config.inc.php.bak-*
+
+# 4b. system mail address: asked for, validated, and written
+rc=$(printf 'goodkeygoodkeygoodkey1234\nnoreply@ghostinator.co\nme@example.org\nArt Gallery\nnot-an-address\n' | setup); check "a bad system-mail address is refused" [ "$rc" = 1 ]; check "...with the reason" has "not an e-mail address" $T/out
+rc=$(printf 'goodkeygoodkeygoodkey1234\nnoreply@ghostinator.co\nme@example.org\nArt Gallery\nboss@ghostinator.co\n' | setup); check "a system-mail address is accepted" [ "$rc" = 0 ]
+check "...and written with its domain as the 'own domain'" has "to=boss@ghostinator.co" $T/postal.conf; check "...in system mode" has "redirect=system" $T/postal.conf; check "...for that domain" has "redirect_domains=ghostinator.co" $T/postal.conf; check "...still mode 640" [ "$(stat -c %a $T/postal.conf)" = 640 ]
 
 # 5. running it again replaces, never duplicates
 printf 'goodkeygoodkeygoodkey1234\nnoreply@ghostinator.co\nme@example.org\nArt Gallery\n' | setup > /dev/null
