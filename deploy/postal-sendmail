@@ -203,7 +203,11 @@ $res = @file_get_contents($url . '/api/v1/send/raw', false, $ctx);
 $status = isset($http_response_header[0]) && preg_match('#\s(\d{3})\s#', $http_response_header[0], $s) ? (int)$s[1] : 0;
 if ($res === false || $status === 0) { fail('could not reach the Postal server', 75); }
 $j = json_decode($res, true);
-if ($status === 200 && is_array($j) && ($j['status'] ?? '') === 'success') { exit(0); }
+if ($status === 200 && is_array($j) && ($j['status'] ?? '') === 'success') {
+    // POSTAL_SENDMAIL_DEBUG=1 (set it by hand to test; a mail() caller cannot) says what was sent and what Postal answered, so a message can be found in Postal's log
+    if (getenv('POSTAL_SENDMAIL_DEBUG') === '1') { fwrite(STDERR, 'postal-sendmail: accepted. mail_from=' . $from . ' rcpt_to=' . implode(',', $rcpt) . ' message_id=' . preg_replace('/[^A-Za-z0-9@<>._-]/', '', (string)($j['data']['message_id'] ?? '?')) . ' ids=' . json_encode(array_map(static fn ($m) => $m['id'] ?? null, (array)($j['data']['messages'] ?? []))) . "\n"); }
+    exit(0);
+}
 $code = is_array($j) && is_string($j['data']['code'] ?? null) ? preg_replace('/[^A-Za-z0-9_]/', '', $j['data']['code']) : '';
 fail(match (true) {
     $status === 401 || $status === 403 || $code === 'InvalidServerAPIKey' => 'Postal rejected the API key',

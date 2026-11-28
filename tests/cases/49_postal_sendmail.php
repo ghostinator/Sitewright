@@ -8,10 +8,10 @@ register_shutdown_function(function () use ($stub, $tmp) { proc_terminate($stub)
 $KEY = 'goodkeygoodkeygoodkey1234';
 $conf = function (?string $url = null, ?string $key = null, ?string $from = null) use ($tmp, $port, $KEY): string { $f = "$tmp/conf-" . bin2hex(random_bytes(3)); file_put_contents($f, "url=" . ($url ?? "http://127.0.0.1:$port") . "\nkey=" . ($key ?? $KEY) . "\n" . ($from !== null ? "from=$from\n" : '')); return $f; };
 /** @return array{code:int,err:string,req:?array} */
-$run = function (string $message, array $args = ['-t', '-i'], ?string $confFile = null) use ($script, $conf, $log, $tmp): array {
-    @unlink($log); $p = proc_open(array_merge([PHP_BINARY, $script], $args), [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $tmp, ['POSTAL_SENDMAIL_CONF' => $confFile ?? $conf(), 'PATH' => (string)getenv('PATH')]);
+$run = function (string $message, array $args = ['-t', '-i'], ?string $confFile = null, array $extraEnv = []) use ($script, $conf, $log, $tmp): array {
+    @unlink($log); $p = proc_open(array_merge([PHP_BINARY, $script], $args), [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $tmp, ['POSTAL_SENDMAIL_CONF' => $confFile ?? $conf(), 'PATH' => (string)getenv('PATH')] + $extraEnv);
     fwrite($pipes[0], $message); fclose($pipes[0]); stream_get_contents($pipes[1]); $err = stream_get_contents($pipes[2]); $code = proc_close($p);
-    if ($code === 0 && $err !== '') { throw new RuntimeException('a successful run must be silent, but wrote to stderr: ' . $err); }   // a PHP warning (a bad regex, say) would otherwise pass unnoticed
+    if ($code === 0 && $err !== '' && !$extraEnv) { throw new RuntimeException('a successful run must be silent, but wrote to stderr: ' . $err); }   // a PHP warning (a bad regex, say) would otherwise pass unnoticed
     $line = is_file($log) ? trim((string)file_get_contents($log)) : ''; $req = $line === '' ? null : json_decode(explode("\n", $line)[0], true);
     if ($req) { $req['raw'] = base64_decode((string)($req['body']['data'] ?? '')); }
     return ['code' => $code, 'err' => $err, 'req' => $req];
@@ -164,4 +164,9 @@ test('display names with backslashes, quotes and angle brackets are cleaned (no 
         $r = $run("From: $from\r\nTo: me@example.org\r\nSubject: s\r\n\r\nx", ['-t'], $withFrom()); eq($r['code'], 0, $r['err'] . " | $from"); [$head] = $parts($r['req']['raw']);
         eq(preg_match_all('/^From:/mi', $head), 1, $from); ok(str_contains($head, 'From: "' . $want . '" <' . $SAFE . '>'), "$from -> " . $head);
     }
+});
+
+test('debug mode (set by hand, never by a mail() caller) says what was sent and the id Postal gave it; normal runs stay silent', function () use ($run, $msg) {
+    $r = $run($msg, ['-t'], null, ['POSTAL_SENDMAIL_DEBUG' => '1']); eq($r['code'], 0); ok(str_contains($r['err'], 'accepted. mail_from=noreply@ghostinator.co rcpt_to=brandon@ghostinator.co,john@example.org,'), $r['err']);
+    $q = $run($msg); eq([$q['code'], $q['err']], [0, ''], 'silent without the variable');
 });
