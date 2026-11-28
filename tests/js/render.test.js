@@ -979,6 +979,28 @@ test('piwigo photos: before the first read it explains it only reads; afterwards
     [...box.querySelectorAll('select')].forEach(i => i.remove()); assertInert(box, p, 'piwigo photos'); }
 });
 
+test('clarity: before connecting it explains what Clarity is and what it can miss, with only a password token box; connected, it shows each kept answer as small tables of what Clarity returned; errors, empty answers and non-admins are handled; text only', () => {
+  const { SW, box } = load();
+  const site = { id: 8, name: 'Shop' };
+  SW.renderClarity(box, site, { connected: false, status: null, error: null, last_pull_at: null, day: null, pulls: {} }, true);
+  assert.match(box.textContent, /ad blocker can hide some visitors.*behaviour, not to count visitors.*Settings, Data Export.*three requests.*10 a day/s); assert.equal(box.querySelector('#clarity-token').type, 'password'); assert.equal(box.querySelector('details').hasAttribute('open'), true); assert.equal(box.querySelectorAll('[data-action]').length, 0); assert.equal(box.querySelector('#clarity-form').dataset.id, '8');
+  const d = { connected: true, status: 'ok', error: null, last_pull_at: '2026-11-29 10:00:00', day: '2026-11-29', pulls: {
+    all: [{ metricName: 'Traffic', information: [{ totalSessionCount: '9554', totalBotSessionCount: '8369', PagesPerSessionPercentage: 1.0931 }] }, { metricName: 'Empty', information: [] }],
+    URL: [{ metricName: 'PopularPages', information: [{ Url: 'https://s.example/a', visitsCount: '40' }, { Url: 'https://s.example/b', visitsCount: null }] }], Source: [] } };
+  box.replaceChildren(); SW.renderClarity(box, site, d, true);
+  assert.ok(!/\[object /.test(box.textContent)); assert.match(box.textContent, /Last kept: 2026-11-29 \(UTC\).*read 2026-11-29 10:00:00 UTC/s); assert.deepEqual([...box.querySelectorAll('h5')].map(h => h.textContent), ['Totals for the last 24 hours', 'By page', 'By source']);
+  const heads = [...box.querySelectorAll('th')].map(h => h.textContent); assert.deepEqual(heads, ['totalSessionCount', 'totalBotSessionCount', 'PagesPerSessionPercentage', 'Url', 'visitsCount']); const cells = [...box.querySelectorAll('tbody td')].map(c => c.textContent); assert.deepEqual(cells, ['9554', '8369', '1.0931', 'https://s.example/a', '40', 'https://s.example/b', '–']);
+  assert.match(box.textContent, /No rows\./); assert.match(box.textContent, /Clarity returned nothing for this\./); assert.deepEqual([...box.querySelectorAll('[data-action]')].map(b => b.dataset.action), ['clarity-pull', 'clarity-disconnect']); assert.equal(box.querySelector('details').hasAttribute('open'), false);
+  box.replaceChildren(); SW.renderClarity(box, site, d, false); assert.equal(box.querySelector('#clarity-token'), null); assert.equal(box.querySelectorAll('[data-action]').length, 0, 'read-only for others');
+  box.replaceChildren(); SW.renderClarity(box, site, { ...d, status: 'error', error: 'Clarity did not accept the token.', day: null, last_pull_at: null, pulls: {} }, true); assert.match(box.querySelector('.alert-error').textContent, /did not accept the token/); assert.match(box.textContent, /Nothing kept yet.*waiting for the first read/s);
+  const many = { metricName: 'M', information: Array.from({ length: 30 }, (_, i) => ({ a: i })) }; box.replaceChildren(); SW.renderClarity(box, site, { ...d, pulls: { all: [many] } }, true); assert.equal(box.querySelectorAll('tbody tr').length, 10, 'only the first rows');
+  const p = '<img src=x onerror=alert(1)>'; box.replaceChildren(); SW.renderClarity(box, { id: 8, name: p }, { ...d, error: p, status: 'error', day: p, last_pull_at: p, pulls: { all: [{ metricName: p, information: [{ [p]: p, k: p }] }] } }, true); [...box.querySelectorAll('input,form')].forEach(i => i.remove()); assertInert(box, p, 'clarity'); assert.ok(box.textContent.includes(p));
+});
+test('sites list: a site that loads Clarity (or is connected) has a Clarity button, others do not', () => {
+  const { SW, box } = load(); const base = { base_url: 'https://x.example', last_status: 'never', last_sync_at: null, plugin_version: null, last_error: null, sync_enabled: 0, discourse: false, piwigo: false };
+  SW.renderSites(box, [{ ...base, id: 1, name: 'A', clarity: true }, { ...base, id: 2, name: 'B', clarity: false }, { ...base, id: 3, name: 'C' }]);
+  assert.deepEqual([...box.querySelectorAll('.list-item')].map(i => !!i.querySelector('[data-action="clarity-open"]')), [true, false, false]);
+});
 test('piwigo: before connecting it explains what is needed and shows only the key form; when connected it shows version, update flags, counts and plugins; unknown is not "up to date"; everything is text', () => {
   const { SW, box } = load();
   const site = { id: 7, name: 'Art' };

@@ -234,7 +234,7 @@
             el('small', { class: 'text-muted break-all', text: Number(s.sync_enabled) === 0 ? s.base_url + ' | analysed and monitored from here, no plugin' + (s.platform ? ' | built with ' + s.platform : '')
                 : s.base_url + ' | last sync: ' + (s.last_sync_at || 'never') + (s.plugin_version ? ' | plugin ' + s.plugin_version : '') }),
             s.last_error ? el('div', { class: 'alert alert-error', text: s.last_error }) : null],
-            [smallButton('Setup guide', 'site-profile', s.id, 'btn-primary')].concat(Number(s.sync_enabled) === 0 ? [].concat(s.discourse ? [smallButton('Discourse', 'discourse-open', s.id)] : [], s.piwigo ? [smallButton('Piwigo', 'piwigo-open', s.id)] : [], /WordPress/i.test(s.platform || '') ? [smallButton('Connect plugin', 'site-enable-plugin', s.id)] : []) : [smallButton('Sync now', 'site-sync', s.id), smallButton('New secret', 'site-rotate', s.id)]).concat([deleteButton('delete-site', s.id)]))));
+            [smallButton('Setup guide', 'site-profile', s.id, 'btn-primary')].concat(Number(s.sync_enabled) === 0 ? [].concat(s.discourse ? [smallButton('Discourse', 'discourse-open', s.id)] : [], s.piwigo ? [smallButton('Piwigo', 'piwigo-open', s.id)] : [], s.clarity ? [smallButton('Clarity', 'clarity-open', s.id)] : [], /WordPress/i.test(s.platform || '') ? [smallButton('Connect plugin', 'site-enable-plugin', s.id)] : []) : [smallButton('Sync now', 'site-sync', s.id), smallButton('New secret', 'site-rotate', s.id)]).concat([deleteButton('delete-site', s.id)]))));
     }
 
     const DISCOURSE_STATS = [['topics_count', 'Topics'], ['posts_count', 'Posts'], ['users_count', 'Members'], ['active_users_30_days', 'Active in 30 days'], ['topics_7_days', 'New topics in 7 days'], ['posts_7_days', 'New posts in 7 days'], ['likes_count', 'Likes']];
@@ -268,6 +268,38 @@
         if (d.connected && d.api_user) form.querySelector('#discourse-user').value = d.api_user;
         nodes.push(el('details', {}, el('summary', { text: d.connected ? 'Change the key' : 'Connect' }), form));
         if (!d.connected) form.parentNode.setAttribute('open', 'open');
+        setContent(container, ...nodes);
+    }
+
+    const CLARITY_PART = { all: 'Totals for the last 24 hours', URL: 'By page', Source: 'By source' };
+    /**
+     * A site's Microsoft Clarity connection. d = {connected, status, error, last_pull_at, day, pulls:{all|URL|Source: [{metricName, information:[{key: plain value}]}]}}. What Clarity returned is shown as it is,
+     * one small table per metric (the first rows), because Clarity decides the field names. The token is only ever typed here and never shown.
+     */
+    function renderClarity(container, site, d, canAdmin) {
+        const nodes = [el('h4', { text: 'Microsoft Clarity: ' + site.name })];
+        if (!d.connected) nodes.push(muted('Clarity records how visitors behave on a page (scrolling, clicks that go nowhere, time spent). It runs as a script in the visitor\'s browser, so an ad blocker can hide some visitors from it: use it to see behaviour, not to count visitors. In Clarity, as the project administrator: Settings, Data Export, Generate new API token, and enter it below. Sitewright makes one daily read of three requests (Clarity allows 10 a day) and keeps what it gets.'));
+        else {
+            if (d.status === 'error' && d.error) nodes.push(el('div', { class: 'alert alert-error', text: d.error }));
+            nodes.push(el('p', {}, d.day ? el('strong', { text: 'Last kept: ' + d.day + ' (UTC)' }) : el('strong', { text: 'Nothing kept yet' }), ' ', el('small', { class: 'text-muted', text: d.last_pull_at ? 'read ' + d.last_pull_at + ' UTC' : 'waiting for the first read' })));
+            for (const key of ['all', 'URL', 'Source']) {
+                const metrics = (d.pulls || {})[key]; if (!metrics) continue;
+                nodes.push(el('h5', { text: CLARITY_PART[key] }));
+                if (!metrics.length) { nodes.push(muted('Clarity returned nothing for this.')); continue; }
+                for (const m of metrics) {
+                    const rows = (m.information || []).slice(0, 10), cols = [...new Set(rows.flatMap(r => Object.keys(r)))].slice(0, 8);
+                    nodes.push(el('p', {}, el('strong', { text: m.metricName })));
+                    nodes.push(rows.length ? tableOf(cols, rows.map(r => el('tr', {}, ...cols.map(c => el('td', { class: 'break-all', text: r[c] === null || r[c] === undefined ? '–' : String(r[c]) }))))) : muted('No rows.'));
+                }
+            }
+            if (canAdmin) nodes.push(el('p', {}, smallButton('Read what is missing today', 'clarity-pull', site.id, 'btn-primary'), ' ', smallButton('Disconnect', 'clarity-disconnect', site.id)));
+        }
+        if (canAdmin) {
+            const form = el('form', { class: 'form', attrs: { id: 'clarity-form', autocomplete: 'off' }, data: { id: site.id } },
+                el('div', { class: 'form-row' }, el('label', { text: 'API token ', attrs: { for: 'clarity-token' } }, el('input', { attrs: { id: 'clarity-token', type: 'password', required: 'required', maxlength: '4000', autocomplete: 'new-password' } }))),
+                muted('Stored encrypted and never shown again. Saving it replaces any token stored before and reads Clarity once now.'), el('button', { class: 'btn btn-primary', text: d.connected ? 'Replace the token' : 'Connect', attrs: { type: 'submit' } }));
+            const det = el('details', {}, el('summary', { text: d.connected ? 'Change the token' : 'Connect' }), form); if (!d.connected) det.setAttribute('open', 'open'); nodes.push(det);
+        }
         setContent(container, ...nodes);
     }
 
@@ -1081,7 +1113,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderClarity, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -1344,6 +1376,13 @@
         const box = document.getElementById('traffic-sources'); if (!box || !isAdmin()) return;
         try { renderTrafficSources(box, await apiRequest('GET', '/traffic/sources'), siteList); } catch (e) { showError(box, 'Could not load the accounts: ' + e.message); }
     };
+    let claritySiteId = null;
+    const loadClarity = async () => {
+        const box = document.getElementById('clarity-panel'); if (!box || !claritySiteId) return;
+        const site = siteList.find(s => s.id === Number(claritySiteId)); if (!site) return;
+        try { renderClarity(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(claritySiteId) + '/clarity'), isAdmin()); box.classList.remove('hidden'); }
+        catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); box.classList.remove('hidden'); }
+    };
     let piwigoSiteId = null;
     const piwigoPhotos = { issue: 'any', offset: 0, limit: 50 };
     const loadPiwigoPhotos = async () => {
@@ -1479,6 +1518,15 @@
     let lastGenerated = '';
 
     const submitHandlers = {
+        'clarity-form': async form => {
+            const box = document.getElementById('clarity-panel'), id = form.dataset.id;
+            try {
+                await apiRequest('POST', '/sites/' + encodeURIComponent(id) + '/clarity', { token: form.querySelector('#clarity-token').value.trim() });
+                form.querySelector('#clarity-token').value = '';
+                await runJob('/sites/' + encodeURIComponent(id) + '/clarity/pull', {}, box, 'Reading Clarity'); showToast('Connected and read');
+            } catch (e) { showToast(e.message, 'error'); }   // what was typed stays after a refusal, so a typo can be fixed
+            loadClarity();
+        },
         'traffic-add-form': async form => {
             try {
                 const d = await apiRequest('POST', '/traffic/sources', { name: form.querySelector('#traffic-name').value.trim(), token: form.querySelector('#traffic-token').value.trim() });
@@ -1750,6 +1798,9 @@
         catch (e) { showToast(e.message, 'error'); }
     };
     const clickActions = {
+        'clarity-open': t => { claritySiteId = t.dataset.id; loadClarity().then(() => { const b = document.getElementById('clarity-panel'); if (b && b.scrollIntoView) b.scrollIntoView({ block: 'nearest' }); }); },
+        'clarity-pull': async t => { const box = document.getElementById('clarity-panel'); try { await runJob('/sites/' + encodeURIComponent(t.dataset.id) + '/clarity/pull', {}, box, 'Reading Clarity'); showToast('Clarity read'); } catch (e) { showToast(e.message, 'error'); } loadClarity(); },
+        'clarity-disconnect': async t => { if (!confirm('Disconnect Clarity? The stored token and what was read are deleted.')) return; await apiRequest('DELETE', '/sites/' + encodeURIComponent(t.dataset.id) + '/clarity'); showToast('Disconnected'); loadClarity(); },
         'traffic-test': async t => { try { const r = await apiRequest('POST', '/traffic/sources/' + encodeURIComponent(t.dataset.id) + '/test', {}); showToast(r.message, r.ok ? undefined : 'error'); } catch (e) { showToast(e.message, 'error'); } loadTrafficSources(); },
         'traffic-remove': async t => { if (!confirm('Remove this Cloudflare account? The numbers already kept stay; no new ones are read.')) return; await apiRequest('DELETE', '/traffic/sources/' + encodeURIComponent(t.dataset.id)); showToast('Removed'); loadTrafficSources(); loadTraffic(); },
         'traffic-link-save': async t => {

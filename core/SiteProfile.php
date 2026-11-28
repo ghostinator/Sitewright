@@ -24,6 +24,7 @@ final class SiteProfile
         'sitemap_url'   => ['Sitemap address', 'site', 500, false],
         'https'         => ['Secure connection (HTTPS)', 'check', 60, true],
         'robots'        => ['Search engines allowed in', 'check', 100, true],
+        'clarity'       => ['Microsoft Clarity on the page', 'check', 60, true],
         'business_name' => ['Business name', 'business', 150, false],
         'phone'         => ['Phone', 'business', 30, false],
         'street'        => ['Street address', 'business', 200, false],
@@ -96,6 +97,7 @@ final class SiteProfile
         $set('description', self::clean($xp->evaluate('string(//meta[translate(@name,"DESCRIPTION","description")="description"][1]/@content)'), $max('description')));
         $lang = self::clean($xp->evaluate('string(/html/@lang)'), 35);
         if ($lang !== null && preg_match('/^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8}){0,3}$/D', $lang)) { $out['language'] = $lang; }
+        if (preg_match('#clarity\.ms/tag/([A-Za-z0-9]{4,20})#', $body, $cm) === 1) { $out['clarity'] = 'Yes (project ' . $cm[1] . ')'; }   // only a site that has it gets this row
         $out['https'] = str_starts_with($finalUrl, 'https://') ? 'Yes' : 'No: the site is served over plain http';
 
         // platform

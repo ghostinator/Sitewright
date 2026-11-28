@@ -13,12 +13,14 @@ final class SiteController
         // what each site is built with (read from its home page) decides which connector buttons it gets; an existing connection always keeps its button
         $built = array_column($db->fetchAll('SELECT site_id, found FROM `' . $db->t('site_profile') . "` WHERE field = 'platform'"), 'found', 'site_id');
         $has = static fn (string $t): array => array_flip(array_map('intval', array_column($db->fetchAll('SELECT site_id FROM `' . $db->t($t) . '`'), 'site_id')));
-        $disc = $has('site_discourse'); $pwg = $has('site_piwigo');
+        $disc = $has('site_discourse'); $pwg = $has('site_piwigo'); $clarSite = $has('site_clarity');
+        $clar = array_flip(array_map('intval', array_column($db->fetchAll('SELECT site_id FROM `' . $db->t('site_profile') . "` WHERE field = 'clarity' AND found IS NOT NULL"), 'site_id')));   // the page loads Clarity's tag
         foreach ($rows as &$r) {
             $b = (string)($built[$r['id']] ?? '');
             $r['platform'] = $b !== '' ? $b : null;
             $r['discourse'] = stripos($b, 'Discourse') !== false || isset($disc[(int)$r['id']]);
             $r['piwigo'] = stripos($b, 'Piwigo') !== false || isset($pwg[(int)$r['id']]);
+            $r['clarity'] = isset($clar[(int)$r['id']]) || isset($clarSite[(int)$r['id']]);
         }
         unset($r);
         $accounts = array_map(static fn (array $a): array => ['id' => (int)$a['id'], 'name' => $a['name'], 'type_label' => DnsProvider::TYPES[$a['type']] ?? $a['type']], $db->fetchAll('SELECT id, name, type FROM `' . $db->t('dns_providers') . '` ORDER BY name'));
@@ -118,7 +120,7 @@ final class SiteController
         $id = Validator::id($params['id'] ?? null);
         $site = $this->find($id);
         Database::getInstance()->delete('sites', ['id' => $id]);
-        foreach (['site_profile', 'site_remote', 'site_pages', 'site_seo', 'site_expiry', 'media_missing', 'site_discourse', 'site_piwigo', 'piwigo_photos', 'traffic_links', 'traffic_daily', 'traffic_paths', 'traffic_referrers', 'traffic_breakdown'] as $t) { Database::getInstance()->delete($t, ['site_id' => $id]); }
+        foreach (['site_profile', 'site_remote', 'site_pages', 'site_seo', 'site_expiry', 'media_missing', 'site_discourse', 'site_piwigo', 'piwigo_photos', 'site_clarity', 'clarity_pulls', 'traffic_links', 'traffic_daily', 'traffic_paths', 'traffic_referrers', 'traffic_breakdown'] as $t) { Database::getInstance()->delete($t, ['site_id' => $id]); }
         Audit::log('site_removed', null, '', $site['name']);
         Response::success('Site removed (its rules and 404 entries are kept)');
     }
