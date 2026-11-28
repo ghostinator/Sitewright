@@ -196,7 +196,14 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                     </form>
                     <p class="text-muted"><small>With a site chosen in the header its address is used. A site is audited by one run at a time. A limited number of audits run at once (Settings, Monitoring); the rest wait in line and the list below shows each one\'s place.</small></p>
                     <?php endif; ?>
+                </div>
+                <div class="card" id="audit-history-card">
+                    <h3>Audit history</h3>
+                    <p class="text-muted">Every audit, newest first, with its place in line while it waits. Choose <strong>View</strong> to open one; its details appear in the next section.</p>
                     <div id="audit-runs" class="list-area"></div>
+                </div>
+                <div class="card" id="audit-details-card">
+                    <h3>Audit details</h3>
                     <div id="audit-report" class="list-area"></div>
                 </div></div>
 

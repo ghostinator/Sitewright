@@ -60,13 +60,18 @@ class AnalyticsController
         $pw = $projectId > 0 ? ' AND project_id = :p' : '';
         $q = ['s' => $start, 'e' => $end] + ($projectId > 0 ? ['p' => $projectId] : []);
 
+        // With a site chosen: that site's top 20. With All sites: the top 50 across every site, each tagged with its site (the same words for two sites are two rows), and a row per site.
+        $st = $this->db->t('sites');
         $keywords = $this->db->fetchAll(
-            "SELECT keyword, SUM(impressions) AS total_impressions, SUM(clicks) AS total_clicks, AVG(position) AS avg_position, AVG(ctr) AS avg_ctr, MAX(is_sample) AS is_sample
-             FROM `$k` WHERE `date` BETWEEN :s AND :e$pw GROUP BY keyword ORDER BY total_impressions DESC LIMIT 20", $q);
+            "SELECT k.project_id, s.name AS site, k.keyword, SUM(k.impressions) AS total_impressions, SUM(k.clicks) AS total_clicks, AVG(k.position) AS avg_position, AVG(k.ctr) AS avg_ctr, MAX(k.is_sample) AS is_sample
+             FROM `$k` k LEFT JOIN `$st` s ON s.id = k.project_id WHERE k.`date` BETWEEN :s AND :e" . ($projectId > 0 ? ' AND k.project_id = :p' : '') . ' GROUP BY k.project_id, s.name, k.keyword ORDER BY total_impressions DESC LIMIT ' . ($projectId > 0 ? 20 : 50), $q);
+        $sites = $projectId > 0 ? [] : $this->db->fetchAll(
+            "SELECT k.project_id, s.name AS site, COUNT(DISTINCT k.keyword_hash) AS keywords, SUM(k.impressions) AS impressions, SUM(k.clicks) AS clicks, AVG(k.position) AS avg_position
+             FROM `$k` k LEFT JOIN `$st` s ON s.id = k.project_id WHERE k.`date` BETWEEN :s AND :e GROUP BY k.project_id, s.name ORDER BY impressions DESC", $q);
         $summary = $this->db->fetchOne(
             "SELECT SUM(impressions) AS total_impressions, SUM(clicks) AS total_clicks, AVG(position) AS avg_position, COUNT(DISTINCT keyword_hash) AS total_keywords
              FROM `$k` WHERE `date` BETWEEN :s AND :e$pw", $q);
-        Response::success('Analytics retrieved', ['keywords' => $keywords, 'summary' => $summary, 'range' => ['start' => $start, 'end' => $end]]);
+        Response::success('Analytics retrieved', ['keywords' => $keywords, 'summary' => $summary, 'sites' => $sites, 'range' => ['start' => $start, 'end' => $end]]);
     }
 
     public function addKeyword(array $params): never

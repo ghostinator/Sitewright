@@ -818,6 +818,33 @@ test('audit page: how many audits are running and waiting, each waiting audit\'s
   box.replaceChildren(); SW.renderSiteAudits(box, { audits: [{ ...row(1, 'done', null), by_severity: { high: 0, medium: 0, low: 0 }, pages: 10 }], queue: { running: 0, waiting: 0, limit: 5 } }, true); assert.ok(!/running|waiting/i.test(box.querySelector('.alert') ? box.querySelector('.alert').textContent : ''), 'no banner when idle');
   box.replaceChildren(); SW.renderSiteAudits(box, { audits: [{ ...row(1, 'done', null), by_severity: { high: 0, medium: 0, low: 0 } }] }, true); assert.ok(box.querySelector('table'), 'an older answer without a queue still renders');
 });
+test('analytics with All sites: a row per site (with a way to open that site), every keyword tagged with its site, an unattached keyword says so; with one site chosen nothing changes', () => {
+  const { SW, box } = load();
+  const kw = (site, project_id, keyword, imp) => ({ project_id, site, keyword, total_impressions: imp, total_clicks: 1, avg_position: '3.2', is_sample: 0 });
+  SW.renderAnalytics(box, { keywords: [kw('LLP', 1, 'chile', 900), kw('Lise', 4, 'chile', 50), kw(null, 0, 'loose', 5)], summary: { total_keywords: 3, total_impressions: 955, total_clicks: 3 }, range: { start: 'a', end: 'b' },
+    sites: [{ project_id: 1, site: 'LLP', keywords: 54, impressions: 900, clicks: 9, avg_position: '4.5' }, { project_id: 4, site: 'Lise', keywords: 1, impressions: 50, clicks: 1, avg_position: null }, { project_id: 0, site: null, keywords: 1, impressions: 5, clicks: 0, avg_position: '9' }] });
+  assert.match(box.textContent, /By site/); const rows = [...box.querySelectorAll('tbody tr')]; assert.equal(rows.length, 3);
+  assert.equal(rows[0].querySelector('[data-pick-site]').dataset.pickSite, '1'); assert.match(rows[0].textContent, /LLP.*54.*900.*9.*4\.5/); assert.match(rows[1].textContent, /Lise.*50.*-/); assert.match(rows[2].textContent, /Not tied to a site/); assert.equal(rows[2].querySelector('[data-pick-site]'), null);
+  assert.match(box.textContent, /Top keywords across all sites/); const items = [...box.querySelectorAll('.list-item')]; assert.equal(items.length, 3); assert.match(items[0].textContent, /chile.*LLP/); assert.match(items[1].textContent, /chile.*Lise/); assert.match(items[2].textContent, /loose.*No site/);
+  assert.ok(!/\[object /.test(box.textContent), 'no unrendered objects');
+  box.replaceChildren(); SW.renderAnalytics(box, { keywords: [kw('LLP', 1, 'chile', 900)], summary: {}, range: { start: 'a', end: 'b' }, sites: [] }); assert.ok(!/By site/.test(box.textContent)); assert.match(box.textContent, /Top Keywords/); assert.ok(!/LLP/.test(box.textContent), 'no site tag when one site is chosen');
+  const p = '<img src=x onerror=alert(1)>'; box.replaceChildren(); SW.renderAnalytics(box, { keywords: [kw(p, 1, p, 1)], summary: {}, range: { start: p, end: p }, sites: [{ project_id: 1, site: p, keywords: 1, impressions: 1, clicks: 1, avg_position: p }] }); assert.equal(box.querySelectorAll('img').length, 0); assert.ok(box.textContent.includes(p));
+});
+test('audit history: the audit being viewed is marked (and says Viewing instead of offering View again); the rest still offer View', () => {
+  const { SW, box } = load();
+  const done = (id, site) => ({ id, site, base_url: 'https://' + site + '.example', status: 'done', pages: 5, error: null, created_at: '2026-11-28 10:00:00', by_severity: { high: 1, medium: 0, low: 0 }, new: null, fixed: null, avg_score: 80, position: null });
+  SW.renderSiteAudits(box, { audits: [done(2, 'b'), done(1, 'a')], queue: { running: 0, waiting: 0, limit: 5 } }, true, 2);
+  const rows = [...box.querySelectorAll('tbody tr')]; assert.ok(rows[0].classList.contains('row-selected')); assert.ok(!rows[1].classList.contains('row-selected'));
+  assert.match(rows[0].textContent, /Viewing/); assert.ok(!rows[0].querySelector('[data-action="audit-view"]')); assert.ok(rows[1].querySelector('[data-action="audit-view"]'));
+  box.replaceChildren(); SW.renderSiteAudits(box, { audits: [done(2, 'b')], queue: { running: 0, waiting: 0, limit: 5 } }, true); assert.ok(box.querySelector('[data-action="audit-view"]'), 'nothing selected: View is offered');
+});
+test('bulk result for audits: says how many run now and how many wait, so a long line never looks like "done"', () => {
+  const { SW, box } = load();
+  SW.renderBulkResult(box, { label: 'Site audit', queued: 14, skipped: [], unknown: 0, queue: { running: 5, waiting: 9, limit: 5 } });
+  assert.match(box.textContent, /Site audit: 14 queued/); assert.match(box.textContent, /5 audits running now \(up to 5 at once\); 9 waiting in line, and each starts as one finishes/);
+  box.replaceChildren(); SW.renderBulkResult(box, { label: 'Site audit', queued: 1, skipped: [], unknown: 0, queue: { running: 1, waiting: 0, limit: 5 } }); assert.match(box.textContent, /1 audit running now \(up to 5 at once\); 0 waiting/);
+  box.replaceChildren(); SW.renderBulkResult(box, { label: 'Sync', queued: 1, skipped: [], unknown: 0, queue: null }); assert.ok(!/running now/.test(box.textContent));
+});
 test('sites page: a box per site, select all, one action chosen from a list, run on selected or on all; a bulk result lists what was skipped and why; all text is text', () => {
   const { SW, box } = load();
   SW.renderSites(box, [{ id: 1, name: 'A', base_url: 'https://a.example', last_status: 'ok', last_sync_at: null, plugin_version: '1.3.1', last_error: null, sync_enabled: 1 }, { id: 2, name: 'B', base_url: 'https://b.example', last_status: 'never', last_sync_at: null, plugin_version: null, last_error: null, sync_enabled: 0 }]);

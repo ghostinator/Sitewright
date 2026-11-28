@@ -89,7 +89,7 @@ final class Config
                 'body_bytes' => 1048576, 'max_pages' => 500, 'bulk_images' => 50, 'import_rows' => 5000,
                 'login_attempts' => 5, 'login_ip_attempts' => 30, 'login_window' => 900,
                 'expensive_per_min' => 10, 'crawl_seconds' => 120, 'crawl_delay_ms' => 200,
-                'jobs_per_user' => 5, 'job_stale_seconds' => 600, 'job_retention_days' => 14,
+                'jobs_per_user' => 5, 'waiting_jobs' => 1000, 'job_stale_seconds' => 600, 'job_retention_days' => 14,
             ],
             'fetch' => [
                 'allow_hosts' => [], 'block_hosts' => [], 'allow_ports' => [80, 443],

@@ -104,7 +104,8 @@ How much a crawl or image batch may do, and how often sites sync.
 | Pause between pages | `limits.crawl_delay_ms` | 200 | 0 to 5000 milliseconds |  | Be polite to the site you crawl. |
 | Most images per analysis | `limits.bulk_images` | 50 | 1 to 200 |  | Images beyond this are not analysed. |
 | Most rows per import | `limits.import_rows` | 5000 | 100 to 100000 |  | Larger CSV files are refused. |
-| Background jobs per user | `limits.jobs_per_user` | 5 | 1 to 50 |  | Queued plus running jobs one user may have. |
+| Background jobs per user | `limits.jobs_per_user` | 5 | 1 to 50 |  | Queued plus running jobs one user may have, for one-off actions such as a crawl or an image check. Work that is meant to wait in line (site audits, "run on all sites", reading a site) is not counted here. |
+| Jobs waiting in line | `limits.waiting_jobs` | 1000 | 10 to 20000 |  | Site audits, bulk runs and site reads can be queued without a per-user limit, because only a few run at a time and the rest wait their turn. This is the most that may wait in total. |
 | Declare a job stuck after | `limits.job_stale_seconds` | 600 | 60 to 7200 seconds |  | A job whose worker stopped reporting is re-queued after this long. |
 | Discourse check interval | `sites.discourse_minutes` | 60 | 10 to 1440 minutes |  | How often connected Discourse forums are read (version, plugins, themes, problems). Each check makes a handful of read-only requests to the forum. |
 | Piwigo check interval | `sites.piwigo_minutes` | 60 | 10 to 1440 minutes |  | How often connected Piwigo galleries are read (version, update flags, plugins, counts). Each check makes a handful of read-only requests to the gallery. |

@@ -22,7 +22,7 @@ final class SiteBulk
 
     /**
      * @param list<int>|null $siteIds null means every site
-     * @return array{action:string,label:string,queued:int,skipped:list<array{site:string,reason:string}>,unknown:int}
+     * @return array{action:string,label:string,queued:int,skipped:list<array{site:string,reason:string}>,unknown:int,queue:?array{running:int,waiting:int,limit:int}} (queue: audits only, after queueing)
      */
     public static function run(string $action, ?array $siteIds, ?int $userId): array
     {
@@ -36,10 +36,11 @@ final class SiteBulk
         foreach ($wanted as $id) {
             $site = $byId[$id] ?? null;
             if ($site === null) { $unknown++; continue; }
-            $why = self::one($action, $site, $userId);
+            try { $why = self::one($action, $site, $userId); }
+            catch (ResponseException $e) { $why = (string)(json_decode($e->body, true)['message'] ?? 'refused'); }   // a limit that refuses one site must not abandon the others (or hide that it did)
             if ($why === null) { $queued++; } else { $skipped[] = ['site' => (string)$site['name'], 'reason' => $why]; }
         }
-        return ['action' => $action, 'label' => self::ACTIONS[$action], 'queued' => $queued, 'skipped' => $skipped, 'unknown' => $unknown];
+        return ['action' => $action, 'label' => self::ACTIONS[$action], 'queued' => $queued, 'skipped' => $skipped, 'unknown' => $unknown, 'queue' => $action === 'audit' ? SiteAudit::queueState() : null];
     }
 
     /** @return string|null why this site was skipped, or null when the action was queued */

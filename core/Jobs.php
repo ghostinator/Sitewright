@@ -8,7 +8,8 @@ namespace Sitewright\Core;
  * batches, e-mail, alerts), so a request never blocks on a crawl or an SMTP server.
  *  - claiming is one atomic UPDATE, so two workers can never run the same job;
  *  - a job whose worker died (no heartbeat for job_stale_seconds) goes back to the queue, or fails when attempts are used up;
- *  - per-user quota: at most limits.jobs_per_user queued+running jobs.
+ *  - per-user quota: at most limits.jobs_per_user queued+running jobs, EXCEPT work that is meant to wait in line (WAITING_TYPES: audits, bulk runs, site reads):
+ *    any number of those can be queued, up to limits.waiting_jobs in all; how many run at once is limited by the workers and, for audits, audit.max_concurrent.
  */
 final class Jobs
 {
@@ -28,6 +29,9 @@ final class Jobs
         self::$handlers[$type] = $handler;
     }
 
+    /** Work that is queued on purpose and waits its turn: not counted against the per-user quota, but bounded together by limits.waiting_jobs. */
+    public const WAITING_TYPES = ['site_audit', 'site_seo', 'site_profile', 'site_expiry', 'site_sync', 'discourse_sync', 'piwigo_sync', 'piwigo_scan', 'media_scan'];
+
     /** @param array<string,mixed> $payload */
     public static function enqueue(string $type, array $payload, ?int $userId = null, int $delaySeconds = 0, int $maxAttempts = 1): int
     {
@@ -37,8 +41,14 @@ final class Jobs
         }
         $db = Database::getInstance();
         $t = $db->t('jobs');
-        if ($userId !== null) {
-            $open = (int)$db->fetchOne("SELECT COUNT(*) n FROM `$t` WHERE user_id = :u AND status IN ('queued','running')", ['u' => $userId])['n'];
+        $waiting = "'" . implode("','", self::WAITING_TYPES) . "'";
+        if (in_array($type, self::WAITING_TYPES, true)) {   // bounded for everyone, the scheduler included
+            $queued = (int)$db->fetchOne("SELECT COUNT(*) n FROM `$t` WHERE status = 'queued' AND type IN ($waiting)")['n'];
+            if ($queued >= (int)Config::get('limits.waiting_jobs')) {
+                Response::error($queued . ' jobs are already waiting in line (the limit is ' . (int)Config::get('limits.waiting_jobs') . '). Try again when some have run.', 429, [], ['Retry-After' => '60']);
+            }
+        } elseif ($userId !== null) {
+            $open = (int)$db->fetchOne("SELECT COUNT(*) n FROM `$t` WHERE user_id = :u AND status IN ('queued','running') AND type NOT IN ($waiting)", ['u' => $userId])['n'];
             if ($open >= (int)Config::get('limits.jobs_per_user')) {
                 Response::error('You already have ' . $open . ' jobs in progress; wait for one to finish.', 429, [], ['Retry-After' => '30']);
             }

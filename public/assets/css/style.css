@@ -147,6 +147,8 @@ body {
     margin-bottom: 24px;
 }
 
+.data-table tr.row-selected td { background: #eef4ff; }
+
 .card h3 {
     font-size: 17px;
     margin-bottom: 14px;

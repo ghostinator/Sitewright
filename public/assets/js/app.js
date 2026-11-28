@@ -181,12 +181,15 @@
     function renderAnalytics(container, data) {
         const s = data.summary || {};
         const rows = data.keywords.map(k => listItem([
-            el('strong', { text: k.keyword }), sampleBadge(k), el('br'),
+            el('strong', { text: k.keyword }), sampleBadge(k), ...(data.sites && data.sites.length ? [' ', el('span', { class: 'badge', text: k.site || 'No site' })] : []), el('br'),
             el('small', { class: 'text-muted', text: 'Impressions: ' + fmtInt(k.total_impressions) + ' | Clicks: ' + fmtInt(k.total_clicks) })],
             [el('span', { text: 'Pos: ' + (k.avg_position === null ? '-' : Number(k.avg_position).toFixed(1)) })]));
         setContent(container,
             el('p', { class: 'text-muted', text: 'Range ' + data.range.start + ' to ' + data.range.end + ' | ' + fmtInt(s.total_keywords) + ' keywords | ' + fmtInt(s.total_impressions) + ' impressions | ' + fmtInt(s.total_clicks) + ' clicks' }),
-            el('h4', { text: 'Top Keywords' }),
+            ...(data.sites && data.sites.length ? [el('h4', { text: 'By site' }), tableOf(['Site', 'Keywords', 'Impressions', 'Clicks', 'Avg position'], data.sites.map(r => el('tr', {},
+                el('td', {}, Number(r.project_id) > 0 ? el('button', { class: 'btn-link', text: r.site || ('Site ' + r.project_id), attrs: { type: 'button' }, data: { pickSite: r.project_id } }) : el('span', { class: 'text-muted', text: 'Not tied to a site' })),
+                el('td', { text: fmtInt(r.keywords) }), el('td', { text: fmtInt(r.impressions) }), el('td', { text: fmtInt(r.clicks) }), el('td', { text: r.avg_position === null || r.avg_position === undefined ? '-' : Number(r.avg_position).toFixed(1) }))))] : []),
+            el('h4', { text: data.sites && data.sites.length ? 'Top keywords across all sites' : 'Top Keywords' }),
             el('div', { class: 'list-area' }, ...(rows.length ? rows : [muted('No keyword data yet. Add or import data through the API.')])));
     }
 
@@ -583,7 +586,7 @@
     }
 
     /** Audit history. A running audit has nothing to view yet; a failed one shows why. */
-    function renderSiteAudits(container, data, canEdit) {
+    function renderSiteAudits(container, data, canEdit, selected) {
         const audits = data.audits || [];
         if (!audits.length) return setContent(container, muted('No audits yet. Run one above.'));
         const rows = audits.map(a => {
@@ -594,9 +597,9 @@
                 : [el('span', { class: 'badge', text: a.status === 'queued' ? (a.position ? 'Waiting: number ' + a.position + ' in line' : 'Waiting for a worker') : 'Running…' })];
             const change = a.status === 'done' && a.new !== null && a.new !== undefined ? el('div', { class: 'text-muted', text: a.new + ' new, ' + a.fixed + ' fixed since the previous audit' }) : null;
             const actions = [];
-            if (a.status === 'done') actions.push(smallButton('View', 'audit-view', a.id));
+            if (a.status === 'done') actions.push(Number(selected) === Number(a.id) ? el('span', { class: 'badge badge-ok', text: 'Viewing' }) : smallButton('View', 'audit-view', a.id));
             if (canEdit && a.status !== 'queued' && a.status !== 'running') actions.push(smallButton('Delete', 'delete-audit', a.id, 'btn-danger'));
-            return el('tr', {}, el('td', {}, el('strong', { text: a.site || a.base_url }), el('br'), el('small', { class: 'text-muted break-all', text: (a.site ? a.base_url + ' | ' : '') + a.created_at })),
+            return el('tr', { class: Number(selected) === Number(a.id) ? 'row-selected' : '' }, el('td', {}, el('strong', { text: a.site || a.base_url }), el('br'), el('small', { class: 'text-muted break-all', text: (a.site ? a.base_url + ' | ' : '') + a.created_at })),
                 el('td', {}, ...state, change), el('td', { text: a.status === 'done' ? String(a.pages) : '–' }), el('td', { text: a.avg_score === null || a.avg_score === undefined ? '–' : String(a.avg_score) }),
                 el('td', { class: 'row-actions' }, ...actions.flatMap((x, i) => i ? [' ', x] : [x])));
         });
@@ -612,6 +615,7 @@
         const n = Number(d.queued) || 0, skipped = d.skipped || [];
         setContent(container, el('p', { class: n ? 'alert alert-ok' : 'alert alert-warn' }, el('strong', { text: d.label + ': ' + (n ? n + ' queued' : 'nothing queued') }), skipped.length ? ', ' + skipped.length + ' skipped.' : '.',
             n && /audit/i.test(d.label) ? ' Audits start as workers are free, up to the limit at once; follow them under Site audit.' : (n ? ' They run in the background.' : '')),
+            d.queue ? el('p', { text: d.queue.running + ' audit' + (Number(d.queue.running) === 1 ? '' : 's') + ' running now (up to ' + d.queue.limit + ' at once); ' + d.queue.waiting + ' waiting in line, and each starts as one finishes.' }) : null,
             skipped.length ? el('ul', {}, ...skipped.map(s => el('li', {}, el('strong', { text: s.site }), ': ' + s.reason))) : null,
             Number(d.unknown) ? muted(d.unknown + ' chosen site' + (Number(d.unknown) === 1 ? ' was' : 's were') + ' not found.') : null);
     }
@@ -1216,6 +1220,8 @@
             renderAlertSummary(sumBox, d, siteList); renderAlertLog(logBox, d);
         } catch (e) { showError(sumBox, 'Could not load alerts: ' + e.message); }
     }
+    const AUDIT_DETAILS_EMPTY = 'Nothing opened yet. Choose View on an audit in the history above to see its report here: the problems found, what to fix first, and the lowest-scoring pages.';
+    let viewedAudit = null;
     let auditPoll = null;
     async function loadSiteAudits() {
         clearTimeout(auditPoll);
@@ -1224,7 +1230,8 @@
         if (url) { url.readOnly = !!site; if (site) url.value = site.base_url; }
         try {
             const d = await apiRequest('GET', '/site-audits' + siteQuery('?'));
-            renderSiteAudits(box, d, canEdit());
+            renderSiteAudits(box, d, canEdit(), viewedAudit);
+            const det = document.getElementById('audit-report'); if (det && !det.firstChild) setContent(det, muted(AUDIT_DETAILS_EMPTY));
             if (d.audits.some(a => a.status === 'queued' || a.status === 'running') && viewFromLocation() === 'site-audit') auditPoll = setTimeout(loadSiteAudits, 4000);
         } catch (e) { showError(box, 'Could not load audits: ' + e.message); }
     }
@@ -1633,7 +1640,11 @@
         'sites-bulk-all': () => runBulk(true),
         'audit-all': async () => {
             if (!confirm('Start a site audit of ALL ' + siteList.length + ' sites? They run as workers are free, up to the limit at once; the rest wait their turn.')) return;
-            try { const d = await apiRequest('POST', '/sites/bulk', { action: 'audit', all: true }); showToast(d.queued + ' audit' + (d.queued === 1 ? '' : 's') + ' queued' + (d.skipped.length ? ', ' + d.skipped.length + ' skipped (already waiting or running)' : '')); loadSiteAudits(); }
+            try {
+                const d = await apiRequest('POST', '/sites/bulk', { action: 'audit', all: true }), q = d.queue || { running: 0, waiting: 0, limit: 0 };
+                showToast(d.queued + ' audit' + (d.queued === 1 ? '' : 's') + ' queued: ' + q.running + ' running now, ' + q.waiting + ' waiting in line (' + q.limit + ' at once)' + (d.skipped.length ? '. ' + d.skipped.length + ' skipped: ' + d.skipped[0].reason : ''));
+                loadSiteAudits();
+            }
             catch (e) { showToast(e.message, 'error'); }
         },
         'piwigo-scan': async t => {
@@ -1789,7 +1800,8 @@
             const id = encodeURIComponent(t.dataset.id);
             const [d, pages] = await Promise.all([apiRequest('GET', '/site-audits/' + id), apiRequest('GET', '/site-audits/' + id + '/pages?limit=20')]);
             const rep = el('div'), worst = el('div'); renderSiteAuditReport(rep, d, canEdit()); renderSiteAuditPages(worst, pages);
-            setContent(box, el('h4', { text: 'Report' }), rep, el('div', { attrs: { id: 'audit-issue-list' } }), el('h4', { text: 'Lowest-scoring pages' }), worst); syncExportLinks();
+            viewedAudit = Number(t.dataset.id); loadSiteAudits();   // marks the audit being viewed in the history
+            setContent(box, el('h4', { text: 'Report for ' + (d.audit.site || d.audit.base_url) + ', ' + d.audit.created_at + ' UTC' }), rep, el('div', { attrs: { id: 'audit-issue-list' } }), el('h4', { text: 'Lowest-scoring pages' }), worst); syncExportLinks();
         },
         'audit-issues': async t => {
             const box = document.getElementById('audit-issue-list');
@@ -1798,7 +1810,7 @@
             const tmp = el('div'); renderSiteAuditIssues(tmp, d); setContent(box, tmp);
             box.scrollIntoView && box.scrollIntoView({ block: 'nearest' });
         },
-        'delete-audit': async t => { if (confirm('Delete this audit and its results?')) { await apiRequest('DELETE', '/site-audits/' + encodeURIComponent(t.dataset.id)); showToast('Audit deleted'); setContent(document.getElementById('audit-report'), null); loadSiteAudits(); } },
+        'delete-audit': async t => { if (confirm('Delete this audit and its results?')) { await apiRequest('DELETE', '/site-audits/' + encodeURIComponent(t.dataset.id)); showToast('Audit deleted');  viewedAudit = null; setContent(document.getElementById('audit-report'), null); loadSiteAudits(); } },
         'delete-site': async t => { if (confirm('Remove this site from Sitewright? Its rules and 404 entries are kept.')) { await apiRequest('DELETE', '/sites/' + encodeURIComponent(t.dataset.id)); showToast('Site removed'); loadSites(); loadSiteOptions(); } },
         'gsc-connect': async () => { const d = await apiRequest('POST', '/gsc/connect', {}); window.location.assign(d.url); },
         'gsc-properties': async t => { gscProps[t.dataset.id] = await apiRequest('GET', '/gsc/' + encodeURIComponent(t.dataset.id) + '/properties'); loadGsc(); },

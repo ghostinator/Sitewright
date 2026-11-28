@@ -16,6 +16,8 @@ EnvironmentFile=-/etc/sitewright/worker.env
 ExecStart=/usr/bin/php /srv/sitewright/bin/worker.php --no-schedule --max-jobs=500
 Restart=always
 RestartSec=3
+# A stop (a deploy, a reboot) lets the job being run finish first (the worker stops after its current job on SIGTERM); only then is it killed, so an audit is not cut short.
+TimeoutStopSec=900
 # Hardening
 NoNewPrivileges=true
 ProtectSystem=strict

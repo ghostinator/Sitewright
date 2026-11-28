@@ -67,3 +67,34 @@ test('API: administrators only; "all sites" or a chosen list; bad input is refus
     foreach ([['action' => 'seo'], ['action' => 'seo', 'site_ids' => []], ['action' => 'seo', 'site_ids' => ['x']], ['action' => 'nope', 'all' => true], ['all' => true]] as $bad) { eq(call($c, 'run', ['method' => 'POST', 'body' => $bad], [])['status'], 400, json_encode($bad)); }
     $r = call($c, 'run', ['method' => 'POST', 'body' => ['action' => 'audit', 'all' => true]], []); eq([$r['json']['data']['queued'], count($r['json']['data']['skipped'])], [0, 2]); ok(str_contains($r['json']['message'], 'Nothing was queued, 2 skipped'), $r['json']['message']);
 });
+
+test('"Audit all sites" with more sites than the per-user limit queues every one (nothing refused, nothing half-created), and only the audit limit runs at once', function () use ($reset, $db, $site, $claim, $jobs) {
+    $reset(); $lim = Config::get('limits'); $lim['jobs_per_user'] = 2; Config::set('limits', $lim); $aud = Config::get('audit'); $aud['max_concurrent'] = 3; Config::set('audit', $aud);
+    foreach (range(1, 9) as $i) { $site("s$i"); }
+    $r = call(SiteBulkController::class, 'run', ['method' => 'POST', 'body' => ['action' => 'audit', 'all' => true]], []); eq($r['status'], 202, json_encode($r['json']));
+    eq([$r['json']['data']['queued'], $r['json']['data']['skipped']], [9, []], 'all nine, though the per-user limit is 2');
+    eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_audits WHERE job_id IS NULL')['n'], 0, 'every audit has its job'); eq($jobs('site_audit', 'queued'), 9);
+    $got = 0; while ($claim() !== null) { $got++; if ($got > 20) { break; } } eq($got, 3, 'three start, six keep waiting'); eq([$jobs('site_audit', 'running'), $jobs('site_audit', 'queued')], [3, 6]);
+    eq($r['json']['data']['queue'], ['running' => 0, 'waiting' => 9, 'limit' => 3], 'the answer says how many run and wait (read straight after queueing, before any worker starts)');
+    $db->query("UPDATE sw_jobs SET status = 'done' WHERE type = 'site_audit' AND status = 'running' LIMIT 1"); ok($claim() !== null, 'a finished audit frees a slot for the next in line'); eq($jobs('site_audit', 'running'), 3);
+    $lim['jobs_per_user'] = 5; Config::set('limits', $lim);
+});
+
+test('the waiting limit refuses cleanly: the sites that fit are queued, the rest are skipped with the reason, no audit is left without a job, and the other sites are still tried', function () use ($reset, $db, $site, $jobs) {
+    $reset(); $lim = Config::get('limits'); $lim['waiting_jobs'] = 3; Config::set('limits', $lim);
+    foreach (range(1, 6) as $i) { $site("w$i"); }
+    $r = call(SiteBulkController::class, 'run', ['method' => 'POST', 'body' => ['action' => 'audit', 'all' => true]], []); eq($r['status'], 202); $d = $r['json']['data'];
+    eq([$d['queued'], count($d['skipped'])], [3, 3]); ok(str_contains($d['skipped'][0]['reason'], '3 jobs are already waiting in line'), $d['skipped'][0]['reason']);
+    eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_audits')['n'], 3, 'a refused audit leaves no row behind'); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_audits WHERE job_id IS NULL')['n'], 0);
+    $one = call(SiteAuditController::class, 'start', ['method' => 'POST', 'body' => ['project_id' => $site('extra')]], []); eq($one['status'], 429); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_audits')['n'], 3, 'a single refused audit leaves no row either');
+    $lim['waiting_jobs'] = 1000; Config::set('limits', $lim);
+});
+
+test('one-off jobs (a crawl, an image check) keep the per-user limit; the limit does not count work that is meant to wait', function () use ($reset, $db, $site) {
+    $reset(); $lim = Config::get('limits'); $lim['jobs_per_user'] = 2; Config::set('limits', $lim);
+    Jobs::enqueue('image_bulk', ['x' => 1], 1); Jobs::enqueue('image_bulk', ['x' => 2], 1);
+    $e = throws(Sitewright\Core\ResponseException::class, fn () => Jobs::enqueue('image_bulk', ['x' => 3], 1)); eq($e->status, 429); ok(str_contains($e->body, 'You already have 2 jobs in progress'), $e->body);
+    foreach (range(1, 5) as $i) { Jobs::enqueue('site_audit', ['audit_id' => $i], 1); }   // queued audits do not use up the user's 2
+    $e2 = throws(Sitewright\Core\ResponseException::class, fn () => Jobs::enqueue('image_bulk', ['x' => 4], 1)); eq($e2->status, 429, 'still two one-off jobs, not seven');
+    $lim['jobs_per_user'] = 5; Config::set('limits', $lim);
+});

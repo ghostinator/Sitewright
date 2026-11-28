@@ -447,10 +447,29 @@ test('bulk: tick all sites, run a site audit on them, see what was queued, and f
   await expect(page.locator('#audit-runs')).toContainText('Corner Shop');
   await expect(page.locator('#audit-runs')).toContainText('Fixture Co');
   await expect(page.locator('[data-action=audit-all]')).toBeVisible();
+  // the page is in separate sections: the form, the history, and the details (empty until an audit is opened)
+  await expect(page.locator('#audit-history-card h3')).toHaveText('Audit history'); await expect(page.locator('#audit-details-card h3')).toHaveText('Audit details');
+  await expect(page.locator('#audit-history-card #audit-runs')).toBeVisible(); await expect(page.locator('#audit-details-card #audit-report')).toContainText('Nothing opened yet');
+  await expect(page.locator('#audit-details-card #audit-runs')).toHaveCount(0);
   // with nothing ticked, "Run on selected" asks for a choice instead of doing anything
   await page.goto('/sites');
   await page.click('[data-action=sites-bulk]');
   await expect(page.locator('#toast')).toContainText('Tick the sites first');
+});
+
+test('analytics: switching the site refreshes the keyword list for that site; All sites shows every site (with a row per site), not one merged list', async ({ page }) => {
+  await login(page, ADMIN);
+  const ids = await page.evaluate(async () => { const r = await (await fetch('/api/sites/options', { credentials: 'same-origin' })).json(); return Object.fromEntries(r.data.map(s => [s.name, s.id])); });
+  const put = (project, keyword, imp) => page.evaluate(async ([project, keyword, imp]) => (await fetch('/api/analytics/import-keywords', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': JSON.parse(document.getElementById('app-config').textContent).csrfToken }, body: JSON.stringify({ project_id: project, keywords: [{ keyword, date: new Date().toISOString().slice(0, 10), impressions: imp, clicks: 1, position: 3.2, ctr: 1 }] }) })).status, [project, keyword, imp]);
+  expect(await put(ids['Corner Shop'], 'corner shop widgets', 500)).toBe(200); expect(await put(ids['Fixture Co'], 'fixture company gadgets', 900)).toBe(200);
+  await page.goto('/analytics');
+  await page.selectOption('#site-switch', { label: 'Corner Shop' });
+  await expect(page.locator('#analytics-dashboard')).toContainText('corner shop widgets'); await expect(page.locator('#analytics-dashboard')).not.toContainText('fixture company gadgets');
+  await page.selectOption('#site-switch', { label: 'Fixture Co' });
+  await expect(page.locator('#analytics-dashboard')).toContainText('fixture company gadgets'); await expect(page.locator('#analytics-dashboard')).not.toContainText('corner shop widgets');
+  await page.selectOption('#site-switch', { label: 'All sites' });
+  await expect(page.locator('#analytics-dashboard')).toContainText('corner shop widgets'); await expect(page.locator('#analytics-dashboard')).toContainText('fixture company gadgets');
+  await expect(page.locator('#analytics-dashboard')).toContainText('Corner Shop'); await expect(page.locator('#analytics-dashboard')).toContainText('Fixture Co');   // the site each keyword belongs to, and a row per site
 });
 
 test('certificates: add a DNS account (shown untested, secret never shown again), a bad certificate name is refused, the account can be deleted', async ({ page }) => {

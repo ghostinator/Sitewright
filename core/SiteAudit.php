@@ -48,7 +48,8 @@ final class SiteAudit
             if (strtolower((string)parse_url((string)$open['base_url'], PHP_URL_HOST)) === $host) { throw new AuditBusyException('An audit of this site is already running.'); }
         }
         $id = (int)$db->insert('audits', ['project_id' => $projectId, 'base_url' => $url, 'created_by' => $userId]);
-        $job = Jobs::enqueue('site_audit', ['audit_id' => $id], $userId, 0, 1);
+        try { $job = Jobs::enqueue('site_audit', ['audit_id' => $id], $userId, 0, 1); }
+        catch (\Throwable $e) { $db->delete('audits', ['id' => $id]); throw $e; }   // a refused job must not leave an audit that waits for ever with nothing to run it
         $db->update('audits', ['job_id' => $job], ['id' => $id]);
         return ['audit_id' => $id, 'job_id' => $job];
     }
@@ -80,7 +81,7 @@ final class SiteAudit
         foreach ($db->fetchAll('SELECT id, base_url FROM `' . $db->t('sites') . '` ORDER BY id') as $s) {
             $last = $db->fetchOne("SELECT MAX(created_at) at FROM `$a` WHERE project_id = :p", ['p' => (int)$s['id']]);
             if ($last && $last['at'] !== null && strtotime((string)$last['at']) > time() - $days * 86400) { continue; }
-            try { self::start((int)$s['id'], (string)$s['base_url'], null); return 1; } catch (AuditBusyException | \InvalidArgumentException) { continue; }
+            try { self::start((int)$s['id'], (string)$s['base_url'], null); return 1; } catch (AuditBusyException | \InvalidArgumentException) { continue; } catch (ResponseException) { return 0; }   // the waiting line is full: try again next minute
         }
         return 0;
     }
