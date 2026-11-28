@@ -97,6 +97,8 @@ How much a crawl or image batch may do, and how often sites sync.
 
 | Setting | Key | Default | Allowed | Environment variable | Notes |
 |---|---|---|---|---|---|
+| Skip links that do something | `crawl.skip_action_links` | on | bool |  | Share buttons, add-to-cart and wishlist links, comment reply links, log-out and the WordPress sign-in, admin and cron addresses are not pages, so audits and sitemaps do not follow or report them. Turn off only to see exactly what such links do. |
+| Skip checkout links | `crawl.skip_checkout_links` | on | bool |  | WooCommerce sends an empty-cart visitor from /checkout/ to /cart/, so a "Checkout" menu link looks like a redirected link on every page. On: audits and sitemaps do not follow or report /checkout/ (and anything under it). Turn off if you want checkout reviewed like any other page. |
 | Most pages per crawl | `limits.max_pages` | 500 | 1 to 5000 |  | Upper limit; a crawl can ask for fewer. |
 | Longest crawl | `limits.crawl_seconds` | 120 | 10 to 900 seconds |  | A crawl stops after this long and keeps what it found. |
 | Pause between pages | `limits.crawl_delay_ms` | 200 | 0 to 5000 milliseconds |  | Be polite to the site you crawl. |
@@ -104,6 +106,7 @@ How much a crawl or image batch may do, and how often sites sync.
 | Most rows per import | `limits.import_rows` | 5000 | 100 to 100000 |  | Larger CSV files are refused. |
 | Background jobs per user | `limits.jobs_per_user` | 5 | 1 to 50 |  | Queued plus running jobs one user may have. |
 | Declare a job stuck after | `limits.job_stale_seconds` | 600 | 60 to 7200 seconds |  | A job whose worker stopped reporting is re-queued after this long. |
+| Discourse check interval | `sites.discourse_minutes` | 60 | 10 to 1440 minutes |  | How often connected Discourse forums are read (version, plugins, themes, problems). Each check makes a handful of read-only requests to the forum. |
 | Site sync interval | `sites.sync_minutes` | 10 | 1 to 1440 minutes |  | How often connected WordPress sites are synced. |
 | Re-read site details every | `sites.profile_days` | 7 | 0 to 90 days |  | How often each site's public pages (home page, robots.txt, sitemap) are read again for the setup guide. 0 turns the schedule off; you can still press "Read the site again". Choices you made are never overwritten. |
 | Refresh approved site details every | `sites.remote_hours` | 6 | 1 to 168 hours |  | How often the details a WordPress site's owner has approved (page list, search titles, redirects, counts) are read again. Sync itself still runs on its own interval; this only limits the heavier reads. |
@@ -157,6 +160,7 @@ Defaults for new sitemap rows, redirect rules and the image size check, and whic
 | Default sitemap change frequency | `sitemap.default_changefreq` | weekly | always / hourly / daily / weekly / monthly / yearly / never |  | For rows added without one. |
 | Pages per crawl by default | `sitemap.default_max_pages` | 100 | 1 to 5000 |  | A crawl can ask for fewer or more; the server limit under Crawling & jobs still applies. |
 | Default redirect type | `redirects.default_type` | 301 | 301 / 302 / 307 / 308 / 410 / 451 |  | For rules added without one. |
+| Ignore updates for these plugins | `updates.ignore_plugins` | (empty) | list |  | One plugin folder name per line, for example backuply-pro (the folder under wp-content/plugins). A waiting update for a plugin listed here is not counted, shown or alerted about, which suits a plugin whose update is stuck or that you maintain by hand. Needs the Sitewright plugin 1.3.1 or newer on the site (older versions only send a count, so nothing can be ignored). |
 | Ignore these 404 paths | `monitor.ignore_patterns` | (empty) | list |  | One per line. Start with / and use * as a wildcard (for example /wp-json/*). Matching 404s are not recorded, whether added by hand or pulled from a site. |
 
 ## Dashboard & analytics

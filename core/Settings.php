@@ -112,6 +112,8 @@ final class Settings
         $add('fetch.max_image_bytes', 'integrations', 'Largest image', 'Images bigger than this are skipped.', 'int', ['min' => 65536, 'max' => 52428800, 'unit' => 'bytes']);
         $add('fetch.max_redirects', 'integrations', 'Redirects followed', 'How many redirects to follow before giving up.', 'int', ['min' => 0, 'max' => 10]);
         // ---- Crawling & jobs
+        $add('crawl.skip_action_links', 'crawl', 'Skip links that do something', 'Share buttons, add-to-cart and wishlist links, comment reply links, log-out and the WordPress sign-in, admin and cron addresses are not pages, so audits and sitemaps do not follow or report them. Turn off only to see exactly what such links do.', 'bool');
+        $add('crawl.skip_checkout_links', 'crawl', 'Skip checkout links', 'WooCommerce sends an empty-cart visitor from /checkout/ to /cart/, so a "Checkout" menu link looks like a redirected link on every page. On: audits and sitemaps do not follow or report /checkout/ (and anything under it). Turn off if you want checkout reviewed like any other page.', 'bool');
         $add('limits.max_pages', 'crawl', 'Most pages per crawl', 'Upper limit; a crawl can ask for fewer.', 'int', ['min' => 1, 'max' => 5000]);
         $add('limits.crawl_seconds', 'crawl', 'Longest crawl', 'A crawl stops after this long and keeps what it found.', 'int', ['min' => 10, 'max' => 900, 'unit' => 'seconds']);
         $add('limits.crawl_delay_ms', 'crawl', 'Pause between pages', 'Be polite to the site you crawl.', 'int', ['min' => 0, 'max' => 5000, 'unit' => 'milliseconds']);
@@ -119,6 +121,7 @@ final class Settings
         $add('limits.import_rows', 'crawl', 'Most rows per import', 'Larger CSV files are refused.', 'int', ['min' => 100, 'max' => 100000]);
         $add('limits.jobs_per_user', 'crawl', 'Background jobs per user', 'Queued plus running jobs one user may have.', 'int', ['min' => 1, 'max' => 50]);
         $add('limits.job_stale_seconds', 'crawl', 'Declare a job stuck after', 'A job whose worker stopped reporting is re-queued after this long.', 'int', ['min' => 60, 'max' => 7200, 'unit' => 'seconds']);
+        $add('sites.discourse_minutes', 'crawl', 'Discourse check interval', 'How often connected Discourse forums are read (version, plugins, themes, problems). Each check makes a handful of read-only requests to the forum.', 'int', ['min' => 10, 'max' => 1440, 'unit' => 'minutes']);
         $add('sites.sync_minutes', 'crawl', 'Site sync interval', 'How often connected WordPress sites are synced.', 'int', ['min' => 1, 'max' => 1440, 'unit' => 'minutes']);
         $add('sites.profile_days', 'crawl', 'Re-read site details every', 'How often each site\'s public pages (home page, robots.txt, sitemap) are read again for the setup guide. 0 turns the schedule off; you can still press "Read the site again". Choices you made are never overwritten.', 'int', ['min' => 0, 'max' => 90, 'unit' => 'days']);
         $add('sites.remote_hours', 'crawl', 'Refresh approved site details every', 'How often the details a WordPress site\'s owner has approved (page list, search titles, redirects, counts) are read again. Sync itself still runs on its own interval; this only limits the heavier reads.', 'int', ['min' => 1, 'max' => 168, 'unit' => 'hours']);
@@ -148,6 +151,7 @@ final class Settings
         $add('sitemap.default_changefreq', 'site', 'Default sitemap change frequency', 'For rows added without one.', 'enum', ['enum' => ['always', 'hourly', 'daily', 'weekly', 'monthly', 'yearly', 'never']]);
         $add('sitemap.default_max_pages', 'site', 'Pages per crawl by default', 'A crawl can ask for fewer or more; the server limit under Crawling & jobs still applies.', 'int', ['min' => 1, 'max' => 5000]);
         $add('redirects.default_type', 'site', 'Default redirect type', 'For rules added without one.', 'enum', ['enum' => ['301', '302', '307', '308', '410', '451']]);
+        $add('updates.ignore_plugins', 'site', 'Ignore updates for these plugins', 'One plugin folder name per line, for example backuply-pro (the folder under wp-content/plugins). A waiting update for a plugin listed here is not counted, shown or alerted about, which suits a plugin whose update is stuck or that you maintain by hand. Needs the Sitewright plugin 1.3.1 or newer on the site (older versions only send a count, so nothing can be ignored).', 'list', ['item_pattern' => '#^[a-z0-9][a-z0-9._-]{0,99}$#D', 'max_items' => 100]);
         $add('monitor.ignore_patterns', 'site', 'Ignore these 404 paths', 'One per line. Start with / and use * as a wildcard (for example /wp-json/*). Matching 404s are not recorded, whether added by hand or pulled from a site.', 'list', ['item_pattern' => '#^/[^\s]{0,199}$#D', 'max_items' => 100]);
 
         // ---- Dashboard, users, alert events (Phase 2)

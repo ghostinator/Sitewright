@@ -32,6 +32,19 @@ test('updates: the first sight of waiting updates warns once; more of them warn 
     $sync($id, []); $sync($id, ['theme_updates' => 1]); eq(count($msgs()), 3); ok(str_contains($msgs()[2], '1 theme update waiting'), $msgs()[2]);
 });
 
+test('updates: a plugin the owner chose to ignore is not counted, shown or alerted about; without the plugin names (older plugin) nothing can be ignored and the page says so', function () use ($mk, $sync, $msgs, $db) {
+    $id = $mk(); $row = fn () => json_decode($db->fetchOne("SELECT data FROM sw_site_remote WHERE site_id = $id AND kind = 'versions'")['data'], true);
+    Config::set('updates', ['ignore_plugins' => ['backuply-pro', 'Other-One']]);
+    $sync($id, ['plugin_updates' => 1, 'plugin_update_slugs' => ['backuply-pro']]); eq($msgs(), [], 'the one waiting update is the ignored one: quiet');
+    $d = $row(); eq([$d['plugin_updates'], $d['plugin_updates_ignored']], [0, 1]);
+    $sync($id, ['plugin_updates' => 3, 'plugin_update_slugs' => ['backuply-pro', 'akismet', 'other-one']]); $d = $row(); eq([$d['plugin_updates'], $d['plugin_updates_ignored']], [1, 2], 'matching ignores case');
+    eq(count($msgs()), 1); ok(str_contains($msgs()[0], 'Corner has 1 plugin update waiting'), $msgs()[0]);
+    $sync($id, ['plugin_updates' => 2, 'plugin_update_slugs' => ['x<script>', "bad\nname", str_repeat('a', 101), 5, 'akismet']]); $d = $row(); eq($d['plugin_update_slugs'], ['akismet'], 'only well-formed folder names are kept');
+    $sync($id, ['plugin_updates' => 2]); $d = $row(); eq([$d['plugin_updates'], $d['ignore_needs_newer_plugin']], [2, true], 'an older plugin sends no names: counted as before, and flagged');
+    Config::set('updates', ['ignore_plugins' => []]); $sync($id, ['plugin_updates' => 2]); eq($row()['ignore_needs_newer_plugin'], false);
+    Config::set('updates', ['ignore_plugins' => []]);
+});
+
 test('PHP: a version that no longer gets security fixes is an error once; one about to lose them is a warning; a supported one is quiet', function () use ($mk, $sync, $msgs) {
     $id = $mk(); $sync($id, ['php' => '8.4.1']); eq($msgs(), [], 'supported');
     $sync($id, ['php' => '7.4.33']); eq(count($msgs()), 1); ok(str_contains($msgs()[0], 'php_outdated: Corner runs PHP 7.4.33, which no longer gets security fixes'), $msgs()[0]);

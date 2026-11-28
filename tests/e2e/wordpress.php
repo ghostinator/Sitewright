@@ -58,7 +58,7 @@ $check('static-file 404 also captured', (bool)$db->fetchOne("SELECT 1 x FROM sw_
 $http("$WP/does-not-exist-1/");
 SiteSync::handleJob(['site_id' => $id]);
 $check('later hits update the same row (absolute count)', (int)$db->fetchOne("SELECT hits FROM sw_404_monitor WHERE uri = '/does-not-exist-1/'")['hits'] === 3);
-$check('cursor advanced and status ok', (int)$site()['cursor_seq'] > 0 && $site()['last_status'] === 'ok' && $site()['plugin_version'] === '1.3.0');
+$check('cursor advanced and status ok', (int)$site()['cursor_seq'] > 0 && $site()['last_status'] === 'ok' && $site()['plugin_version'] === '1.3.1');
 
 // ---- redirects pushed and enforced -------------------------------------------------------------------------------------------
 $ins = fn (string $s, string $t, string $ty) => $db->query("INSERT INTO sw_redirections (project_id, source_url, target_url, redirect_type, status) VALUES (:p, :s, :t, :ty, 'active')", ['p' => $id, 's' => $s, 't' => $t, 'ty' => $ty]);
@@ -123,6 +123,8 @@ $prof = SiteProfile_found($id);
 $check('site details and shop address reach the setup guide', ($prof['site_title'] ?? '') === 'E2E' && ($prof['city'] ?? '') === 'Pueblo' && ($prof['region'] ?? '') === 'CO' && ($prof['postal_code'] ?? '') === '81008' && ($prof['street'] ?? '') === '1 Test St', json_encode($prof));
 $ver = json_decode($db->fetchOne("SELECT data FROM sw_site_remote WHERE site_id = :s AND kind = 'versions'", ['s' => $id])['data'], true);
 $check('version counts: WordPress and PHP versions, no names', preg_match('/^6\./', (string)$ver['wordpress']) === 1 && is_int($ver['plugin_updates']) && !isset($ver['plugins']), json_encode($ver));
+$v2 = $get('/sitewright/v1/versions')['json'] ?? [];
+$check('plugins with an update waiting are named by folder only (lower-case, well-formed ones), with the real count; nothing else about them', ($v2['plugin_updates'] ?? 0) === 5 && ($v2['plugin_update_slugs'] ?? null) === ['backuply-pro', 'akismet', 'hello.php'] && !preg_match('/slug|new_version|package|url/i', json_encode($v2['plugin_update_slugs'] ?? [])), json_encode($v2));
 $media = json_decode($db->fetchOne("SELECT data FROM sw_site_remote WHERE site_id = :s AND kind = 'media'", ['s' => $id])['data'], true);
 $check('media counts are numbers only', is_int($media['images']) && is_int($media['images_without_alt']));
 $leak = json_encode([$get('/sitewright/v1/content')['json'], $get('/sitewright/v1/site')['json'], $get('/sitewright/v1/store')['json'], $get('/sitewright/v1/versions')['json']]);

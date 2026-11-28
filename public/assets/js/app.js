@@ -221,7 +221,41 @@
             el('small', { class: 'text-muted break-all', text: Number(s.sync_enabled) === 0 ? s.base_url + ' | analysed and monitored from here, no plugin'
                 : s.base_url + ' | last sync: ' + (s.last_sync_at || 'never') + (s.plugin_version ? ' | plugin ' + s.plugin_version : '') }),
             s.last_error ? el('div', { class: 'alert alert-error', text: s.last_error }) : null],
-            [smallButton('Setup guide', 'site-profile', s.id, 'btn-primary')].concat(Number(s.sync_enabled) === 0 ? [] : [smallButton('Sync now', 'site-sync', s.id), smallButton('New secret', 'site-rotate', s.id)]).concat([deleteButton('delete-site', s.id)]))));
+            [smallButton('Setup guide', 'site-profile', s.id, 'btn-primary')].concat(Number(s.sync_enabled) === 0 ? [smallButton('Discourse', 'discourse-open', s.id)] : [smallButton('Sync now', 'site-sync', s.id), smallButton('New secret', 'site-rotate', s.id)]).concat([deleteButton('delete-site', s.id)]))));
+    }
+
+    const DISCOURSE_STATS = [['topics_count', 'Topics'], ['posts_count', 'Posts'], ['users_count', 'Members'], ['active_users_30_days', 'Active in 30 days'], ['topics_7_days', 'New topics in 7 days'], ['posts_7_days', 'New posts in 7 days'], ['likes_count', 'Likes']];
+    /**
+     * A site's Discourse forum connection. d = {connected, api_user, state, error, fetched_at, data} from /sites/{id}/discourse; data = {installed, latest, behind, plugins:[{name,version,enabled}],
+     * themes_behind:[{name,component,commits_behind}], themes_total, problems:[{priority,message}], stats:{}, title}. The key is never shown; the form only ever sends it.
+     */
+    function renderDiscourse(container, site, d) {
+        const nodes = [el('h4', { text: 'Discourse forum: ' + site.name })];
+        if (!d.connected) nodes.push(muted('Connect the forum\'s admin API (no plugin to install) and Sitewright reads, with GET requests only: the Discourse version and whether a newer one exists, plugins, themes and components that are behind, the problems Discourse lists on its admin dashboard, and the public community counts. In Discourse: Admin, API, New API Key, User level "Single User" (an administrator), Scope "Read-only".'));
+        else {
+            if (d.state === 'error' && d.error) nodes.push(el('div', { class: 'alert alert-error', text: d.error }));
+            if (d.data) {
+                const x = d.data, behind = Number(x.behind) > 0;
+                nodes.push(el('p', {}, el('strong', { text: 'Discourse ' + x.installed }), ' ', el('span', { class: 'badge' + (behind ? ' badge-bad' : ' badge-ok'), text: behind ? x.latest + ' is available (' + x.behind + ' version' + (Number(x.behind) === 1 ? '' : 's') + ' behind)' : x.latest ? 'Up to date' : 'Version check not done yet' }),
+                    d.fetched_at ? el('small', { class: 'text-muted', text: ' read ' + d.fetched_at + ' UTC' }) : null));
+                if ((x.themes_behind || []).length) nodes.push(el('p', {}, el('strong', { text: 'Behind their source: ' }), (x.themes_behind || []).map(t => t.name + (t.component ? ' (component)' : '') + ', ' + t.commits_behind + ' commit' + (Number(t.commits_behind) === 1 ? '' : 's')).join('; ')));
+                const prs = x.problems || [];
+                nodes.push(el('h5', { text: 'Problems Discourse reports' }), prs.length ? el('ul', {}, ...prs.map(p => el('li', {}, el('span', { class: 'badge' + (p.priority === 'high' ? ' badge-bad' : ''), text: p.priority === 'high' ? 'high' : 'low' }), ' ', p.message))) : muted('None.'));
+                const rows = DISCOURSE_STATS.filter(([k]) => x.stats && x.stats[k] !== undefined).map(([k, l]) => el('tr', {}, el('th', { text: l, attrs: { scope: 'row' } }), el('td', { text: fmtInt(x.stats[k]) })));
+                if (rows.length) nodes.push(el('h5', { text: 'Community' }), el('div', { class: 'table-wrap' }, el('table', { class: 'data-table' }, el('tbody', {}, ...rows))));
+                const on = (x.plugins || []).filter(p => p.enabled).length;
+                if ((x.plugins || []).length) nodes.push(muted(on + ' of ' + x.plugins.length + ' plugins enabled: ' + x.plugins.filter(p => p.enabled).map(p => p.name + (p.version ? ' ' + p.version : '')).join(', ')));
+            } else nodes.push(muted(d.state === 'unknown' ? 'Reading the forum…' : 'Nothing read yet.'));
+            nodes.push(el('p', {}, smallButton('Check now', 'discourse-check', site.id, 'btn-primary'), ' ', smallButton('Disconnect', 'discourse-disconnect', site.id)));
+        }
+        const form = el('form', { class: 'form', attrs: { id: 'discourse-form', autocomplete: 'off' }, data: { id: site.id } },
+            el('div', { class: 'form-row' }, el('label', { text: 'Discourse user name ', attrs: { for: 'discourse-user' } }, el('input', { attrs: { id: 'discourse-user', required: 'required', maxlength: '60' } })),
+                el('label', { text: 'API key ', attrs: { for: 'discourse-key' } }, el('input', { attrs: { id: 'discourse-key', type: 'password', required: 'required', maxlength: '128', autocomplete: 'new-password' } }))),
+            muted('The key is stored encrypted and never shown again. Saving it replaces any key stored before.'), el('button', { class: 'btn btn-primary', text: d.connected ? 'Replace the key' : 'Connect', attrs: { type: 'submit' } }));
+        if (d.connected && d.api_user) form.querySelector('#discourse-user').value = d.api_user;
+        nodes.push(el('details', {}, el('summary', { text: d.connected ? 'Change the key' : 'Connect' }), form));
+        if (!d.connected) form.parentNode.setAttribute('open', 'open');
+        setContent(container, ...nodes);
     }
 
     const CHECK_ACTION = { 'profile-refresh': 'Read the site', 'profile-watch': 'Watch the home page', 'profile-audit': 'Run a first audit' };
@@ -867,7 +901,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -1105,6 +1139,13 @@
             if (d.audits.some(a => a.status === 'queued' || a.status === 'running') && viewFromLocation() === 'site-audit') auditPoll = setTimeout(loadSiteAudits, 4000);
         } catch (e) { showError(box, 'Could not load audits: ' + e.message); }
     }
+    let discourseSiteId = null;
+    const loadDiscourse = async () => {
+        const box = document.getElementById('discourse-panel'); if (!box || !discourseSiteId) return;
+        const site = siteList.find(s => s.id === Number(discourseSiteId)); if (!site) return;
+        try { renderDiscourse(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(discourseSiteId) + '/discourse')); box.classList.remove('hidden'); }
+        catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); box.classList.remove('hidden'); }
+    };
     const mediaFill = { conf: 'all', offset: 0, limit: 50 };
     const loadMediaFill = async () => {
         const box = document.getElementById('media-fill'); if (!box) return;
@@ -1219,6 +1260,15 @@
     let lastGenerated = '';
 
     const submitHandlers = {
+        'discourse-form': async form => {
+            const box = document.getElementById('discourse-panel'), id = form.dataset.id;
+            try {
+                await apiRequest('POST', '/sites/' + encodeURIComponent(id) + '/discourse', { api_user: form.querySelector('#discourse-user').value.trim(), api_key: form.querySelector('#discourse-key').value.trim() });
+                form.querySelector('#discourse-key').value = '';
+                await runJob('/sites/' + encodeURIComponent(id) + '/discourse/check', {}, box, 'Reading the forum'); showToast('Connected and read');
+            } catch (e) { showToast(e.message, 'error'); }
+            loadDiscourse();
+        },
         'dns-create-form': async form => {
             try {
                 const type = form.querySelector('#dns-type').value, secrets = {};
@@ -1457,6 +1507,13 @@
     // ------------------------------------------------------------------ delegated clicks
 
     const clickActions = {
+        'discourse-open': t => { discourseSiteId = t.dataset.id; loadDiscourse().then(() => { const b = document.getElementById('discourse-panel'); if (b && b.scrollIntoView) b.scrollIntoView({ block: 'nearest' }); }); },
+        'discourse-check': async t => {
+            const box = document.getElementById('discourse-panel');
+            try { await runJob('/sites/' + encodeURIComponent(t.dataset.id) + '/discourse/check', {}, box, 'Reading the forum'); showToast('Forum read'); } catch (e) { showToast(e.message, 'error'); }
+            loadDiscourse();
+        },
+        'discourse-disconnect': async t => { if (!confirm('Disconnect the forum? The stored key and everything read from it are deleted.')) return; await apiRequest('DELETE', '/sites/' + encodeURIComponent(t.dataset.id) + '/discourse'); showToast('Disconnected'); loadDiscourse(); },
         'media-scan': async () => {
             const box = document.getElementById('media-fill');
             try { const r = await runJob('/sites/' + encodeURIComponent(siteId) + '/media-scan', {}, box, 'Reading the media library'); showToast('Found ' + r.seen + ' images without alt text'); mediaFill.offset = 0; loadMediaFill(); }

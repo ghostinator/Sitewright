@@ -23,6 +23,8 @@ final class Crawler
     public static function isActionLink(string $url): bool
     {
         $path = strtolower((string)parse_url($url, PHP_URL_PATH));
+        if (Config::get('crawl.skip_checkout_links') && ($path === '/checkout' || str_starts_with($path, '/checkout/'))) { return true; }   // an empty cart sends /checkout/ to /cart/ on every page that links to it
+        if (!Config::get('crawl.skip_action_links')) { return false; }
         foreach (self::ACTION_PATHS as $p) { if ($path === $p || str_starts_with($path, $p . '/')) { return true; } }
         $q = (string)parse_url($url, PHP_URL_QUERY);
         if ($q === '') { return false; }

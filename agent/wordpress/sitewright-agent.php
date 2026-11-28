@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Sitewright Agent
  * Description: Lets a Sitewright server (which calls this site; this site never calls out) read the 404 log, push redirect rules that this plugin enforces locally, and read only the extra details the site owner approves under Settings > Sitewright.
- * Version: 1.3.0
+ * Version: 1.3.1
  * Requires PHP: 7.4
  * License: MIT
  *
@@ -18,7 +18,7 @@ if (!defined('ABSPATH')) { exit; }
 
 final class Sitewright_Agent
 {
-    const VERSION = '1.3.0';
+    const VERSION = '1.3.1';
     const MAX_SKEW = 300;          // seconds a signature stays valid
     const MAX_RULES = 5000;
     const MAX_404_ROWS = 5000;
@@ -33,7 +33,7 @@ final class Sitewright_Agent
         'redirects' => ['Existing redirects', 'The redirects already set up in the Redirection or Rank Math plugin (from, to, type).'],
         'store' => ['Shop address', 'The shop address saved in WooCommerce settings. No customers, orders or products.'],
         'media' => ['Media library counts', 'How many images there are and how many have no alt text. Counts only; no files or file names.'],
-        'versions' => ['Version and update counts', 'WordPress and PHP versions, and how many updates are waiting. Counts only; no plugin or theme names.'],
+        'versions' => ['Version and update counts', 'WordPress and PHP versions, how many updates are waiting, and the folder names of the plugins that have an update waiting (so a stuck one can be ignored). No theme names, no plugin settings.'],
         'media_list' => ['Image list (images without alt text)', 'For images that have no alt text: the address, the title, and the title and address of the page or product each image belongs to, so Sitewright can suggest alt text. Nothing about images that already have alt text, and no files are copied.'],
         'media_write' => ['Change image text', 'Lets Sitewright SET the alt text and title of images that are already in your media library, only when someone presses Apply in Sitewright (up to 50 at a time). It cannot upload, delete or change anything else, and every change can be undone from Sitewright. This is the only choice here that lets Sitewright change your site.'],
     ];
@@ -484,6 +484,7 @@ final class Sitewright_Agent
         foreach ([$core, $pl, $th] as $o) { if (is_object($o) && !empty($o->last_checked)) { $checked = max($checked, (int)$o->last_checked); } }
         return ['wordpress' => get_bloginfo('version'), 'php' => PHP_VERSION, 'core_update' => $coreUpdate,
             'plugin_updates' => is_object($pl) && is_array($pl->response ?? null) ? count($pl->response) : 0,
+            'plugin_update_slugs' => is_object($pl) && is_array($pl->response ?? null) ? array_slice(array_values(array_filter(array_map(static fn ($f) => preg_match('/^[A-Za-z0-9._-]{1,100}$/', $d = strtok((string)$f, '/')) ? strtolower($d) : null, array_keys($pl->response)))), 0, 200) : [],
             'theme_updates' => is_object($th) && is_array($th->response ?? null) ? count($th->response) : 0,
             'active_plugins' => count((array)get_option('active_plugins', [])), 'checked_at' => $checked];
     }

@@ -197,9 +197,14 @@ final class SiteRemote
         $r = self::call($site, $secret, $route);
         $n = static fn ($v): int => max(0, min(9999, (int)$v));
         $checked = (int)($r['checked_at'] ?? 0);
+        // The plugin names the plugins with an update waiting (1.3.1+). Ones the owner chose to ignore (a stuck copy, one updated by hand) are not counted.
+        $slugs = is_array($r['plugin_update_slugs'] ?? null) ? array_values(array_filter($r['plugin_update_slugs'], static fn ($s): bool => is_string($s) && preg_match('/^[a-z0-9][a-z0-9._-]{0,99}$/', $s) === 1)) : null;
+        $ignore = array_map('strtolower', array_map('strval', (array)Config::get('updates.ignore_plugins')));
+        $plugins = $n($r['plugin_updates'] ?? 0); $ignored = 0;
+        if ($slugs !== null && $ignore) { $ignored = count(array_filter($slugs, static fn (string $s): bool => in_array($s, $ignore, true))); $plugins = max(0, $plugins - $ignored); }
         return [1, [
             'wordpress' => SiteProfile::clean($r['wordpress'] ?? null, 20), 'php' => SiteProfile::clean($r['php'] ?? null, 20),
-            'core_update' => ($r['core_update'] ?? false) === true, 'plugin_updates' => $n($r['plugin_updates'] ?? 0), 'theme_updates' => $n($r['theme_updates'] ?? 0),
+            'core_update' => ($r['core_update'] ?? false) === true, 'plugin_updates' => $plugins, 'plugin_updates_ignored' => $ignored, 'plugin_update_slugs' => $slugs ?? [], 'ignore_needs_newer_plugin' => $slugs === null && $ignore !== [], 'theme_updates' => $n($r['theme_updates'] ?? 0),
             'active_plugins' => $n($r['active_plugins'] ?? 0), 'checked_at' => $checked > 946684800 && $checked <= time() + 86400 ? gmdate('Y-m-d H:i:s', $checked) : null,
         ] + self::phpSupport((string)($r['php'] ?? ''))];
     }
@@ -320,7 +325,7 @@ final class SiteRemote
             'redirects' => $items . ' existing redirects',
             'store' => $items > 0 ? $items . ' address details read' : 'No shop address (WooCommerce is not set up)',
             'media' => $items . ' images, ' . (int)($d['images_without_alt'] ?? 0) . ' without alt text',
-            'versions' => 'WordPress ' . ($d['wordpress'] ?? '?') . ', PHP ' . ($d['php'] ?? '?') . '; ' . (int)($d['plugin_updates'] ?? 0) . ' plugin and ' . (int)($d['theme_updates'] ?? 0) . ' theme updates waiting' . (!empty($d['core_update']) ? '; a WordPress update is waiting' : ''),
+            'versions' => 'WordPress ' . ($d['wordpress'] ?? '?') . ', PHP ' . ($d['php'] ?? '?') . '; ' . (int)($d['plugin_updates'] ?? 0) . ' plugin and ' . (int)($d['theme_updates'] ?? 0) . ' theme updates waiting' . ((int)($d['plugin_updates_ignored'] ?? 0) > 0 ? ' (' . (int)$d['plugin_updates_ignored'] . ' ignored by your choice)' : '') . (!empty($d['ignore_needs_newer_plugin']) ? ' (updates cannot be ignored until the plugin is 1.3.1 or newer)' : '') . (!empty($d['core_update']) ? '; a WordPress update is waiting' : ''),
             default => '',
         };
     }

@@ -793,6 +793,25 @@ test('image results: with a site chosen each image has alt text and title boxes,
   for (const p of PAYLOADS) { box.replaceChildren(); SW.renderImageResults(box, data({ images: [{ id: 1, src: p, alt: p, title: p, has_alt: true, size: 1, dimensions: p, optimized: null }] }), true);
     const inputs = [...box.querySelectorAll('input')]; assert.equal(inputs[0].value, p, 'the text is in the box as text'); inputs.forEach(i => i.remove()); assertInert(box, p, 'image text'); }
 });
+test('discourse: before connecting it explains what is needed and shows only the form; when connected it shows version, what is behind, problems and counts; the key is a password box; everything from the forum is text', () => {
+  const { SW, box } = load();
+  const site = { id: 5, name: 'Forum' };
+  SW.renderDiscourse(box, site, { connected: false, api_user: null, state: null, error: null, fetched_at: null, data: null });
+  assert.match(box.textContent, /no plugin to install.*GET requests only.*Read-only/s); assert.equal(box.querySelector('#discourse-key').type, 'password'); assert.equal(box.querySelector('#discourse-form').dataset.id, '5');
+  assert.equal(box.querySelector('details').hasAttribute('open'), true); assert.equal(box.querySelectorAll('[data-action]').length, 0);
+  const data = { installed: '3.4.1', latest: '3.5.0', behind: 2, plugins: [{ name: 'solved', version: '0.1', enabled: true }, { name: 'poll', version: null, enabled: false }], themes_total: 3,
+    themes_behind: [{ name: 'Tag Icons', component: true, commits_behind: 1 }], problems: [{ priority: 'high', message: 'Email is not working' }, { priority: 'low', message: 'Slow' }], stats: { topics_count: 1200, users_count: 340, bogus: 5 }, title: 'T' };
+  box.replaceChildren(); SW.renderDiscourse(box, site, { connected: true, api_user: 'adm', state: 'ok', error: null, fetched_at: '2026-11-28 10:00:00', data });
+  assert.match(box.textContent, /Discourse 3\.4\.1.*3\.5\.0 is available \(2 versions behind\).*read 2026-11-28 10:00:00 UTC/s); assert.match(box.textContent, /Tag Icons \(component\), 1 commit/);
+  assert.match(box.textContent, /Email is not working/); assert.ok(box.querySelector('.badge-bad')); assert.match(box.textContent, /Topics1,200/); assert.match(box.textContent, /Members340/); assert.ok(!/bogus/i.test(box.textContent));
+  assert.match(box.textContent, /1 of 2 plugins enabled: solved 0\.1/); assert.equal(box.querySelector('#discourse-user').value, 'adm'); assert.equal(box.querySelector('#discourse-key').value, '');
+  assert.deepEqual([...box.querySelectorAll('[data-action]')].map(b => b.dataset.action), ['discourse-check', 'discourse-disconnect']); assert.equal(box.querySelector('details').hasAttribute('open'), false);
+  box.replaceChildren(); SW.renderDiscourse(box, site, { connected: true, api_user: 'adm', state: 'error', error: 'The forum refused the key.', fetched_at: null, data: null }); assert.match(box.querySelector('.alert-error').textContent, /refused the key/); assert.match(box.textContent, /Nothing read yet/);
+  box.replaceChildren(); SW.renderDiscourse(box, site, { connected: true, api_user: 'adm', state: 'ok', error: null, fetched_at: 'x', data: { ...data, behind: 0, latest: '3.4.1', themes_behind: [], problems: [] } }); assert.match(box.textContent, /Up to date/); assert.match(box.textContent, /None\./);
+  for (const p of PAYLOADS) { box.replaceChildren(); SW.renderDiscourse(box, { id: 5, name: p }, { connected: true, api_user: 'a', state: 'ok', error: p, fetched_at: p, data: { ...data, installed: p, themes_behind: [{ name: p, component: false, commits_behind: 1 }], problems: [{ priority: 'high', message: p }], plugins: [{ name: p, version: p, enabled: true }] } });
+    [...box.querySelectorAll('input,form')].forEach(i => i.remove()); assertInert(box, p, 'discourse'); }
+});
+
 test('media worklist: counts by how good the suggestion is, one editable box per image, bulk actions, paging; before the first read it explains what is needed; everything is text', () => {
   const { SW, box } = load();
   const data = (over = {}) => ({ summary: { open: 120, good: 10, fair: 60, none: 50, applied: 5, skipped: 2, scanned_at: '2026-11-18 14:00:00' }, items: [

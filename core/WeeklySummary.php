@@ -66,6 +66,14 @@ final class WeeklySummary
                 $upd = array_filter([!empty($d['core_update']) ? 'WordPress' : null, (int)($d['plugin_updates'] ?? 0) > 0 ? (int)$d['plugin_updates'] . ' plugin' : null, (int)($d['theme_updates'] ?? 0) > 0 ? (int)$d['theme_updates'] . ' theme' : null]);
                 if ($upd) { $lines[] = 'Updates waiting: ' . implode(', ', $upd); }
             }
+            $dc = $db->fetchOne('SELECT data FROM `' . $db->t('site_remote') . "` WHERE site_id = :s AND kind = 'discourse' AND state = 'ok'", ['s' => $id]);
+            if ($dc) {
+                $d = (array)json_decode((string)$dc['data'], true);
+                $upd = array_filter([(int)($d['behind'] ?? 0) > 0 ? 'Discourse ' . ($d['latest'] ?? '') : null, count((array)($d['themes_behind'] ?? [])) > 0 ? count($d['themes_behind']) . ' theme/component' : null]);
+                if ($upd) { $lines[] = 'Forum updates waiting: ' . implode(', ', $upd); }
+                $hi = count(array_filter((array)($d['problems'] ?? []), static fn ($p) => ($p['priority'] ?? '') === 'high'));
+                if ($hi > 0) { $lines[] = 'Discourse lists ' . $hi . ' high-priority problem' . ($hi === 1 ? '' : 's') . ' on its admin dashboard'; }
+            }
             if ((int)$s['sync_enabled'] === 1 && $s['last_status'] === 'error') { $lines[] = 'The last sync with the site failed'; }
             $block = "\n" . $s['name'] . ' (' . preg_replace('#^https?://#', '', rtrim((string)$s['base_url'], '/')) . ")\n" . ($lines ? '  ' . implode("\n  ", $lines) : '  Nothing to report') . "\n";
             if (mb_strlen($out . $block) > self::MAX_CHARS) { $out .= "\n…and " . (count($sites) - $shown) . ' more sites (see the Overview).'; break; }
