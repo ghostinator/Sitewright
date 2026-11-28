@@ -266,7 +266,7 @@
      */
     function renderPiwigo(container, site, d) {
         const nodes = [el('h4', { text: 'Piwigo gallery: ' + site.name })];
-        if (!d.connected) nodes.push(muted('Connect the gallery\'s API (no plugin to install) and Sitewright reads, with GET requests only: the Piwigo version, whether Piwigo or an extension needs an update, the plugins, and photo, album, tag, user and comment counts. In Piwigo, as an administrator: Profile, API keys, create a key (Piwigo 14 or newer), and paste it here.'));
+        if (!d.connected) nodes.push(muted('Connect the gallery\'s API (no plugin to install) and Sitewright reads, with GET requests only: the Piwigo version, whether Piwigo or an extension needs an update, the plugins, and photo, album, tag, user and comment counts. In Piwigo, as an administrator: Profile, API keys, create a key (Piwigo 14 or newer). Piwigo shows an ID and a secret; enter both here.'));
         else {
             if (d.state === 'error' && d.error) nodes.push(el('div', { class: 'alert alert-error', text: d.error }));
             if (d.data) {
@@ -282,8 +282,9 @@
             nodes.push(el('p', {}, smallButton('Check now', 'piwigo-check', site.id, 'btn-primary'), ' ', smallButton('Disconnect', 'piwigo-disconnect', site.id)));
         }
         const form = el('form', { class: 'form', attrs: { id: 'piwigo-form', autocomplete: 'off' }, data: { id: site.id } },
-            el('div', { class: 'form-row' }, el('label', { text: 'API key ', attrs: { for: 'piwigo-key' } }, el('input', { attrs: { id: 'piwigo-key', type: 'password', required: 'required', maxlength: '200', autocomplete: 'new-password' } }))),
-            muted('The key is stored encrypted and never shown again. Saving it replaces any key stored before.'), el('button', { class: 'btn btn-primary', text: d.connected ? 'Replace the key' : 'Connect', attrs: { type: 'submit' } }));
+            el('div', { class: 'form-row' }, el('label', { text: 'Key ID (starts with pkid-) ', attrs: { for: 'piwigo-key-id' } }, el('input', { attrs: { id: 'piwigo-key-id', required: 'required', maxlength: '60', autocomplete: 'off' } })),
+                el('label', { text: 'Secret ', attrs: { for: 'piwigo-key' } }, el('input', { attrs: { id: 'piwigo-key', type: 'password', required: 'required', maxlength: '120', autocomplete: 'new-password' } }))),
+            muted('Both parts are needed: Piwigo does not accept the secret alone. They are stored encrypted, together, and the secret is never shown again. Saving replaces any key stored before.'), el('button', { class: 'btn btn-primary', text: d.connected ? 'Replace the key' : 'Connect', attrs: { type: 'submit' } }));
         const det = el('details', {}, el('summary', { text: d.connected ? 'Change the key' : 'Connect' }), form);
         if (!d.connected) det.setAttribute('open', 'open');
         nodes.push(det);
@@ -1302,7 +1303,7 @@
         'piwigo-form': async form => {
             const box = document.getElementById('piwigo-panel'), id = form.dataset.id;
             try {
-                await apiRequest('POST', '/sites/' + encodeURIComponent(id) + '/piwigo', { api_key: form.querySelector('#piwigo-key').value.trim() });
+                await apiRequest('POST', '/sites/' + encodeURIComponent(id) + '/piwigo', { key_id: form.querySelector('#piwigo-key-id').value.trim(), secret: form.querySelector('#piwigo-key').value.trim() });
                 form.querySelector('#piwigo-key').value = '';
                 await runJob('/sites/' + encodeURIComponent(id) + '/piwigo/check', {}, box, 'Reading the gallery'); showToast('Connected and read');
             } catch (e) { showToast(e.message, 'error'); }

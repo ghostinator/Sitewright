@@ -2,7 +2,7 @@
 use Sitewright\Core\{Config, Crypto, JobFailedException, Piwigo, WeeklySummary};
 
 // A Piwigo gallery read through its web service with an API key: what is asked, what is kept, what happens when it fails, and who may do it.
-$G = 'https://gallery.example'; $KEY = 'pkid-20260101-abcdef0123456789:abcdef0123456789abcdef0123456789';
+$G = 'https://gallery.example'; $KEY = 'pkid-20260101-abcdef0123456789abcd:abcdef0123456789abcdef0123456789abcdef01';
 $ws = fn (string $m) => "$G/ws.php?format=json&method=$m";
 $ok = fn ($result) => [200, ['Content-Type' => 'application/json'], json_encode(['stat' => 'ok', 'result' => $result])];
 $infos = fn () => ['infos' => [['name' => 'version', 'value' => '16.5.0'], ['name' => 'nb_elements', 'value' => '3200'], ['name' => 'nb_categories', 'value' => 41], ['name' => 'nb_tags', 'value' => 77], ['name' => 'nb_users', 'value' => 3], ['name' => 'nb_comments', 'value' => 9], ['name' => 'nb_unvalidated_comments', 'value' => 2], ['name' => 'first_date', 'value' => '2019-05-04 10:00:00'], ['name' => 'evil', 'value' => '<script>'], ['name' => 'nb_groups', 'value' => 4]]];
@@ -48,7 +48,7 @@ test('connect: the key is stored encrypted and never returned; bad shapes are re
     $id = $reset(); Piwigo::connect($id, $KEY);
     ok(!str_contains(json_encode($db->fetchAll('SELECT * FROM sw_site_piwigo')), $KEY), 'encrypted at rest');
     $gallery(); Piwigo::handleJob(['site_id' => $id]); $s = Piwigo::status($id); eq([$s['connected'], $s['state'], $s['data']['version']], [true, 'ok', '16.5.0']); ok(!str_contains(json_encode($s), $KEY));
-    foreach (['', 'short', str_repeat('a', 20) . ' x', str_repeat('a', 300), "ab\ncd" . str_repeat('x', 20)] as $k) { throws(Sitewright\Core\ResponseException::class, fn () => Piwigo::connect($id, $k), $k); }
+    foreach (['', 'short', str_repeat('a', 40), 'abcdef0123456789abcdef0123456789abcdef01', 'pkid-20260101-abcdef0123456789ab', 'pkid-2026-abcdef0123456789abcd:abcdef0123456789abcdef0123456789abcdef01', 'pkid-20260101-abcdef0123456789abcd:short', $KEY . 'x', "pkid-20260101-abcdef0123456789abcd:abcdef0123456789abcdef0123456789abcdef0\n"] as $k) { throws(Sitewright\Core\ResponseException::class, fn () => Piwigo::connect($id, $k), $k); }
     Piwigo::connect($id, $KEY); eq(Piwigo::status($id)['state'], 'unknown', 'a new key starts clean');
     Piwigo::disconnect($id); eq(Piwigo::status($id)['connected'], false); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_site_remote')['n'], 0);
 });
@@ -80,7 +80,9 @@ test('API: administrators only; connecting queues a read and never echoes the ke
     $c = Sitewright\Core\PiwigoController::class;
     eq(call($c, 'check', [], ['id' => (string)$id])['status'], 409, 'nothing connected yet');
     $r = call($c, 'connect', ['method' => 'POST', 'body' => ['api_key' => $KEY]], ['id' => (string)$id]); eq($r['status'], 202); ok(!str_contains(json_encode($r), $KEY)); ok($r['json']['data']['job_id'] > 0);
-    eq(call($c, 'connect', ['method' => 'POST', 'body' => ['api_key' => 'bad']], ['id' => (string)$id])['status'], 400); eq(call($c, 'connect', ['method' => 'POST', 'body' => ['api_key' => $KEY]], ['id' => '99999'])['status'], 404);
+    eq(call($c, 'connect', ['method' => 'POST', 'body' => ['api_key' => 'bad']], ['id' => (string)$id])['status'], 400);
+    [$kid, $sec] = explode(':', $KEY); $two = call($c, 'connect', ['method' => 'POST', 'body' => ['key_id' => " $kid ", 'secret' => $sec . "\n"]], ['id' => (string)$id]); eq($two['status'], 202, json_encode($two['json'])); ok(!str_contains(json_encode($two), $sec));
+    $only = call($c, 'connect', ['method' => 'POST', 'body' => ['key_id' => '', 'secret' => $sec]], ['id' => (string)$id]); eq($only['status'], 400, 'the secret alone is refused with the reason'); ok(str_contains(json_encode($only['json']), 'secret alone'), json_encode($only['json'])); eq(call($c, 'connect', ['method' => 'POST', 'body' => ['api_key' => $KEY]], ['id' => '99999'])['status'], 404);
     $s = call($c, 'show', [], ['id' => (string)$id]); eq($s['json']['data']['connected'], true); ok(!str_contains(json_encode($s), $KEY));
     $gallery(); Piwigo::handleJob(['site_id' => $id]);
     $del = resp(fn () => (new Sitewright\Core\SiteController())->delete(['id' => (string)$id])); eq($del['status'], 200); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_site_piwigo')['n'], 0); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_site_remote')['n'], 0);

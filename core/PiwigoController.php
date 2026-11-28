@@ -28,7 +28,8 @@ final class PiwigoController
     {
         $id = $this->site($params);
         $in = Request::json();
-        Piwigo::connect($id, (string)($in['api_key'] ?? ''));
+        $key = isset($in['key_id']) || isset($in['secret']) ? trim((string)($in['key_id'] ?? '')) . ':' . trim((string)($in['secret'] ?? '')) : (string)($in['api_key'] ?? '');   // Piwigo shows the ID and the secret apart; the header wants them joined with a colon
+        Piwigo::connect($id, $key);
         Audit::log('piwigo_connected', null, '', 'site #' . $id);
         Response::success('Saved. Reading the gallery now.', ['job_id' => Piwigo::queueUnlessOpen($id, self::uid())], 202);
     }

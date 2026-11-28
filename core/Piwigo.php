@@ -4,7 +4,7 @@ declare(strict_types=1);
 namespace Sitewright\Core;
 
 /**
- * A Piwigo gallery, read through its web service with a per-user API key (Piwigo 14 or newer; Profile, API keys) sent in the X-Piwigo-API header.
+ * A Piwigo gallery, read through its web service with a per-user API key (Piwigo 14 or newer; Profile, API keys) sent in the X-Piwigo-API header as "<key ID>:<secret>" (Piwigo shows the two parts separately).
  * Only read-only methods are called: pwg.getVersion, pwg.getInfos (counts), pwg.extensions.checkUpdates (does Piwigo or an extension need an update)
  * and pwg.plugins.getList. Piwigo itself refuses write methods that change users, plugins and themes to API keys, and Sitewright never calls one.
  * What the gallery sends is untrusted: cleaned, shortened and shape-checked before it is stored. The key is encrypted at rest and never returned.
@@ -22,7 +22,7 @@ final class Piwigo
     {
         if (!Crypto::configured()) { Response::error('Set app_key first (php bin/gen-key.php); it encrypts the key', 409); }
         $key = trim($key);
-        if (preg_match('/^[A-Za-z0-9_:.-]{16,200}$/', $key) !== 1) { Validator::fail('api_key', 'does not look like a Piwigo API key (16 to 200 characters: letters, digits and _ : . -, no spaces)'); }
+        if (preg_match('/^pkid-\d{8}-[a-z0-9]{20}:[a-z0-9]{40}$/i', $key) !== 1) { Validator::fail('api_key', 'needs both parts Piwigo shows when it creates a key: the ID (pkid-, a date and 20 characters) and the secret (40 characters), joined with a colon, like pkid-20260101-aaaaaaaaaaaaaaaaaaaa:bbbb… The secret alone is not accepted by Piwigo'); }
         $db = Database::getInstance();
         $db->query('INSERT INTO `' . $db->t('site_piwigo') . '` (site_id, key_enc) VALUES (:s, :k) ON DUPLICATE KEY UPDATE key_enc = VALUES(key_enc)', ['s' => $siteId, 'k' => Crypto::encrypt($key, 'piwigo:' . $siteId)]);
         $db->query('DELETE FROM `' . $db->t('site_remote') . '` WHERE site_id = :s AND kind = :k', ['s' => $siteId, 'k' => self::KIND]);
