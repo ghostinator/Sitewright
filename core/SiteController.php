@@ -10,6 +10,17 @@ final class SiteController
     {
         $db = Database::getInstance();
         $rows = $db->fetchAll('SELECT id, name, base_url, created_at, last_sync_at, last_status, last_error, plugin_version, sync_enabled FROM `' . $db->t('sites') . '` ORDER BY id');
+        // what each site is built with (read from its home page) decides which connector buttons it gets; an existing connection always keeps its button
+        $built = array_column($db->fetchAll('SELECT site_id, found FROM `' . $db->t('site_profile') . "` WHERE field = 'platform'"), 'found', 'site_id');
+        $has = static fn (string $t): array => array_flip(array_map('intval', array_column($db->fetchAll('SELECT site_id FROM `' . $db->t($t) . '`'), 'site_id')));
+        $disc = $has('site_discourse'); $pwg = $has('site_piwigo');
+        foreach ($rows as &$r) {
+            $b = (string)($built[$r['id']] ?? '');
+            $r['platform'] = $b !== '' ? $b : null;
+            $r['discourse'] = stripos($b, 'Discourse') !== false || isset($disc[(int)$r['id']]);
+            $r['piwigo'] = stripos($b, 'Piwigo') !== false || isset($pwg[(int)$r['id']]);
+        }
+        unset($r);
         $accounts = array_map(static fn (array $a): array => ['id' => (int)$a['id'], 'name' => $a['name'], 'type_label' => DnsProvider::TYPES[$a['type']] ?? $a['type']], $db->fetchAll('SELECT id, name, type FROM `' . $db->t('dns_providers') . '` ORDER BY name'));
         Response::success('Sites', ['sites' => $rows, 'encryption_ready' => Crypto::configured(), 'dns_accounts' => $accounts]);
     }
@@ -80,6 +91,19 @@ final class SiteController
         Database::getInstance()->update('sites', ['secret_enc' => Crypto::encrypt($secret, 'site:' . $id), 'last_status' => 'never'], ['id' => $id]);
         Audit::log('site_secret_rotated', null, '', $site['name']);
         Response::success('New secret created. Put it into the plugin; syncing resumes once it matches.', ['secret' => $secret]);
+    }
+
+    /** A site that was added without the plugin starts using it: a secret is made (shown once) and syncing begins when the plugin on the site has it. */
+    public function enablePlugin(array $params): never
+    {
+        $id = Validator::id($params['id'] ?? null);
+        $site = $this->find($id);
+        if ((int)$site['sync_enabled']) { Response::error('This site already uses the plugin. Use New secret if the plugin needs a fresh one.', 409); }
+        if (!Crypto::configured()) { Response::error('Set app_key first (php bin/gen-key.php); it encrypts the site secrets', 409); }
+        $secret = bin2hex(random_bytes(32));
+        Database::getInstance()->update('sites', ['secret_enc' => Crypto::encrypt($secret, 'site:' . $id), 'sync_enabled' => 1, 'last_status' => 'never', 'last_error' => null], ['id' => $id]);
+        Audit::log('site_plugin_enabled', null, '', $site['name']);
+        Response::success('The plugin is now expected on this site. Install it, put this secret into it, then tick what to share. The secret is not shown again.', ['secret' => $secret]);
     }
 
     public function sync(array $params): never

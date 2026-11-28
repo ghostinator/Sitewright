@@ -339,6 +339,19 @@ test('sites list: a site without the plugin says so and offers no Sync or New se
   assert.ok(!items[1].querySelector('[data-action="site-sync"]') && !items[1].querySelector('[data-action="site-rotate"]'));
   assert.ok(items[1].querySelector('[data-action="delete-site"]'), 'it can still be removed');
   assert.match(items[1].textContent, /no plugin/i);
+  assert.ok(!items[1].querySelector('[data-action="discourse-open"]') && !items[1].querySelector('[data-action="piwigo-open"]'), 'no connector buttons for a site that is neither');
+});
+test('sites list: a Discourse or Piwigo button appears only on a site detected as running it (or already connected), never both by default; the platform is shown as text', () => {
+  const { SW, box } = load();
+  const base = { base_url: 'https://x.example', last_status: 'never', last_sync_at: null, plugin_version: null, last_error: null, sync_enabled: 0 };
+  SW.renderSites(box, [{ ...base, id: 1, name: 'Forum', platform: 'Discourse', discourse: true, piwigo: false }, { ...base, id: 2, name: 'Gallery', platform: 'Piwigo', discourse: false, piwigo: true },
+    { ...base, id: 3, name: 'Old', platform: null, discourse: true, piwigo: false }, { ...base, id: 4, name: 'Other', platform: 'Ghost', discourse: false, piwigo: false }, { ...base, id: 5, name: 'WP', platform: 'WordPress', sync_enabled: 1, discourse: false, piwigo: false }]);
+  const acts = [...box.querySelectorAll('.list-item')].map(i => [...i.querySelectorAll('[data-action]')].map(b => b.dataset.action).filter(a => /^(discourse|piwigo)-open$/.test(a)));
+  assert.deepEqual(acts, [['discourse-open'], ['piwigo-open'], ['discourse-open'], [], []]);
+  assert.match(box.querySelectorAll('.list-item')[1].textContent, /built with Piwigo/); assert.ok(!/built with/.test(box.querySelectorAll('.list-item')[2].textContent));
+  const plug = [...box.querySelectorAll('.list-item')].map(i => !!i.querySelector('[data-action="site-enable-plugin"]')); assert.deepEqual(plug, [false, false, false, false, false], 'only a WordPress site WITHOUT the plugin is offered Connect plugin');
+  box.replaceChildren(); SW.renderSites(box, [{ ...base, id: 1, name: 'A', platform: 'WordPress', discourse: false, piwigo: false }, { ...base, id: 2, name: 'B', platform: 'WordPress', sync_enabled: 1, discourse: false, piwigo: false }]); assert.deepEqual([...box.querySelectorAll('.list-item')].map(i => !!i.querySelector('[data-action="site-enable-plugin"]')), [true, false]); 
+  const p = '<img src=x onerror=alert(1)>'; box.replaceChildren(); SW.renderSites(box, [{ ...base, id: 1, name: p, platform: p, discourse: true, piwigo: true }]); assert.equal(box.querySelectorAll('img').length, 0); assert.ok(box.textContent.includes(p));
 });
 test('Search Console panel: each connection can be tied to a site', () => {
   const { SW, box } = load();

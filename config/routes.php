@@ -72,6 +72,7 @@ return [
     ['POST',   '/api/sites/{id}/piwigo/check',  $C . 'PiwigoController@check',         ['role' => 'admin', 'limit' => 'media']],
     ['DELETE', '/api/sites/{id}/piwigo',        $C . 'PiwigoController@disconnect',    ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/sync',          $C . 'SiteController@sync',      ['role' => 'admin']],
+    ['POST',   '/api/sites/{id}/enable-plugin', $C . 'SiteController@enablePlugin', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/rotate-secret', $C . 'SiteController@rotate',    ['role' => 'admin']],
     ['DELETE', '/api/sites/{id}',               $C . 'SiteController@delete',    ['role' => 'admin']],
     ['GET',    '/api/gsc',                      $C . 'GscController@status',      ['role' => 'admin']],

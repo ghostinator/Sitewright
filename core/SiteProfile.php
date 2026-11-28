@@ -100,11 +100,13 @@ final class SiteProfile
 
         // platform
         $gen = self::clean($xp->evaluate('string(//meta[translate(@name,"GENERATOR","generator")="generator"][1]/@content)'), 60);
-        $known = ['WordPress', 'Shopify', 'Wix', 'Squarespace', 'Webflow', 'Joomla', 'Drupal', 'Ghost', 'Hugo', 'Jekyll', 'WooCommerce'];
+        $known = ['WordPress', 'Shopify', 'Wix', 'Squarespace', 'Webflow', 'Joomla', 'Drupal', 'Ghost', 'Hugo', 'Jekyll', 'WooCommerce', 'Discourse', 'Piwigo'];
         $platform = null;
         foreach ($known as $k) { if ($gen !== null && stripos($gen, $k) !== false) { $platform = $k; break; } }
         if ($platform === null && str_contains($body, '/wp-content/')) { $platform = 'WordPress'; }
         if ($platform === null && str_contains($body, 'cdn.shopify.com')) { $platform = 'Shopify'; }
+        if ($platform === null && str_contains($body, 'data-discourse-setup')) { $platform = 'Discourse'; }   // Discourse always sets this on its page shell
+        if ($platform === null && preg_match('/(^|[\\s"\'\/])piwigo\\.(org|com)\\b|\\bpiwigo-?(session|gallery)\\b/i', $body) === 1 && $gen === null) { $platform = 'Piwigo'; }
         $set('platform', $platform ?? $gen);
 
         // robots.txt: whether every crawler is shut out, and the sitemaps it lists
