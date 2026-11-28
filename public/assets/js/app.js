@@ -660,6 +660,7 @@
             const small = (title, rows, head) => rows && rows.length ? [el('h5', { text: title }), tableOf([head, 'Requests'], rows.map(([k, n]) => el('tr', {}, el('td', { text: k }), el('td', { text: fmtInt(n) }))))] : [];
             nodes.push(...small('Countries (28 days)', s.countries, 'Country'), ...small('Device types (28 days)', s.devices, 'Device'), ...small('Response codes (28 days): 404 means a page was not found, 5xx a server error', s.statuses, 'Code'));
             nodes.push(el('small', { class: 'text-muted', text: 'Last read ' + (s.last_sync_at || 'never') + ' UTC. Kept by Sitewright since ' + (s.since || '–') + '.' }));
+            if (canAdmin && d.site_id) nodes.push(el('p', {}, smallButton('Read now', 'traffic-sync', d.site_id)));
         }
         setContent(container, ...nodes);
     }
@@ -1756,7 +1757,7 @@
             try { await apiRequest('POST', '/traffic/link', { site_id: Number(t.dataset.id), source_id: Number(t.dataset.source), zone_id: z }); showToast(z ? 'Linked. Reading its traffic now.' : 'Link removed'); } catch (e) { showToast(e.message, 'error'); }
             loadTrafficSources(); setTimeout(loadTraffic, 15000);
         },
-        'traffic-sync': async () => { try { const r = await apiRequest('POST', '/traffic/sync', {}); showToast(r.queued + ' read' + (r.queued === 1 ? '' : 's') + ' queued'); } catch (e) { showToast(e.message, 'error'); } setTimeout(loadTraffic, 20000); },
+        'traffic-sync': async t => { try { const r = await apiRequest('POST', '/traffic/sync', Number(t.dataset.id) > 0 ? { site_id: Number(t.dataset.id) } : {}); showToast(r.queued + ' read' + (r.queued === 1 ? '' : 's') + ' queued'); } catch (e) { showToast(e.message, 'error'); } setTimeout(loadTraffic, 20000); },
         'sites-bulk': () => runBulk(false),
         'sites-bulk-all': () => runBulk(true),
         'audit-all': async () => {

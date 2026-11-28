@@ -191,7 +191,27 @@ final class Traffic
             }
         }
         $db->update('traffic_links', ['last_sync_at' => gmdate('Y-m-d H:i:s'), 'last_status' => 'ok', 'last_error' => null, 'note' => $notes ? mb_substr(implode(' ', $notes), 0, 240) : null, 'unavailable' => $gone ? (string)json_encode($gone) : null], ['site_id' => $siteId, 'source_id' => $sourceId]);
+        self::checkDrop($siteId, (string)$link['site']);
         return ['message' => 'Read ' . $days . ' days of traffic', 'data' => ['days' => $days, 'notes' => $notes]];
+    }
+
+    /** The last 7 full days against the 7 before: a fall of traffic.drop_percent or more, on a site big enough for that to mean something, is one alert a week. @return bool whether an alert was raised */
+    public static function checkDrop(int $siteId, string $name, ?int $now = null): bool
+    {
+        $pct = (int)Config::get('traffic.drop_percent'); if ($pct <= 0) { return false; }
+        $now ??= time(); $db = Database::getInstance();
+        $first = $db->fetchOne('SELECT MIN(day) d FROM `' . $db->t('traffic_daily') . '` WHERE site_id = :s AND source = :k', ['s' => $siteId, 'k' => self::CLOUDFLARE])['d'] ?? null;
+        $d = static fn (int $n): string => gmdate('Y-m-d', $now - $n * 86400);
+        if ($first === null || $first > $d(14)) { return false; }   // not enough history to compare two whole weeks
+        $cur = self::sum($siteId, $d(7), $d(1))['requests']; $prev = self::sum($siteId, $d(14), $d(8))['requests'];   // today is excluded: it is still incomplete
+        if ($prev < max(1, (int)Config::get('traffic.drop_min_requests')) || $cur >= $prev * (100 - $pct) / 100) { return false; }
+        $week = gmdate('o-W', $now); $key = 'tdrop_' . $siteId; $kv = $db->t('kv');
+        $last = $db->fetchOne("SELECT v FROM `$kv` WHERE k = :k", ['k' => $key]);
+        if ($last && $last['v'] === $week) { return false; }   // already told this week, whatever the alert cooldown is
+        $fall = (int)round(($prev - $cur) / $prev * 100);
+        Alerts::notify('traffic_drop', $name . ': traffic fell ' . $fall . '% (' . number_format($cur) . ' requests in the last 7 full days, ' . number_format($prev) . ' in the 7 before). Cloudflare counts bots too, so check whether it is a real drop (Traffic page).', 'warning', 'tdrop' . $siteId . '-' . $week, $siteId, $now);
+        $db->query("INSERT INTO `$kv` (k, v) VALUES (:k, :v) ON DUPLICATE KEY UPDATE v = VALUES(v)", ['k' => $key, 'v' => $week]);
+        return true;
     }
 
     /** Worker tick: queue a read for each link not read within traffic.sync_minutes (a few per minute, one per link at a time). @return int queued */
