@@ -56,3 +56,23 @@ test('overview: updates waiting are gathered from what each site reports (WordPr
     ok(!isset($u[$silent]) && !isset($u[$broken]), 'a site that reports nothing, or whose last read failed, is not "none"'); eq($u[$both], ['1 plugin'], 'unknown (null) is not an update');
     $by = array_column(call(OverviewController::class, 'sites')['json']['data']['sites'], null, 'id'); eq($by[$silent]['updates'], null); eq($by[$wpOk]['updates'], []); eq($by[$forum]['updates'], ['Discourse 3.5.0', '2 theme/components']);
 });
+
+test('overview: each site also carries its Google Analytics and Cloudflare weeks, and the numbers its connected forum and gallery last reported (null when not connected or the last read failed)', function () use ($db) {
+    foreach (['sites', 'site_remote', 'ga_links', 'ga_daily', 'piwigo_photos'] as $t) { $db->query("TRUNCATE sw_$t"); }
+    $mk = fn (string $n) => (int)$db->insert('sites', ['name' => $n, 'base_url' => "https://$n.example", 'secret_enc' => '', 'sync_enabled' => 0]);
+    $f = $mk('forum'); $g = $mk('gallery'); $none = $mk('none'); $bad = $mk('bad');
+    $put = fn (int $id, string $kind, array $d, string $state = 'ok') => $db->query('INSERT INTO sw_site_remote (site_id, kind, state, data, items) VALUES (:s, :k, :st, :d, 1)', ['s' => $id, 'k' => $kind, 'st' => $state, 'd' => json_encode($d)]);
+    $put($f, 'discourse', ['installed' => '3.4.0', 'behind' => 1, 'problems' => [['priority' => 'low', 'message' => 'x'], ['priority' => 'high', 'message' => 'y']], 'stats' => ['users_count' => 50, 'topics_count' => 9, 'topics_7_days' => 3, 'posts_7_days' => 8, 'active_users_30_days' => 5]]);
+    $put($g, 'piwigo', ['version' => '15.0.0', 'need_update' => false, 'extensions_need_update' => true, 'counts' => ['photos' => 400, 'albums' => 12]]);
+    $put($bad, 'discourse', ['installed' => '1.0'], 'error');
+    $db->query("INSERT INTO sw_piwigo_photos (site_id, photo_id, name, file, has_comment, tag_count, issues, scanned_at) VALUES ($g, 1, 'IMG_1', 'IMG_1.jpg', 0, 0, 'title,description,tags', NOW()), ($g, 2, 'Sunrise', 's.jpg', 1, 2, '', NOW())");
+    $end = gmdate('Y-m-d', time() - 86400);
+    $db->query("INSERT INTO sw_ga_links (site_id, account_id, property_id, property_name, last_status, end_day) VALUES ($f, 1, 'properties/1', 'P', 'ok', '$end')");
+    foreach (range(1, 7) as $i) { $db->query("INSERT INTO sw_ga_daily (site_id, day, sessions, users, views, engaged) VALUES ($f, '" . gmdate('Y-m-d', time() - $i * 86400) . "', 10, 1, 1, 1)"); }
+    foreach (range(8, 14) as $i) { $db->query("INSERT INTO sw_ga_daily (site_id, day, sessions, users, views, engaged) VALUES ($f, '" . gmdate('Y-m-d', time() - $i * 86400) . "', 5, 1, 1, 1)"); }
+    $by = array_column(call(OverviewController::class, 'sites')['json']['data']['sites'], null, 'id');
+    eq([$by[$f]['sessions'], $by[$f]['sessions_prev']], [70, 35]); eq([$by[$none]['sessions'], $by[$none]['visits'], $by[$none]['forum'], $by[$none]['gallery']], [null, null, null, null]);
+    eq($by[$f]['forum'], ['version' => '3.4.0', 'behind' => 1, 'problems' => 2, 'members' => 50, 'topics' => 9, 'new_topics' => 3, 'new_posts' => 8, 'active' => 5]);
+    eq($by[$g]['gallery'], ['version' => '15.0.0', 'update' => true, 'photos' => 400, 'albums' => 12, 'scanned' => true, 'no_title' => 1, 'no_description' => 1, 'no_tags' => 1]);
+    eq($by[$bad]['forum'], null, 'a failed read is not shown as a picture of the forum'); eq($by[$g]['forum'], null);
+});

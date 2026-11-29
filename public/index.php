@@ -141,7 +141,12 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                         <div class="stat-card" data-card="clicks"><div class="stat-info"><h3>Clicks (30d)</h3><p class="stat-value" id="stat-clicks">--</p></div></div>
                     </div>
                     <p id="dashboard-note" class="text-muted"></p>
-                    <div class="card" id="overview-card"><h3>Your sites</h3><div id="overview-list"></div></div>
+                    <div class="stats-grid all-sites-only" id="network-stats"></div>
+                    <div class="card all-sites-only" id="overview-card"><h3>Your sites</h3><div id="overview-list"></div></div>
+                    <div class="dashboard-grid all-sites-only">
+                        <div class="card"><h3>Forums</h3><div id="forum-list" class="scroll-box"></div></div>
+                        <div class="card"><h3>Galleries</h3><div id="gallery-list" class="scroll-box"></div></div>
+                    </div>
                     <div class="dashboard-grid">
                         <div class="card"><h3>Quick Actions</h3><div class="quick-actions">
                             <button type="button" class="btn btn-primary" data-goto="seo-analysis">Run SEO Analysis</button>

@@ -326,6 +326,27 @@ test('overview: one row per site with score, search numbers and 404s; "no data" 
   box.replaceChildren(); SW.renderOverview(box, { sites: [] });
   assert.match(box.textContent, /No sites yet/);
 });
+test('overview: the second view is one card per site with the same numbers; a site that needs you is marked; the totals and forum and gallery cards fill in', () => {
+  const { dom, SW, box } = load(); const doc = dom.window.document;
+  doc.body.insertAdjacentHTML('beforeend', '<div id="network-stats"></div><div id="forum-list"></div><div id="gallery-list"></div>');
+  const sites = [
+    { id: 4, name: 'Blog', base_url: 'https://blog.example', plugin: true, last_score: 70, impressions: 1500, clicks: 20, not_found: 3, watched: 4, down: 1, updates: [], sessions: 120, sessions_prev: 100, visits: 900, visits_prev: 1000, forum: null, gallery: null },
+    { id: 5, name: 'Forum', base_url: 'https://f.example', plugin: false, last_score: null, impressions: null, clicks: null, not_found: 0, watched: 0, down: 0, updates: ['Discourse 3.5.0'], sessions: null, sessions_prev: null, visits: null, visits_prev: null, forum: { version: '3.4.0', behind: 1, problems: 2, members: 50, topics: 9, new_topics: 3, new_posts: 8, active: 5 }, gallery: null },
+    { id: 6, name: 'Photos', base_url: 'https://p.example', plugin: false, last_score: 80, impressions: 5, clicks: 1, not_found: 0, watched: 0, down: 0, updates: [], sessions: 30, sessions_prev: 0, visits: null, visits_prev: null, forum: null, gallery: { version: '15.0', update: false, photos: 400, albums: 12, scanned: true, no_title: 300, no_description: 350, no_tags: 10 } }];
+  SW.renderOverview(box, { sites }, 'cards');
+  const cards = [...box.querySelectorAll('.site-card')];
+  assert.equal(cards.length, 3);
+  assert.ok(cards[0].classList.contains('site-card-attn') && cards[1].classList.contains('site-card-attn') && !cards[2].classList.contains('site-card-attn'));
+  assert.match(cards[0].textContent, /120/); assert.match(cards[0].textContent, /\+20% vs the week before/); assert.match(cards[2].textContent, /new/);
+  assert.equal(cards[0].querySelector('[data-pick-site]').dataset.pickSite, '4');
+  assert.ok(box.querySelector('[data-action="overview-view"][data-mode="table"]'));
+  const tiles = doc.getElementById('network-stats').textContent;
+  assert.match(tiles, /150/, 'Google Analytics total adds the sites that have it'); assert.match(tiles, /2 of 3 sites/); assert.match(tiles, /Sites that need you/); assert.match(tiles, /300/);
+  assert.match(doc.getElementById('forum-list').textContent, /Forum.*1 version behind.*2 problems/s);
+  assert.match(doc.getElementById('gallery-list').textContent, /Photos.*300 without a title/s);
+  box.replaceChildren(); SW.renderOverview(box, { sites }, 'table');
+  assert.equal(box.querySelectorAll('tbody tr').length, 3); assert.equal(SW.weekChange(5, 0), 'new'); assert.equal(SW.weekChange(null, 4), '');
+});
 test('overview text is inert even for hostile site names', () => {
   const { SW, box } = load();
   for (const p of PAYLOADS) {

@@ -196,6 +196,24 @@ body {
     gap: 24px;
 }
 
+/* Dashboard: scrolling boxes, two-up cards, the second (per-site card) view */
+.dashboard-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); }
+.scroll-box { max-height: 320px; overflow: auto; }
+.scroll-tall { max-height: 520px; }
+.mini-row { display: grid; gap: 4px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.mini-row:last-child { border-bottom: 0; }
+.mini-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.view-toggle { display: inline-flex; gap: 4px; margin-right: 10px; }
+.site-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 14px; max-height: 640px; overflow: auto; padding: 2px; }
+.site-card { border: 1px solid var(--border); border-left-width: 4px; border-radius: 8px; padding: 14px; display: grid; gap: 10px; align-content: start; background: white; }
+.site-card-attn { border-left-color: #c0392b; }
+.site-card-head { display: grid; gap: 2px; }
+.site-card .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.site-card .metric { display: grid; gap: 1px; }
+.site-card .metric strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+.site-card .metric-label { font-size: 12px; color: var(--text-light); }
+.site-card-flags { display: flex; flex-wrap: wrap; gap: 6px; }
+
 /* Forms */
 .form {
     max-width: 600px;

@@ -885,19 +885,92 @@
     }
 
     /** "All sites" dashboard table. A missing number is a dash, never 0. */
-    function renderOverview(container, data) {
-        const sites = data.sites || [];
-        if (!sites.length) return setContent(container, muted('No sites yet. Add your first site under Sites.'));
+    /** "+12% against the week before", or '' when either week is unknown. */
+    function weekChange(cur, prev) {
+        if (cur === null || cur === undefined || prev === null || prev === undefined) return '';
+        if (Number(prev) === 0) return Number(cur) > 0 ? 'new' : '';
+        const p = Math.round((cur - prev) / prev * 100);
+        return (p > 0 ? '+' : '') + p + '% vs the week before';
+    }
+    const overviewView = { mode: 'table', data: null };
+    try { if (window.localStorage.getItem('sw-overview') === 'cards') overviewView.mode = 'cards'; } catch (e) { /* storage blocked: stay on the table */ }
+    const needsAttention = s => Number(s.down) > 0 || (Array.isArray(s.updates) && s.updates.length > 0) || !!(s.forum && (s.forum.behind > 0 || s.forum.problems > 0)) || !!(s.gallery && s.gallery.update);
+
+    /** The totals above the site list. Only sites that have the number count; a site without Google Analytics adds nothing rather than a zero. */
+    function renderNetworkStats(sites) {
+        const box = document.getElementById('network-stats'); if (!box) return;
+        const total = (a, b) => { const have = sites.filter(s => s[a] !== null && s[a] !== undefined); return have.length ? { cur: have.reduce((n, s) => n + Number(s[a]), 0), prev: have.reduce((n, s) => n + Number(s[b] || 0), 0), n: have.length } : null; };
+        const tile = (title, t, note) => el('div', { class: 'stat-card' }, el('div', { class: 'stat-info' }, el('h3', { text: title }), el('p', { class: 'stat-value', text: t === null ? '–' : fmtInt(t.cur) }), el('p', { class: 'text-muted', text: t === null ? note : (weekChange(t.cur, t.prev) || '') + (t.n < sites.length ? ' (' + t.n + ' of ' + sites.length + ' sites)' : '') })));
+        const ga = total('sessions', 'sessions_prev'), cf = total('visits', 'visits_prev');
+        const attn = sites.filter(needsAttention).length;
+        const gal = sites.filter(s => s.gallery && s.gallery.scanned);
+        const photos = gal.reduce((n, s) => n + Number(s.gallery.no_title || 0), 0);
+        setContent(box, tile('Visits, Google Analytics (7 days)', ga, 'Link a site on the Traffic page'), tile('Visits, Cloudflare (7 days)', cf, 'Link a site on the Traffic page'),
+            el('div', { class: 'stat-card' }, el('div', { class: 'stat-info' }, el('h3', { text: 'Sites that need you' }), el('p', { class: 'stat-value', text: String(attn) }), el('p', { class: 'text-muted', text: attn ? 'a page down, an update waiting or a problem reported' : 'nothing is waiting' }))),
+            gal.length ? el('div', { class: 'stat-card' }, el('div', { class: 'stat-info' }, el('h3', { text: 'Photos without a real title' }), el('p', { class: 'stat-value', text: fmtInt(photos) }), el('p', { class: 'text-muted', text: 'across ' + gal.length + (gal.length === 1 ? ' gallery' : ' galleries') }))) : null);
+    }
+
+    /** The forum and gallery cards: one row per connected site, in a box that scrolls when there are many. */
+    function renderForumGallery(sites) {
+        const rowOf = (s, kind) => {
+            const d = s[kind], badges = [];
+            if (kind === 'forum') {
+                badges.push(Number(d.behind) > 0 ? el('span', { class: 'badge badge-bad', text: d.behind + ' version' + (Number(d.behind) === 1 ? '' : 's') + ' behind' }) : el('span', { class: 'badge badge-ok', text: 'up to date' }));
+                if (d.problems > 0) badges.push(el('span', { class: 'badge badge-bad', text: d.problems + ' problem' + (d.problems === 1 ? '' : 's') }));
+            } else {
+                badges.push(d.update ? el('span', { class: 'badge badge-bad', text: 'update waiting' }) : el('span', { class: 'badge badge-ok', text: 'up to date' }));
+                if (d.scanned && d.no_title > 0) badges.push(el('span', { class: 'badge', text: fmtInt(d.no_title) + ' without a title' }));
+            }
+            const facts = kind === 'forum'
+                ? [d.members !== null ? fmtInt(d.members) + ' members' : null, d.new_topics !== null ? fmtInt(d.new_topics) + ' new topics this week' : null, d.new_posts !== null ? fmtInt(d.new_posts) + ' new posts' : null]
+                : [d.photos !== null ? fmtInt(d.photos) + ' photos' : null, d.albums !== null ? fmtInt(d.albums) + ' albums' : null, d.scanned && d.no_description > 0 ? fmtInt(d.no_description) + ' without a description' : null];
+            return el('div', { class: 'mini-row' }, el('div', {}, el('button', { class: 'btn-link', text: s.name, attrs: { type: 'button' }, data: { pickSite: s.id } }), ' ', el('small', { class: 'text-muted', text: (kind === 'forum' ? 'Discourse ' : 'Piwigo ') + (d.version || '') })),
+                el('div', { class: 'mini-badges' }, ...badges), el('small', { class: 'text-muted', text: facts.filter(Boolean).join(' · ') }));
+        };
+        for (const [id, kind, none] of [['forum-list', 'forum', 'No forum is connected. Connect one from a site\'s page.'], ['gallery-list', 'gallery', 'No gallery is connected. Connect one from a site\'s page.']]) {
+            const box = document.getElementById(id); if (!box) continue;
+            const rows = sites.filter(s => s[kind]).map(s => rowOf(s, kind));
+            setContent(box, ...(rows.length ? rows : [muted(none)]));
+        }
+    }
+
+    /** One card per site (the second dashboard view): the same numbers as the table, with a red edge on a site that needs you. */
+    function overviewCards(sites) {
+        const metric = (label, value, note) => el('div', { class: 'metric' }, el('span', { class: 'metric-label', text: label }), el('strong', { text: value }), note ? el('small', { class: 'text-muted', text: note }) : null);
         const num = v => (v === null || v === undefined) ? '–' : fmtInt(v);
-        const head = el('thead', {}, el('tr', {}, ...['Site', 'Latest score', 'Watched pages', 'Updates waiting', 'Impressions (28d)', 'Clicks (28d)', '404s (30d)'].map(h => el('th', { text: h, attrs: { scope: 'col' } }))));
+        return el('div', { class: 'site-cards' }, ...sites.map(s => {
+            const flags = [];
+            if (Number(s.down) > 0) flags.push(el('span', { class: 'badge badge-bad', text: s.down + ' page' + (Number(s.down) === 1 ? '' : 's') + ' down' }));
+            if (Array.isArray(s.updates) && s.updates.length) flags.push(el('span', { class: 'badge badge-bad', text: 'Updates: ' + s.updates.join(', ') }));
+            if (s.forum && (s.forum.behind > 0 || s.forum.problems > 0)) flags.push(el('span', { class: 'badge badge-bad', text: 'Forum needs attention' }));
+            if (s.gallery && s.gallery.update) flags.push(el('span', { class: 'badge badge-bad', text: 'Gallery update waiting' }));
+            if (!Number(s.plugin)) flags.push(el('span', { class: 'badge', text: 'no plugin' }));
+            return el('div', { class: 'site-card' + (needsAttention(s) ? ' site-card-attn' : '') },
+                el('div', { class: 'site-card-head' }, el('button', { class: 'btn-link', text: s.name, attrs: { type: 'button' }, data: { pickSite: s.id } }), el('small', { class: 'text-muted break-all', text: s.base_url })),
+                el('div', { class: 'metrics' }, metric('Score', s.last_score === null || s.last_score === undefined ? '–' : String(s.last_score)),
+                    metric('Visits (GA, 7d)', num(s.sessions), weekChange(s.sessions, s.sessions_prev)), metric('Clicks (28d)', num(s.clicks), s.impressions !== null && s.impressions !== undefined ? fmtInt(s.impressions) + ' impressions' : ''), metric('404s (30d)', num(s.not_found))),
+                flags.length ? el('div', { class: 'site-card-flags' }, ...flags) : null);
+        }));
+    }
+
+    function renderOverview(container, data, view) {
+        const sites = data.sites || [];
+        overviewView.data = data; renderNetworkStats(sites); renderForumGallery(sites);
+        if (!sites.length) return setContent(container, muted('No sites yet. Add your first site under Sites.'));
+        const mode = view || overviewView.mode;
+        const num = v => (v === null || v === undefined) ? '–' : fmtInt(v);
+        const toggle = el('span', { class: 'view-toggle no-print', attrs: { role: 'group', 'aria-label': 'How to show the sites' } }, ...[['table', 'Table'], ['cards', 'Cards']].map(([m, l]) => el('button', { class: 'btn btn-sm ' + (m === mode ? 'btn-primary' : 'btn-secondary'), text: l, attrs: { type: 'button', 'aria-pressed': m === mode ? 'true' : 'false' }, data: { action: 'overview-view', mode: m } })));
+        const bar = el('p', { class: 'no-print' }, toggle, ' ', exportLink('/overview', 'Download CSV'), ' ', printButton('All sites overview'));
+        if (mode === 'cards') return setContent(container, bar, overviewCards(sites));
+        const head = el('thead', {}, el('tr', {}, ...['Site', 'Latest score', 'Watched pages', 'Updates waiting', 'Visits (GA, 7d)', 'Impressions (28d)', 'Clicks (28d)', '404s (30d)'].map(h => el('th', { text: h, attrs: { scope: 'col' } }))));
         const body = el('tbody', {}, ...sites.map(s => el('tr', {},
             el('td', {}, el('button', { class: 'btn-link', text: s.name, attrs: { type: 'button' }, data: { pickSite: s.id } }), ' ', Number(s.plugin) ? null : el('span', { class: 'badge', text: 'no plugin' }), el('br'),
                 el('small', { class: 'text-muted break-all', text: s.base_url + (s.last_analyzed_at ? ' | analysed ' + s.last_analyzed_at : '') })),
             el('td', { text: s.last_score === null || s.last_score === undefined ? '–' : String(s.last_score) }),
             el('td', {}, s.watched ? String(s.watched) : '–', ...(Number(s.down) > 0 ? [' ', el('span', { class: 'badge badge-bad', text: s.down + ' down' })] : [])),
             el('td', {}, s.updates === null || s.updates === undefined ? '–' : s.updates.length ? el('span', { class: 'badge badge-bad', text: s.updates.join(', ') }) : el('span', { class: 'badge badge-ok', text: 'none' })),
-            el('td', { text: num(s.impressions) }), el('td', { text: num(s.clicks) }), el('td', { text: num(s.not_found) }))));
-        setContent(container, el('p', { class: 'no-print' }, exportLink('/overview', 'Download CSV'), ' ', printButton('All sites overview')), el('div', { class: 'table-wrap' }, el('table', { class: 'data-table' }, head, body)));
+            el('td', { text: num(s.sessions) }), el('td', { text: num(s.impressions) }), el('td', { text: num(s.clicks) }), el('td', { text: num(s.not_found) }))));
+        setContent(container, bar, el('div', { class: 'table-wrap scroll-box scroll-tall' }, el('table', { class: 'data-table' }, head, body)));
     }
 
     /** Search Console panel. state = {configured, redirect_uri, connections:[...]}; properties = {id: [{site_url}]} for connections being set up. */
@@ -1163,7 +1236,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderClarity, renderGa, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderClarity, renderGa, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -1328,7 +1401,7 @@
     }
 
     async function loadDashboard() {
-        const ov = document.getElementById('overview-card'); if (ov) ov.classList.toggle('hidden', siteId > 0);
+        document.querySelectorAll('.all-sites-only').forEach(n => n.classList.toggle('hidden', siteId > 0));
         try { renderDashboard(await apiRequest('GET', '/dashboard/stats' + siteQuery('?'))); } catch (e) { showToast(e.message, 'error'); }
         if (siteId === 0 && document.getElementById('overview-list')) loadInto('overview-list', '/overview', renderOverview, 'the site overview');
     }
@@ -1854,6 +1927,11 @@
         catch (e) { showToast(e.message, 'error'); }
     };
     const clickActions = {
+        'overview-view': t => {
+            overviewView.mode = t.dataset.mode === 'cards' ? 'cards' : 'table';
+            try { window.localStorage.setItem('sw-overview', overviewView.mode); } catch (e) { /* ignore */ }
+            const box = document.getElementById('overview-list'); if (box && overviewView.data) renderOverview(box, overviewView.data);
+        },
         'clarity-open': t => { claritySiteId = t.dataset.id; loadClarity().then(() => { const b = document.getElementById('clarity-panel'); if (b && b.scrollIntoView) b.scrollIntoView({ block: 'nearest' }); }); },
         'clarity-pull': async t => { const box = document.getElementById('clarity-panel'); try { await runJob('/sites/' + encodeURIComponent(t.dataset.id) + '/clarity/pull', {}, box, 'Reading Clarity'); showToast('Clarity read'); } catch (e) { showToast(e.message, 'error'); } loadClarity(); },
         'clarity-disconnect': async t => { if (!confirm('Disconnect Clarity? The stored token and what was read are deleted.')) return; await apiRequest('DELETE', '/sites/' + encodeURIComponent(t.dataset.id) + '/clarity'); showToast('Disconnected'); loadClarity(); },

@@ -24,15 +24,19 @@ final class OverviewController
         $nf = self::byProject("SELECT project_id, COUNT(*) n FROM `{$db->t('404_monitor')}` WHERE project_id > 0 AND last_accessed >= NOW() - INTERVAL 30 DAY GROUP BY project_id");
         $watch = self::byProject("SELECT project_id, COUNT(*) n, SUM(last_status = 'down') d FROM `{$db->t('watch_items')}` WHERE enabled = 1 AND project_id > 0 GROUP BY project_id");
         $upd = self::updates();
+        $cf = array_column(Traffic::overview(), null, 'id'); $remote = self::remote();
         $out = [];
         foreach ($sites as $s) {
-            $id = (int)$s['id'];
+            $id = (int)$s['id']; $ga = GoogleAnalytics::weekPair($id);
             $out[] = [
                 'id' => $id, 'name' => $s['name'], 'base_url' => $s['base_url'], 'plugin' => (bool)(int)$s['sync_enabled'],
                 'last_score' => isset($score[$id]) ? (int)$score[$id]['v'] : null, 'last_analyzed_at' => $score[$id]['at'] ?? null,
                 'impressions' => isset($search[$id]) ? (int)$search[$id]['imp'] : null, 'clicks' => isset($search[$id]) ? (int)$search[$id]['clk'] : null,
                 'not_found' => (int)($nf[$id]['n'] ?? 0), 'watched' => (int)($watch[$id]['n'] ?? 0), 'down' => (int)($watch[$id]['d'] ?? 0),
                 'updates' => $upd[$id] ?? null,   // null: nothing reports updates for this site; []: it reports and none are waiting
+                'sessions' => $ga['cur'] ?? null, 'sessions_prev' => $ga['prev'] ?? null,   // Google Analytics, last 7 days against the 7 before (null: not linked or the last read failed)
+                'visits' => $cf[$id]['visits'] ?? null, 'visits_prev' => $cf[$id]['prev_visits'] ?? null,   // Cloudflare, same weeks
+                'forum' => self::forum($remote[$id]['discourse'] ?? null), 'gallery' => self::gallery($id, $remote[$id]['piwigo'] ?? null),
             ];
         }
         return $out;
@@ -62,6 +66,33 @@ final class OverviewController
             }
         }
         return $out;
+    }
+
+    /** @return array<int,array<string,array<string,mixed>>> what each connected forum and gallery last reported, by site id then kind (only a last good read) */
+    private static function remote(): array
+    {
+        $db = Database::getInstance(); $out = [];
+        foreach ($db->fetchAll('SELECT site_id, kind, data FROM `' . $db->t('site_remote') . "` WHERE kind IN ('discourse','piwigo') AND state = 'ok' AND data IS NOT NULL") as $r) {
+            $d = json_decode((string)$r['data'], true); if (is_array($d)) { $out[(int)$r['site_id']][(string)$r['kind']] = $d; }
+        }
+        return $out;
+    }
+
+    /** @return ?array<string,mixed> the few numbers the dashboard's forum card shows; null when no forum is connected */
+    private static function forum(?array $d): ?array
+    {
+        if ($d === null) { return null; }
+        $st = (array)($d['stats'] ?? []); $n = static fn (string $k): ?int => isset($st[$k]) ? (int)$st[$k] : null;
+        return ['version' => $d['installed'] ?? null, 'behind' => (int)($d['behind'] ?? 0), 'problems' => count((array)($d['problems'] ?? [])), 'members' => $n('users_count'), 'topics' => $n('topics_count'), 'new_topics' => $n('topics_7_days'), 'new_posts' => $n('posts_7_days'), 'active' => $n('active_users_30_days')];
+    }
+
+    /** @return ?array<string,mixed> the gallery card's numbers (counts, update state, photos still needing a title, a description or tags); null when no gallery is connected */
+    private static function gallery(int $id, ?array $d): ?array
+    {
+        if ($d === null) { return null; }
+        $c = (array)($d['counts'] ?? []); $p = Piwigo::photoSummary($id);
+        return ['version' => $d['version'] ?? null, 'update' => ($d['need_update'] ?? null) === true || ($d['extensions_need_update'] ?? null) === true, 'photos' => isset($c['photos']) ? (int)$c['photos'] : null, 'albums' => isset($c['albums']) ? (int)$c['albums'] : null,
+            'scanned' => $p['total'] > 0, 'no_title' => $p['title'], 'no_description' => $p['description'], 'no_tags' => $p['tags']];
     }
 
     /** @return array<int,array<string,mixed>> rows keyed by project_id */
