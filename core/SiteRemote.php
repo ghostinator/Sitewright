@@ -20,6 +20,7 @@ final class SiteRemote
         'store' => ['Shop address', '/sitewright/v1/store'],
         'media' => ['Media library counts', '/sitewright/v1/media'],
         'versions' => ['Version and update counts', '/sitewright/v1/versions'],
+        'visits' => ['Visit counts', '/sitewright/v1/visits'],
     ];
     public const MAX_ITEMS = 2000;     // pages (and search entries) kept per site
     public const MAX_REDIRECTS = 1000;
@@ -80,6 +81,7 @@ final class SiteRemote
             'store' => self::fetchStore($site, $secret, $route),
             'media' => self::fetchMedia($site, $secret, $route),
             'versions' => self::fetchVersions($site, $secret, $route),
+            'visits' => Visits::fetch($site, $secret, $route),
         };
     }
 
@@ -252,6 +254,11 @@ final class SiteRemote
         return SiteSync::call($site, $secret, 'GET', $route, $json, $query);
     }
 
+    /** One optional read for another class that reads a route of its own. @return array<string,mixed> */
+    public static function get(array $site, string $secret, string $route, array $query = []): array { return self::call($site, $secret, $route, null, $query); }
+
+    public static function cleanPath(mixed $v): ?string { return self::path($v); }
+
     /** A path from the site: starts with "/", no control characters, at most 500 characters; anything else is dropped. */
     private static function path(mixed $v): ?string
     {
@@ -284,6 +291,7 @@ final class SiteRemote
         $db = Database::getInstance();
         if ($kind === 'content') { $db->query('DELETE FROM `' . $db->t('site_pages') . '` WHERE site_id = :s', ['s' => $siteId]); }
         if ($kind === 'seo') { $db->query('DELETE FROM `' . $db->t('site_seo') . '` WHERE site_id = :s', ['s' => $siteId]); }
+        if ($kind === 'visits') { Visits::forget($siteId); }
         $db->query('INSERT INTO `' . $db->t('site_remote') . '` (site_id, kind, state, data, items, fetched_at, error) VALUES (:s, :k, :st, NULL, 0, NULL, NULL)
             ON DUPLICATE KEY UPDATE state = VALUES(state), data = NULL, items = 0, fetched_at = NULL, error = NULL', ['s' => $siteId, 'k' => $kind, 'st' => $state]);
     }
@@ -325,6 +333,7 @@ final class SiteRemote
             'redirects' => $items . ' existing redirects',
             'store' => $items > 0 ? $items . ' address details read' : 'No shop address (WooCommerce is not set up)',
             'media' => $items . ' images, ' . (int)($d['images_without_alt'] ?? 0) . ' without alt text',
+            'visits' => $items . ' days of page views counted on the site',
             'versions' => 'WordPress ' . ($d['wordpress'] ?? '?') . ', PHP ' . ($d['php'] ?? '?') . '; ' . (int)($d['plugin_updates'] ?? 0) . ' plugin and ' . (int)($d['theme_updates'] ?? 0) . ' theme updates waiting' . ((int)($d['plugin_updates_ignored'] ?? 0) > 0 ? ' (' . (int)$d['plugin_updates_ignored'] . ' ignored by your choice)' : '') . (!empty($d['ignore_needs_newer_plugin']) ? ' (updates cannot be ignored until the plugin is 1.3.1 or newer)' : '') . (!empty($d['core_update']) ? '; a WordPress update is waiting' : ''),
             default => '',
         };

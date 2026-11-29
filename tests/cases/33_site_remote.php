@@ -7,12 +7,12 @@ $db = freshDb(); Config::set('app_key', Crypto::generateKey());
 
 $B = 'https://p.example/?rest_route=/sitewright/v1';
 $mkSite = function () use ($db) {
-    foreach (['sites', 'site_remote', 'site_pages', 'site_seo', 'site_profile', 'jobs', '404_monitor'] as $t) { $db->query("TRUNCATE sw_$t"); }
+    foreach (['sites', 'site_remote', 'site_pages', 'site_seo', 'site_profile', 'site_visits', 'site_visit_pages', 'jobs', '404_monitor'] as $t) { $db->query("TRUNCATE sw_$t"); }
     $id = (int)$db->insert('sites', ['name' => 'P', 'base_url' => 'https://p.example', 'secret_enc' => 'x']);
     $db->update('sites', ['secret_enc' => Crypto::encrypt('s3cret', "site:$id")], ['id' => $id]); return $id;
 };
 $json = fn ($d, int $s = 200) => [$s, ['Content-Type' => 'application/json'], json_encode($d)];
-$ALL = ['site' => true, 'content' => true, 'seo' => true, 'redirects' => true, 'store' => true, 'media' => true, 'versions' => true];
+$ALL = ['site' => true, 'content' => true, 'seo' => true, 'redirects' => true, 'store' => true, 'media' => true, 'versions' => true, 'visits' => true];
 $NONE = array_map(fn () => false, $ALL);
 /** A site whose plugin answers every route; $over replaces or removes (null) individual routes. */
 $wp = function (?array $features, array $over = []) use ($B, $json) {
@@ -41,6 +41,7 @@ $wp = function (?array $features, array $over = []) use ($B, $json) {
             ['source' => 'nope', 'target' => '/ok/', 'type' => 301],
         ]]),
         "$B/store" => $json(['available' => true, 'street' => '12 Main St', 'street2' => 'Suite 4', 'city' => 'Pueblo', 'postcode' => '81008', 'country' => 'US', 'region' => 'CO']),
+        "$B/visits&from=" . gmdate('Y-m-d', time() - 35 * 86400) => $json(['days' => [['day' => gmdate('Y-m-d'), 'views' => 4, 'pages' => [['/', 4]]]]]),
         "$B/media" => $json(['images' => 120, 'images_without_alt' => 999999]),
         "$B/versions" => $json(['wordpress' => '6.8.1', 'php' => '8.3.4', 'core_update' => true, 'plugin_updates' => 3, 'theme_updates' => 0, 'active_plugins' => 22, 'checked_at' => time() - 600]),
     ];

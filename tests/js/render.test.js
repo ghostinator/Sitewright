@@ -347,6 +347,18 @@ test('overview: the second view is one card per site with the same numbers; a si
   box.replaceChildren(); SW.renderOverview(box, { sites }, 'table');
   assert.equal(box.querySelectorAll('tbody tr').length, 3); assert.equal(SW.weekChange(5, 0), 'new'); assert.equal(SW.weekChange(null, 4), '');
 });
+test('page views counted on the site: each state says what to do; counts show the week, the trend and the pages as text', () => {
+  const { SW, box } = load();
+  SW.renderVisits(box, {}, 0); assert.match(box.textContent, /Choose a site/);
+  SW.renderVisits(box, { state: 'not_allowed' }, 4); assert.match(box.textContent, /tick "Visit counts"/);
+  SW.renderVisits(box, { state: 'unsupported' }, 4); assert.match(box.textContent, /older than 1\.4/);
+  SW.renderVisits(box, { state: 'ok', days: [] }, 4); assert.match(box.textContent, /no page views have been counted yet/);
+  const hostile = '<img src=x onerror=alert(1)>';
+  SW.renderVisits(box, { state: 'ok', fetched_at: '2026-11-29 10:00:00', week: { cur: 30, prev: 20 }, days: [['2026-11-27', 10], ['2026-11-28', 20]], pages: [['/hello/', 25], [hostile, 5]] }, 4);
+  assert.match(box.textContent, /Page views, last 7 days: 30/); assert.match(box.textContent, /\+50%/); assert.match(box.textContent, /\/hello\//); assert.ok(box.textContent.includes(hostile));
+  assert.equal(box.querySelectorAll('img,script').length, 0);
+  assert.match(box.textContent, /signed-in users, bots and visitors who send Do Not Track are left out/);
+});
 test('overview text is inert even for hostile site names', () => {
   const { SW, box } = load();
   for (const p of PAYLOADS) {

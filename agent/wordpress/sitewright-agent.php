@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Sitewright Agent
  * Description: Lets a Sitewright server (which calls this site; this site never calls out) read the 404 log, push redirect rules that this plugin enforces locally, and read only the extra details the site owner approves under Settings > Sitewright.
- * Version: 1.3.1
+ * Version: 1.4.0
  * Requires PHP: 7.4
  * License: MIT
  *
@@ -10,6 +10,8 @@
  * or paste it under Settings > Sitewright. Redirect rules are cached in the database and enforced without contacting Sitewright, so the
  * site keeps working if Sitewright is offline. Stored per 404: path (no query string), referer origin+path, hit counter, last-seen time.
  * No IP addresses and no user agents are stored.
+ * Visit counting is OFF until the owner ticks "Visit counts": then a tiny script on each public page tells this site (not a third party) that a page was viewed. Stored per day and page: a number.
+ * No IP address, cookie, user agent or visitor id is stored; browsers that send Do Not Track or Global Privacy Control are not counted; signed-in users and known bots are not counted.
  * Image text can only be CHANGED (alt text and title of images in the media library, nothing else) when the owner ticks "Change image text".
  * Extra details (site info, page list, search titles, existing redirects, store address, media counts, version counts) are OFF until the owner ticks
  * each one under Settings > Sitewright. Never offered: users, e-mail addresses, customers, orders, page text, comments, plugin names.
@@ -18,12 +20,15 @@ if (!defined('ABSPATH')) { exit; }
 
 final class Sitewright_Agent
 {
-    const VERSION = '1.3.1';
+    const VERSION = '1.4.0';
     const MAX_SKEW = 300;          // seconds a signature stays valid
     const MAX_RULES = 5000;
     const MAX_404_ROWS = 5000;
     const MAX_ITEMS = 200;         // rows per page of a list route
     const MAX_REDIRECTS = 1000;
+    const VISIT_DAYS = 120;        // days of counts kept
+    const MAX_VISIT_PATHS = 3000;  // distinct pages kept per day
+    const MAX_HITS_PER_MINUTE = 600;
 
     /** Every optional data type: label and the plain-words list of exactly what is sent. All are off until the owner turns them on. */
     const CONSENT = [
@@ -34,6 +39,7 @@ final class Sitewright_Agent
         'store' => ['Shop address', 'The shop address saved in WooCommerce settings. No customers, orders or products.'],
         'media' => ['Media library counts', 'How many images there are and how many have no alt text. Counts only; no files or file names.'],
         'versions' => ['Version and update counts', 'WordPress and PHP versions, how many updates are waiting, and the folder names of the plugins that have an update waiting (so a stuck one can be ignored). No theme names, no plugin settings.'],
+        'visits' => ['Visit counts', 'Counts page views on this site: for each day and page, how many times it was opened. A small script on your public pages reports each view to this site only. No IP addresses, cookies, user agents or visitor ids are stored; visitors who send Do Not Track or Global Privacy Control, signed-in users and known bots are not counted. Sitewright reads the daily totals and the most viewed pages.'],
         'media_list' => ['Image list (images without alt text)', 'For images that have no alt text: the address, the title, and the title and address of the page or product each image belongs to, so Sitewright can suggest alt text. Nothing about images that already have alt text, and no files are copied.'],
         'media_write' => ['Change image text', 'Lets Sitewright SET the alt text and title of images that are already in your media library, only when someone presses Apply in Sitewright (up to 50 at a time). It cannot upload, delete or change anything else, and every change can be undone from Sitewright. This is the only choice here that lets Sitewright change your site.'],
     ];
@@ -43,6 +49,7 @@ final class Sitewright_Agent
         add_action('init', [self::class, 'enforce_redirects'], 1);
         add_action('template_redirect', [self::class, 'log_404'], 99);
         add_action('rest_api_init', [self::class, 'register_routes']);
+        add_action('wp_footer', [self::class, 'beacon'], 99);
         add_action('admin_menu', [self::class, 'admin_menu']);
         add_action('sitewright_cleanup', [self::class, 'cleanup']);
         if (!wp_next_scheduled('sitewright_cleanup')) { wp_schedule_event(time() + 3600, 'daily', 'sitewright_cleanup'); }
@@ -73,9 +80,18 @@ final class Sitewright_Agent
             KEY seq (seq)
         ) $c;");
         dbDelta("CREATE TABLE " . self::seq_table() . " (id TINYINT UNSIGNED NOT NULL, n BIGINT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY  (id)) $c;");
+        dbDelta("CREATE TABLE " . self::visits_table() . " (
+            day DATE NOT NULL,
+            path_hash CHAR(40) NOT NULL,
+            path VARCHAR(300) NOT NULL,
+            views INT UNSIGNED NOT NULL DEFAULT 1,
+            PRIMARY KEY  (day, path_hash)
+        ) $c;");
         $wpdb->query("INSERT IGNORE INTO " . self::seq_table() . " (id, n) VALUES (1, 0)");
         update_option('sitewright_db_version', self::VERSION, false);
     }
+
+    private static function visits_table(): string { global $wpdb; return $wpdb->prefix . 'sitewright_visits'; }
 
     private static function next_seq(): int
     {
@@ -127,6 +143,78 @@ final class Sitewright_Agent
         $wpdb->query("DELETE FROM $t WHERE last_seen < (UTC_TIMESTAMP() - INTERVAL 60 DAY)");
         $over = (int)$wpdb->get_var("SELECT COUNT(*) FROM $t") - self::MAX_404_ROWS;
         if ($over > 0) { $wpdb->query("DELETE FROM $t ORDER BY last_seen ASC LIMIT " . (int)($over + 500)); }
+        $v = self::visits_table();
+        $wpdb->query("DELETE FROM $v WHERE day < (UTC_DATE() - INTERVAL " . self::VISIT_DAYS . " DAY)");
+        foreach (['UTC_DATE()', 'UTC_DATE() - INTERVAL 1 DAY'] as $day) {   // a flood of made-up addresses cannot grow a day without limit: the least viewed are dropped
+            $extra = (int)$wpdb->get_var("SELECT COUNT(*) FROM $v WHERE day = $day") - self::MAX_VISIT_PATHS;
+            if ($extra > 0) { $wpdb->query("DELETE FROM $v WHERE day = $day ORDER BY views ASC LIMIT " . (int)$extra); }
+        }
+    }
+
+    // ------------------------------------------------------------------ visit counting (only after the owner ticks "Visit counts")
+
+    /** Counting runs only while the owner's choice is on. A separate autoloaded flag keeps the check free on every page; the routes still read the real choice from the database. */
+    private static function counting(): bool
+    {
+        return get_option('sitewright_visits_on') === '1';
+    }
+
+    /** Prints the small script that reports a view to this same site. Not for signed-in users, the admin, feeds, previews, searches or 404s (those have their own log). */
+    public static function beacon(): void
+    {
+        if (!self::counting() || is_admin() || is_user_logged_in() || is_404() || is_search() || is_feed() || is_preview() || is_customize_preview() || is_robots()) { return; }
+        $url = esc_url_raw(rest_url('sitewright/v1/hit'));
+        echo '<script id="sitewright-visits">(function(){try{if(navigator.doNotTrack==="1"||window.doNotTrack==="1"||navigator.globalPrivacyControl)return;var u=' . wp_json_encode($url) . ',b=JSON.stringify({p:location.pathname});'
+            . 'if(navigator.sendBeacon){navigator.sendBeacon(u,new Blob([b],{type:"application/json"}))}else{fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:b,keepalive:true})}}catch(e){}})();</script>' . "\n";
+    }
+
+    /** True for crawlers, link previewers, monitors and command-line tools. The user agent is looked at and never stored. */
+    public static function is_bot(string $ua): bool
+    {
+        return $ua === '' || preg_match('/bot|crawl|spider|slurp|preview|fetch|monitor|uptime|check|scan|curl|wget|python|java|go-http|httpclient|headless|lighthouse|pingdom|facebookexternalhit|embedly|node|axios|libwww|okhttp|phantom|selenium|puppeteer|playwright/i', $ua) === 1;
+    }
+
+    /** The page path a browser reports, as this site's own path: no query, no fragment, the install folder removed; null when it is not one to count. */
+    public static function visit_path(string $raw): ?string
+    {
+        $p = (string)strtok($raw, '?#');
+        if ($p === '' || $p[0] !== '/' || strlen($p) > 300 || substr($p, 0, 2) === '//' || preg_match('/[\x00-\x1F\x7F\s]/', $p) || !mb_check_encoding($p, 'UTF-8')) { return null; }
+        $home = rtrim((string)wp_parse_url(home_url(), PHP_URL_PATH), '/');
+        if ($home !== '' && strpos($p, $home . '/') === 0) { $p = substr($p, strlen($home)); } elseif ($home !== '' && $p === $home) { $p = '/'; }
+        if (preg_match('#^/(wp-admin|wp-json|wp-login\.php|wp-content|wp-includes|xmlrpc\.php)#i', $p)) { return null; }
+        return $p;
+    }
+
+    public static function route_hit(WP_REST_Request $req)
+    {
+        $none = new WP_REST_Response(null, 204);
+        if (!self::counting() || !self::consent()['visits'] || self::is_bot((string)($_SERVER['HTTP_USER_AGENT'] ?? ''))) { return $none; }
+        $p = $req->get_json_params(); $path = is_array($p) && is_string($p['p'] ?? null) ? self::visit_path($p['p']) : null;
+        if ($path === null) { return $none; }
+        // A cap per minute per sender stops a script inflating the numbers. The address is only hashed into a short-lived counter (60 seconds); it is never stored with a view.
+        $ip = (string)($_SERVER['HTTP_CF_CONNECTING_IP'] ?? $_SERVER['REMOTE_ADDR'] ?? ''); $key = 'sw_hit_' . substr(hash_hmac('sha256', $ip, wp_salt()), 0, 20);
+        $n = (int)get_transient($key); if ($n >= self::MAX_HITS_PER_MINUTE) { return $none; }
+        set_transient($key, $n + 1, 60);
+        global $wpdb;
+        $wpdb->query($wpdb->prepare("INSERT INTO " . self::visits_table() . " (day, path_hash, path, views) VALUES (UTC_DATE(), %s, %s, 1) ON DUPLICATE KEY UPDATE views = views + 1", sha1($path), $path));
+        if (wp_rand(1, 500) === 1) { self::cleanup(); }
+        return $none;
+    }
+
+    /** Daily totals and each day's most viewed pages, from a given day on (default: the last 35 days), at most VISIT_DAYS days. */
+    public static function route_visits(WP_REST_Request $req)
+    {
+        if ($e = self::gate('visits')) { return $e; }
+        global $wpdb; $v = self::visits_table();
+        $from = (string)$req->get_param('from'); if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $from) !== 1) { $from = gmdate('Y-m-d', time() - 35 * 86400); }
+        $from = max($from, gmdate('Y-m-d', time() - self::VISIT_DAYS * 86400));
+        $days = [];
+        foreach ($wpdb->get_results($wpdb->prepare("SELECT day, SUM(views) n FROM $v WHERE day >= %s GROUP BY day ORDER BY day", $from), ARRAY_A) ?: [] as $r) { $days[$r['day']] = ['day' => $r['day'], 'views' => (int)$r['n'], 'pages' => []]; }
+        foreach ($days as $d => &$row) {
+            foreach ($wpdb->get_results($wpdb->prepare("SELECT path, views FROM $v WHERE day = %s ORDER BY views DESC LIMIT 25", $d), ARRAY_A) ?: [] as $r) { $row['pages'][] = [$r['path'], (int)$r['views']]; }
+        }
+        unset($row);
+        return ['days' => array_values($days), 'today' => gmdate('Y-m-d')];
     }
 
     /** Request path relative to the site root, query string removed, percent-decoding applied once. */
@@ -183,6 +271,7 @@ final class Sitewright_Agent
         $perm = [self::class, 'authorize'];
         register_rest_route('sitewright/v1', '/status', ['methods' => 'GET', 'callback' => [self::class, 'route_status'], 'permission_callback' => $perm]);
         register_rest_route('sitewright/v1', '/404s', ['methods' => 'GET', 'callback' => [self::class, 'route_404s'], 'permission_callback' => $perm]);
+        register_rest_route('sitewright/v1', '/hit', ['methods' => 'POST', 'callback' => [self::class, 'route_hit'], 'permission_callback' => '__return_true']);   // public by design: a browser reports a view; it can only add to a counter
         register_rest_route('sitewright/v1', '/redirects', ['methods' => 'POST', 'callback' => [self::class, 'route_redirects'], 'permission_callback' => $perm]);
         foreach (array_keys(self::CONSENT) as $type) {
             if ($type === 'media_list') { register_rest_route('sitewright/v1', '/media-list', ['methods' => 'GET', 'callback' => [self::class, 'route_media_list'], 'permission_callback' => $perm]); continue; }
@@ -514,6 +603,7 @@ final class Sitewright_Agent
             $new = [];
             foreach (array_keys(self::CONSENT) as $type) { $new[$type] = in_array($type, $ticked, true); }
             update_option('sitewright_consent', $new, false);
+            update_option('sitewright_visits_on', !empty($new['visits']) ? '1' : '0', true);
             echo '<div class="updated"><p>Saved. Sitewright can read only what is ticked.</p></div>';
         }
         $rules = get_option('sitewright_rules', []);

@@ -726,6 +726,21 @@
         if (canAdmin && siteId) nodes.push(el('p', {}, smallButton('Read now', 'ga-sync', siteId)));
         setContent(container, ...nodes);
     }
+    /** Page views the plugin counted on one site: d = {state, fetched_at, error, days:[[day,views]], week:{cur,prev}|null, pages:[[path,views]]}. */
+    function renderVisits(container, d, siteId) {
+        if (!siteId) return setContent(container, muted('Choose a site in the header to see the page views its plugin counted.'));
+        const num = v => v === null || v === undefined ? '–' : fmtInt(v);
+        if (d.state === 'not_allowed') return setContent(container, muted('Not counting yet. On the WordPress site, under Settings, Sitewright, tick "Visit counts" (plugin 1.4 or newer). Nothing is counted until you do.'));
+        if (d.state === 'unsupported') return setContent(container, muted('This site\'s plugin is older than 1.4. Update the Sitewright plugin to count page views.'));
+        if (d.state === 'error' && d.error) return setContent(container, el('div', { class: 'alert alert-error', text: d.error }));
+        if (!(d.days || []).length) return setContent(container, muted(d.state === 'ok' ? 'Counting is on, and no page views have been counted yet.' : 'Not read from this site yet.'));
+        const nodes = [];
+        if (d.week) nodes.push(el('p', {}, el('strong', { text: 'Page views, last 7 days: ' + num(d.week.cur) }), ' ', el('span', { class: 'text-muted', text: changeText(pctChange(d.week.cur, d.week.prev)) + ' (the 7 days before)' })));
+        nodes.push(el('div', {}, trendSvg(d.days.map(x => x[1]), 'Page views per day'), el('br'), el('small', { class: 'text-muted', text: 'Page views per day, ' + d.days[0][0] + ' to ' + d.days[d.days.length - 1][0] })));
+        if ((d.pages || []).length) nodes.push(el('h5', { text: 'Most viewed pages (28 days)' }), el('div', { class: 'scroll-box' }, tableOf(['Page', 'Views'], d.pages.map(([p, n]) => el('tr', {}, el('td', { class: 'break-all', text: p }), el('td', { text: fmtInt(n) }))))));
+        nodes.push(el('small', { class: 'text-muted', text: 'Read ' + (d.fetched_at || 'never') + ' UTC. Counted by the plugin on the site: signed-in users, bots and visitors who send Do Not Track are left out.' }));
+        setContent(container, ...nodes);
+    }
     /** Which Google Analytics property each site reads: state = {accounts:[{id,label,email,error,properties:[{id,name,account}]}], missing:[{id,label}], links:[{site_id,account_id,property_id,last_status,last_sync_at,last_error}]}. */
     function renderGaLinks(container, state, sites) {
         const accounts = state.accounts || [], missing = state.missing || [], links = state.links || [], nodes = [];
@@ -901,11 +916,12 @@
         const box = document.getElementById('network-stats'); if (!box) return;
         const total = (a, b) => { const have = sites.filter(s => s[a] !== null && s[a] !== undefined); return have.length ? { cur: have.reduce((n, s) => n + Number(s[a]), 0), prev: have.reduce((n, s) => n + Number(s[b] || 0), 0), n: have.length } : null; };
         const tile = (title, t, note) => el('div', { class: 'stat-card' }, el('div', { class: 'stat-info' }, el('h3', { text: title }), el('p', { class: 'stat-value', text: t === null ? '–' : fmtInt(t.cur) }), el('p', { class: 'text-muted', text: t === null ? note : (weekChange(t.cur, t.prev) || '') + (t.n < sites.length ? ' (' + t.n + ' of ' + sites.length + ' sites)' : '') })));
-        const ga = total('sessions', 'sessions_prev'), cf = total('visits', 'visits_prev');
+        const ga = total('sessions', 'sessions_prev'), cf = total('visits', 'visits_prev'), own = total('counted', 'counted_prev');
         const attn = sites.filter(needsAttention).length;
         const gal = sites.filter(s => s.gallery && s.gallery.scanned);
         const photos = gal.reduce((n, s) => n + Number(s.gallery.no_title || 0), 0);
         setContent(box, tile('Visits, Google Analytics (7 days)', ga, 'Link a site on the Traffic page'), tile('Visits, Cloudflare (7 days)', cf, 'Link a site on the Traffic page'),
+            own ? tile('Page views counted on the sites (7 days)', own, '') : null,
             el('div', { class: 'stat-card' }, el('div', { class: 'stat-info' }, el('h3', { text: 'Sites that need you' }), el('p', { class: 'stat-value', text: String(attn) }), el('p', { class: 'text-muted', text: attn ? 'a page down, an update waiting or a problem reported' : 'nothing is waiting' }))),
             gal.length ? el('div', { class: 'stat-card' }, el('div', { class: 'stat-info' }, el('h3', { text: 'Photos without a real title' }), el('p', { class: 'stat-value', text: fmtInt(photos) }), el('p', { class: 'text-muted', text: 'across ' + gal.length + (gal.length === 1 ? ' gallery' : ' galleries') }))) : null);
     }
@@ -1236,7 +1252,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderClarity, renderGa, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -1382,7 +1398,7 @@
         document.getElementById('page-title').textContent = TITLES[view];
         document.title = 'Sitewright - ' + TITLES[view];
         if (push) history.pushState({ view }, '', viewUrl(view));
-        const loaders = { 'image-seo': () => { loadMediaFill(); }, dashboard: loadDashboard, watchlist: loadWatchlist, alerts: loadAlerts, 'site-audit': loadSiteAudits, opportunities: loadOpportunities, analytics: () => { loadAnalytics(); loadGsc(); }, traffic: () => { loadTraffic(); loadTrafficSources(); loadGa(); }, 'content-ai': loadAiStatus, 'local-seo': loadLocations, '404-monitor': load404, redirections: loadRedirections, sitemaps: loadSitemaps, account: loadAccount, sites: loadSites, certificates: loadCertificates, users: loadUsers, audit: () => loadAudit(false), settings: loadSettings };
+        const loaders = { 'image-seo': () => { loadMediaFill(); }, dashboard: loadDashboard, watchlist: loadWatchlist, alerts: loadAlerts, 'site-audit': loadSiteAudits, opportunities: loadOpportunities, analytics: () => { loadAnalytics(); loadGsc(); }, traffic: () => { loadTraffic(); loadTrafficSources(); loadGa(); loadVisits(); }, 'content-ai': loadAiStatus, 'local-seo': loadLocations, '404-monitor': load404, redirections: loadRedirections, sitemaps: loadSitemaps, account: loadAccount, sites: loadSites, certificates: loadCertificates, users: loadUsers, audit: () => loadAudit(false), settings: loadSettings };
         syncExportLinks();
         if (loaders[view]) loaders[view]();
         loadAllSitesSummary(view);
@@ -1500,6 +1516,11 @@
         try { renderGa(box, await apiRequest('GET', '/ga' + (siteId > 0 ? '?site_id=' + siteId : '')), isAdmin(), siteId > 0 ? siteId : 0); } catch (e) { showError(box, 'Could not load Google Analytics: ' + e.message); }
         const lk = document.getElementById('ga-links'); if (!lk || !isAdmin()) return;
         try { renderGaLinks(lk, await apiRequest('GET', '/ga/accounts'), siteList); } catch (e) { showError(lk, 'Could not load Google Analytics accounts: ' + e.message); }
+    };
+    const loadVisits = async () => {
+        const box = document.getElementById('visits-view'); if (!box) return;
+        if (siteId <= 0) return renderVisits(box, {}, 0);
+        try { renderVisits(box, await apiRequest('GET', '/visits?site_id=' + siteId), siteId); } catch (e) { showError(box, 'Could not load the page views: ' + e.message); }
     };
     const loadTrafficSources = async () => {
         const box = document.getElementById('traffic-sources'); if (!box || !isAdmin()) return;

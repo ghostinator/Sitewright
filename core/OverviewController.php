@@ -24,7 +24,7 @@ final class OverviewController
         $nf = self::byProject("SELECT project_id, COUNT(*) n FROM `{$db->t('404_monitor')}` WHERE project_id > 0 AND last_accessed >= NOW() - INTERVAL 30 DAY GROUP BY project_id");
         $watch = self::byProject("SELECT project_id, COUNT(*) n, SUM(last_status = 'down') d FROM `{$db->t('watch_items')}` WHERE enabled = 1 AND project_id > 0 GROUP BY project_id");
         $upd = self::updates();
-        $cf = array_column(Traffic::overview(), null, 'id'); $remote = self::remote();
+        $cf = array_column(Traffic::overview(), null, 'id'); $remote = self::remote(); $own = Visits::weeks();
         $out = [];
         foreach ($sites as $s) {
             $id = (int)$s['id']; $ga = GoogleAnalytics::weekPair($id);
@@ -36,6 +36,7 @@ final class OverviewController
                 'updates' => $upd[$id] ?? null,   // null: nothing reports updates for this site; []: it reports and none are waiting
                 'sessions' => $ga['cur'] ?? null, 'sessions_prev' => $ga['prev'] ?? null,   // Google Analytics, last 7 days against the 7 before (null: not linked or the last read failed)
                 'visits' => $cf[$id]['visits'] ?? null, 'visits_prev' => $cf[$id]['prev_visits'] ?? null,   // Cloudflare, same weeks
+                'counted' => $own[$id]['cur'] ?? null, 'counted_prev' => $own[$id]['prev'] ?? null,   // page views the plugin counted on the site itself
                 'forum' => self::forum($remote[$id]['discourse'] ?? null), 'gallery' => self::gallery($id, $remote[$id]['piwigo'] ?? null),
             ];
         }

@@ -230,6 +230,11 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                     <p class="text-muted">The same sites as Google Analytics counts them. Google's tag runs in the browser, so ad blockers hide some visitors from it: expect lower numbers than Cloudflare's, and treat the two as two views, not one total.</p>
                     <div id="ga-view" class="list-area"></div>
                 </div>
+                <div class="card" id="visits-card">
+                    <h3>Page views counted on the site</h3>
+                    <p class="text-muted">Counted by the WordPress plugin on the site itself, with no tag from anyone else and no cookie. Only the owner of each site turns it on, in the plugin's settings.</p>
+                    <div id="visits-view" class="list-area"></div>
+                </div>
                 <?php if ($user && $user['role'] === 'admin'): ?>
                 <div class="card" id="ga-links-card">
                     <h3>Google Analytics properties</h3>

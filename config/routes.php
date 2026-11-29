@@ -90,6 +90,7 @@ return [
     ['POST',   '/api/sites/{id}/enable-plugin', $C . 'SiteController@enablePlugin', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/rotate-secret', $C . 'SiteController@rotate',    ['role' => 'admin']],
     ['DELETE', '/api/sites/{id}',               $C . 'SiteController@delete',    ['role' => 'admin']],
+    ['GET',    '/api/visits',                   $C . 'VisitsController@show',     ['role' => 'viewer']],
     ['GET',    '/api/ga',                       $C . 'GaController@show',         ['role' => 'viewer']],
     ['GET',    '/api/ga/accounts',              $C . 'GaController@accounts',     ['role' => 'admin']],
     ['POST',   '/api/ga/link',                  $C . 'GaController@link',         ['role' => 'admin', 'limit' => 'media']],

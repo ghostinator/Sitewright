@@ -58,7 +58,7 @@ $check('static-file 404 also captured', (bool)$db->fetchOne("SELECT 1 x FROM sw_
 $http("$WP/does-not-exist-1/");
 SiteSync::handleJob(['site_id' => $id]);
 $check('later hits update the same row (absolute count)', (int)$db->fetchOne("SELECT hits FROM sw_404_monitor WHERE uri = '/does-not-exist-1/'")['hits'] === 3);
-$check('cursor advanced and status ok', (int)$site()['cursor_seq'] > 0 && $site()['last_status'] === 'ok' && $site()['plugin_version'] === '1.3.1');
+$check('cursor advanced and status ok', (int)$site()['cursor_seq'] > 0 && $site()['last_status'] === 'ok' && $site()['plugin_version'] === '1.4.0');
 
 // ---- redirects pushed and enforced -------------------------------------------------------------------------------------------
 $ins = fn (string $s, string $t, string $ty) => $db->query("INSERT INTO sw_redirections (project_id, source_url, target_url, redirect_type, status) VALUES (:p, :s, :t, :ty, 'active')", ['p' => $id, 's' => $s, 't' => $t, 'ty' => $ty]);
@@ -94,12 +94,12 @@ $get = fn (string $route, array $q = []) => (function () use ($WP, $SECRET, $rou
 })();
 $wpdb = new PDO('mysql:host=' . getenv('WP_DB_HOST') . ';dbname=wp;charset=utf8mb4', 'wp', 'wp', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $setConsent = function (array $on) use ($wpdb): void {
-    $types = ['site', 'content', 'seo', 'redirects', 'store', 'media', 'versions', 'media_write', 'media_list'];
+    $types = ['site', 'content', 'seo', 'redirects', 'store', 'media', 'versions', 'visits', 'media_write', 'media_list'];
     $val = serialize(array_combine($types, array_map(fn ($t) => in_array($t, $on, true), $types)));
     $wpdb->prepare("INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('sitewright_consent', ?, 'no') ON DUPLICATE KEY UPDATE option_value = VALUES(option_value)")->execute([$val]);
 };
 $st = $get('/sitewright/v1/status');
-$check('fresh install: the status lists every data type and all are off', $st['status'] === 200 && array_keys($st['json']['features'] ?? []) === ['site', 'content', 'seo', 'redirects', 'store', 'media', 'versions', 'media_list', 'media_write'] && !in_array(true, $st['json']['features'], true), json_encode($st['json']['features'] ?? null));
+$check('fresh install: the status lists every data type and all are off', $st['status'] === 200 && array_keys($st['json']['features'] ?? []) === ['site', 'content', 'seo', 'redirects', 'store', 'media', 'versions', 'visits', 'media_list', 'media_write'] && !in_array(true, $st['json']['features'], true), json_encode($st['json']['features'] ?? null));
 $check('the base status answer carries no WordPress or PHP version (that is the owner\'s "versions" choice)', !array_key_exists('wp_version', $st['json']) && !array_key_exists('php_version', $st['json']), json_encode(array_keys($st['json'])));
 $denied = [];
 foreach (['site', 'content', 'seo', 'existing-redirects', 'store', 'media', 'versions'] as $r) { $x = $get("/sitewright/v1/$r"); if ($x['status'] !== 403 || ($x['json']['code'] ?? '') !== 'sitewright_not_approved') { $denied[] = $r . ':' . $x['status']; } }
@@ -111,7 +111,7 @@ $check('Sitewright sees nothing approved and stores nothing', array_unique(array
 
 $setConsent(['site', 'content', 'seo', 'redirects', 'store', 'media', 'versions']);
 $res = SiteSync::handleJob(['site_id' => $id, 'force' => true]);
-$check('approved: sync still succeeds and every kind is ok', $res['message'] === 'Synced' && array_unique(array_values($states())) === ['ok'], json_encode($states()));
+$check('approved: sync still succeeds and every kind is ok', $res['message'] === 'Synced' && array_unique(array_values(array_diff_key($states(), ['visits' => 1]))) === ['ok'] && $states()['visits'] === 'not_allowed', json_encode($states()));
 $pages = array_column($db->fetchAll('SELECT path, type, title FROM sw_site_pages WHERE site_id = :s', ['s' => $id]), null, 'path');
 $check('page list: published pages and posts only (no draft, no password-protected page, no attachment)', isset($pages['/hello/'], $pages['/new-page/']) && !isset($pages['/draft-only/'], $pages['/locked/']), implode(',', array_keys($pages)));
 $check('page titles arrive as plain text', ($pages['/hello/']['title'] ?? '') === 'Hello world', (string)($pages['/hello/']['title'] ?? ''));
@@ -170,6 +170,37 @@ $check('the request is bounded: no items, too many items and a non-list are refu
 $x = $get('/sitewright/v1/media-text'); $check('the route cannot be read, only posted to', $x['status'] === 404 || $x['status'] === 405, (string)$x['status']);
 $postCount = (int)$wpdb->query("SELECT COUNT(*) FROM wp_posts WHERE post_type = 'attachment'")->fetchColumn(); $check('nothing was uploaded or created along the way', $postCount === 4, (string)$postCount . ' attachments (the e2e image, two without alt text and a PDF)');
 $setConsent(['site', 'media']);
+
+
+// ---- visit counting (plugin 1.4): nothing is counted or shown until the owner ticks it ------------------------------------------------
+$vrows = fn () => array_column($wpdb->query('SELECT path, views FROM wp_sitewright_visits')->fetchAll(PDO::FETCH_ASSOC), 'views', 'path');
+$hit = function (string $path, string $ua = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15') use ($WP): int {
+    return (int)SafeHttpClient::default()->request('POST', "$WP/?rest_route=/sitewright/v1/hit", ['headers' => ['Content-Type: application/json', 'User-Agent: ' . $ua], 'body' => json_encode(['p' => $path]), 'follow' => false])['status'];
+};
+$setVisits = function (bool $consent, bool $flag) use ($setConsent, $wpdb): void {
+    $setConsent($consent ? ['visits'] : []);
+    $wpdb->prepare("INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('sitewright_visits_on', ?, 'yes') ON DUPLICATE KEY UPDATE option_value = VALUES(option_value)")->execute([$flag ? '1' : '0']);
+};
+$setVisits(false, false);
+$check('visits off: the public route answers "no content" and nothing is stored; the page carries no counting script', $hit('/hello/') === 204 && $vrows() === [] && !str_contains((string)$http("$WP/hello/")['body'], 'sitewright-visits'));
+$x = $get('/sitewright/v1/visits'); $check('visits off: the signed read route refuses with "not approved"', $x['status'] === 403 && ($x['json']['code'] ?? '') === 'sitewright_not_approved', json_encode($x));
+$setVisits(true, true);
+$check('visits on: the page carries the counting script (a public page; it posts only to this site)', str_contains((string)$http("$WP/hello/")['body'], 'id="sitewright-visits"') && str_contains((string)$http("$WP/hello/")['body'], 'v1\\/hit'));
+$hit('/hello/?utm_source=x#frag'); $hit('/hello/'); $hit('/new-page/');
+$check('a view adds one to its page for today; the query string and fragment are not kept', $vrows() == ['/hello/' => 2, '/new-page/' => 1], json_encode($vrows()));
+$before = $vrows(); $hit('/hello/', 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'); $hit('/hello/', 'curl/8.4.0'); $hit('/hello/', '');
+$hit('/wp-admin/x'); $hit('/wp-json/wp/v2/posts'); $hit('//evil.example/x'); $hit('no-slash'); $hit("/a b/"); $hit('/' . str_repeat('x', 400));
+$check('bots, command-line tools, empty user agents, the admin, the API and malformed paths are not counted', $vrows() === $before, json_encode($vrows()));
+$x = (int)SafeHttpClient::default()->request('GET', "$WP/?rest_route=/sitewright/v1/visits", ['follow' => false])['status']; $check('the read route is still signed: unsigned is refused', $x === 401, (string)$x);
+$x = $get('/sitewright/v1/visits'); $d0 = $x['json']['days'][0] ?? [];
+$check('visits read: daily total and the day\'s most viewed pages, nothing about visitors', $x['status'] === 200 && ($d0['day'] ?? '') === gmdate('Y-m-d') && ($d0['views'] ?? 0) === 3 && ($d0['pages'][0] ?? []) === ['/hello/', 2] && !str_contains(json_encode($x['json']), 'ip'), json_encode($x['json']));
+$res = SiteSync::handleJob(['site_id' => $id, 'force' => true]); $vs = (int)$db->fetchOne('SELECT COALESCE(SUM(views),0) n FROM sw_site_visits WHERE site_id = :s', ['s' => $id])['n'];
+$check('Sitewright reads the counts through its normal sync', $states()['visits'] === 'ok' && $vs === 3, json_encode($states()) . " $vs");
+$setVisits(false, true); $hit('/hello/');
+$check('the owner unticks it while the page flag is still on: the choice in the database wins, nothing more is counted or readable', $vrows() === $before && $get('/sitewright/v1/visits')['status'] === 403);
+SiteSync::handleJob(['site_id' => $id, 'force' => true]);
+$check('...and Sitewright deletes what it had kept', (int)$db->fetchOne('SELECT COUNT(*) n FROM sw_site_visits')['n'] === 0 && $states()['visits'] === 'not_allowed');
+$setVisits(false, false); $setConsent(['site', 'content', 'seo', 'redirects', 'store', 'media', 'versions']);
 
 // ---- failure modes ----------------------------------------------------------------------------------------------------------
 $db->update('sites', ['secret_enc' => Crypto::encrypt(str_repeat('b', 64), "site:$id")], ['id' => $id]);
