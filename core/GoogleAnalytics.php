@@ -13,6 +13,8 @@ final class GoogleAnalytics
     private const ADMIN = 'https://analyticsadmin.googleapis.com/v1beta';
     private const DATA = 'https://analyticsdata.googleapis.com/v1beta';
     private const WINDOW = '28daysAgo';
+    /** For tests: the clock the read's "yesterday" is worked out from. */
+    public static ?int $now = null;
 
     // ------------------------------------------------------------------ properties and links
 
@@ -103,7 +105,8 @@ final class GoogleAnalytics
                 }
             });
             $tz = preg_match('#^[A-Za-z_]+(/[A-Za-z_+\-0-9]+){0,2}$#D', (string)($daily['metadata']['timeZone'] ?? '')) === 1 ? (string)$daily['metadata']['timeZone'] : '';
-            $db->update('ga_links', ['time_zone' => $tz, 'totals' => (string)json_encode($totals), 'last_sync_at' => gmdate('Y-m-d H:i:s'), 'last_status' => 'ok', 'last_error' => null], ['site_id' => $siteId]);
+            try { $end = (new \DateTimeImmutable('@' . (self::$now ?? time())))->setTimezone(new \DateTimeZone($tz !== '' ? $tz : 'UTC'))->modify('-1 day')->format('Y-m-d'); } catch (\Throwable) { $end = gmdate('Y-m-d', strtotime('-1 day')); }
+            $db->update('ga_links', ['time_zone' => $tz, 'end_day' => $end, 'totals' => (string)json_encode($totals), 'last_sync_at' => gmdate('Y-m-d H:i:s'), 'last_status' => 'ok', 'last_error' => null], ['site_id' => $siteId]);
             return ['message' => 'Google Analytics read', 'data' => ['days' => count($days), 'pages' => count($pageRows), 'channels' => count($chanRows)]];
         } catch (GscException $e) {
             $msg = mb_substr($e->getMessage(), 0, 250);
@@ -185,30 +188,38 @@ final class GoogleAnalytics
         if (!$l) { return ['linked' => false]; }
         $days = $db->fetchAll('SELECT day, sessions, users, views, engaged FROM `' . $db->t('ga_daily') . '` WHERE site_id = :s ORDER BY day', ['s' => $siteId]);
         $rows = static fn (string $k): array => array_map(static fn (array $r): array => [(string)$r['label'], (int)$r['sessions'], (int)$r['users'], (int)$r['views']], $db->fetchAll('SELECT label, sessions, users, views FROM `' . $db->t('ga_rows') . '` WHERE site_id = :s AND kind = :k ORDER BY ' . ($k === 'page' ? 'views' : 'sessions') . ' DESC, id LIMIT ' . ($k === 'page' ? 25 : 10), ['s' => $siteId, 'k' => $k]));
-        [$last, $prev] = self::weeks($days);
+        [$last, $prev] = self::weeks($days, $l['end_day']);
+        $by = array_column($days, 'sessions', 'day'); $series = [];
+        if ($l['end_day'] !== null) { for ($i = 27; $i >= 0; $i--) { $k = gmdate('Y-m-d', strtotime($l['end_day'] . " -$i days")); $series[] = [$k, (int)($by[$k] ?? 0)]; } }   // a day Google left out had no visits
+        else { $series = array_map(static fn (array $d): array => [(string)$d['day'], (int)$d['sessions']], $days); }
         return ['linked' => true, 'property' => (string)$l['property_name'], 'property_id' => (string)$l['property_id'], 'time_zone' => (string)$l['time_zone'], 'status' => (string)$l['last_status'], 'error' => $l['last_error'], 'last_sync_at' => $l['last_sync_at'],
             'totals' => $l['totals'] !== null ? json_decode((string)$l['totals'], true) : null, 'last7' => $last, 'prev7' => $prev,
-            'days' => array_map(static fn (array $d): array => [(string)$d['day'], (int)$d['sessions']], $days), 'pages' => $rows('page'), 'channels' => $rows('channel')];
+            'days' => $days ? $series : [], 'pages' => $rows('page'), 'channels' => $rows('channel')];
     }
 
     /** Every site: its last 7 days against the 7 before (sessions and page views; users are not summed). @return list<array<string,mixed>> */
     public static function overview(): array
     {
         $db = Database::getInstance(); $out = [];
-        foreach ($db->fetchAll('SELECT s.id, s.name, l.property_name, l.last_status, l.last_sync_at FROM `' . $db->t('sites') . '` s LEFT JOIN `' . $db->t('ga_links') . '` l ON l.site_id = s.id ORDER BY s.name') as $s) {
+        foreach ($db->fetchAll('SELECT s.id, s.name, l.property_name, l.last_status, l.last_sync_at, l.end_day FROM `' . $db->t('sites') . '` s LEFT JOIN `' . $db->t('ga_links') . '` l ON l.site_id = s.id ORDER BY s.name') as $s) {
             $row = ['id' => (int)$s['id'], 'name' => (string)$s['name'], 'linked' => $s['property_name'] !== null, 'status' => $s['last_status'], 'last_sync_at' => $s['last_sync_at']];
-            if ($row['linked']) { [$row['last7'], $row['prev7']] = self::weeks($db->fetchAll('SELECT day, sessions, views FROM `' . $db->t('ga_daily') . '` WHERE site_id = :s ORDER BY day', ['s' => (int)$s['id']])); }
+            if ($row['linked']) { [$row['last7'], $row['prev7']] = self::weeks($db->fetchAll('SELECT day, sessions, views FROM `' . $db->t('ga_daily') . '` WHERE site_id = :s ORDER BY day', ['s' => (int)$s['id']]), $s['end_day']); }
             $out[] = $row;
         }
         return $out;
     }
 
-    /** The last 7 days kept and the 7 before them, or null for the earlier week when fewer than 14 days are kept. @return array{0:array{sessions:int,views:int}|null,1:array{sessions:int,views:int}|null} */
-    private static function weeks(array $days): array
+    /**
+     * The 7 days up to the day the last read ended and the 7 before them, summed BY DATE (Google leaves out days with no visits, so a missing day is 0 and rows are never counted).
+     * A read covers 28 days, so both weeks are always known once a read has happened. @return array{0:array{sessions:int,views:int}|null,1:array{sessions:int,views:int}|null}
+     */
+    private static function weeks(array $days, ?string $end): array
     {
         if (!$days) { return [null, null]; }
-        $sum = static function (array $d): array { $s = 0; $v = 0; foreach ($d as $x) { $s += (int)$x['sessions']; $v += (int)$x['views']; } return ['sessions' => $s, 'views' => $v]; };
-        return [$sum(array_slice($days, -7)), count($days) >= 14 ? $sum(array_slice($days, -14, 7)) : null];
+        $by = []; foreach ($days as $d) { $by[(string)$d['day']] = [(int)$d['sessions'], (int)$d['views']]; }
+        $end ??= (string)max(array_keys($by));
+        $sum = static function (int $from, int $to) use ($by, $end): array { $s = 0; $v = 0; for ($i = $from; $i <= $to; $i++) { $k = gmdate('Y-m-d', strtotime("$end -$i days")); if (isset($by[$k])) { $s += $by[$k][0]; $v += $by[$k][1]; } } return ['sessions' => $s, 'views' => $v]; };
+        return [$sum(0, 6), $sum(7, 13)];
     }
 
     /** Called by the worker: one read a day for every linked site. */

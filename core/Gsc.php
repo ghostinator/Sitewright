@@ -131,6 +131,7 @@ final class Gsc
         }
         $db->transaction(function (Database $db) use ($dupId, $intoId): void {
             $db->update('gsc_connections', ['account_id' => $intoId], ['account_id' => $dupId]);   // its links now belong to the account that stays
+            $db->update('ga_links', ['account_id' => $intoId], ['account_id' => $dupId]);          // and so do its Google Analytics links
             $db->delete('gsc_connections', ['id' => $dupId]);
         });
         if ($takeDup) { foreach ($db->fetchAll('SELECT id FROM `' . $db->t('gsc_connections') . '` WHERE account_id = :a', ['a' => $intoId]) as $l) { $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt($refresh, 'gsc:' . $l['id'])], ['id' => (int)$l['id']]); } }
@@ -311,7 +312,11 @@ final class Gsc
     public static function disconnect(int $connId): void
     {
         $conn = self::connection($connId);
-        if ($conn['account_id'] === null) { Database::getInstance()->delete('gsc_connections', ['account_id' => $connId]); }   // removing an account removes the links made from it
+        if ($conn['account_id'] === null) {   // removing an account removes the links made from it, Search Console and Google Analytics alike (with the Analytics numbers they kept)
+            $db = Database::getInstance();
+            foreach ($db->fetchAll('SELECT site_id FROM `' . $db->t('ga_links') . '` WHERE account_id = :a', ['a' => $connId]) as $g) { foreach (['ga_links', 'ga_daily', 'ga_rows'] as $t) { $db->delete($t, ['site_id' => (int)$g['site_id']]); } }
+            $db->delete('gsc_connections', ['account_id' => $connId]);
+        }
         try {   // best effort: tell Google to forget the grant
             SafeHttpClient::default()->request('POST', self::REVOKE, ['headers' => ['Content-Type: application/x-www-form-urlencoded'], 'body' => http_build_query(['token' => Crypto::decrypt((string)$conn['refresh_token_enc'], 'gsc:' . $connId)]), 'follow' => false, 'max_bytes' => 4096, 'timeout' => 10]);
         } catch (\Throwable) {
