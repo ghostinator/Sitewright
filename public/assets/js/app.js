@@ -27,6 +27,16 @@
         return node;
     }
 
+    /** Puts each "h5 heading and what follows it" of a rendered panel into its own box and the boxes side by side. What comes before the first heading stays on top. */
+    function groupSections(container, tag = 'H5') {
+        const kids = [...container.children], first = kids.findIndex(k => k.tagName === tag);
+        if (first < 0) return;
+        const groups = []; let cur = null;
+        for (const k of kids.slice(first)) { if (k.tagName === tag) { cur = el('div', { class: 'sub-card' }); groups.push(cur); } cur.append(k); }
+        if (groups.length < 2) { groups.forEach(g => { while (g.firstChild) container.append(g.firstChild); g.remove(); }); return; }
+        container.append(el('div', { class: 'sub-grid' }, ...groups));
+    }
+
     function setContent(container, ...nodes) {
         container.replaceChildren(...nodes.filter(n => n !== null && n !== undefined && n !== false));
     }
@@ -1463,7 +1473,7 @@
         try { renderDashboard(await apiRequest('GET', '/dashboard/stats' + siteQuery('?'))); } catch (e) { showToast(e.message, 'error'); }
         if (siteId === 0 && document.getElementById('overview-list')) loadInto('overview-list', '/overview', renderOverview, 'the site overview');
     }
-    const loadAnalytics = () => loadInto('analytics-dashboard', '/analytics/dashboard' + siteQuery('?'), renderAnalytics, 'analytics');
+    const loadAnalytics = () => loadInto('analytics-dashboard', '/analytics/dashboard' + siteQuery('?'), (b, d) => { renderAnalytics(b, d); groupSections(b, 'H4'); }, 'analytics');
     // The site selector (404 log and redirect rules) scopes data to one connected site; 0 = everything / not tied to a site.
     let siteId = 0;
     try { siteId = Number(window.localStorage.getItem('sw-site')) || 0; } catch (e) { /* storage blocked: start on All sites */ }
@@ -1551,18 +1561,18 @@
     }
     const loadTraffic = async () => {
         const box = document.getElementById('traffic-view'); if (!box) return;
-        try { renderTraffic(box, await apiRequest('GET', '/traffic' + (siteId > 0 ? '?site_id=' + siteId : '')), isAdmin()); } catch (e) { showError(box, 'Could not load traffic: ' + e.message); }
+        try { renderTraffic(box, await apiRequest('GET', '/traffic' + (siteId > 0 ? '?site_id=' + siteId : '')), isAdmin()); groupSections(box); } catch (e) { showError(box, 'Could not load traffic: ' + e.message); }
     };
     const loadGa = async () => {
         const box = document.getElementById('ga-view'); if (!box) return;
-        try { renderGa(box, await apiRequest('GET', '/ga' + (siteId > 0 ? '?site_id=' + siteId : '')), isAdmin(), siteId > 0 ? siteId : 0); } catch (e) { showError(box, 'Could not load Google Analytics: ' + e.message); }
+        try { renderGa(box, await apiRequest('GET', '/ga' + (siteId > 0 ? '?site_id=' + siteId : '')), isAdmin(), siteId > 0 ? siteId : 0); groupSections(box); } catch (e) { showError(box, 'Could not load Google Analytics: ' + e.message); }
         const lk = document.getElementById('ga-links'); if (!lk || !isAdmin()) return;
         try { renderGaLinks(lk, await apiRequest('GET', '/ga/accounts'), siteList); } catch (e) { showError(lk, 'Could not load Google Analytics accounts: ' + e.message); }
     };
     const loadVisits = async () => {
         const box = document.getElementById('visits-view'); if (!box) return;
         if (siteId <= 0) return renderVisits(box, {}, 0);
-        try { renderVisits(box, await apiRequest('GET', '/visits?site_id=' + siteId), siteId); } catch (e) { showError(box, 'Could not load the page views: ' + e.message); }
+        try { renderVisits(box, await apiRequest('GET', '/visits?site_id=' + siteId), siteId); groupSections(box); } catch (e) { showError(box, 'Could not load the page views: ' + e.message); }
     };
     const loadTrafficSources = async () => {
         const box = document.getElementById('traffic-sources'); if (!box || !isAdmin()) return;

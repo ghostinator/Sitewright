@@ -190,7 +190,7 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                     <div id="watch-history" class="list-area"></div>
                 </div></div>
 
-                <div class="view" id="view-site-audit"><div class="card">
+                <div class="view cols" id="view-site-audit"><div class="card">
                     <h3>Site audit</h3>
                     <p class="text-muted">Crawls a whole site politely, checks every page and lists what to fix: broken links, missing titles and descriptions, duplicates, thin pages, slow pages, pages nothing links to. Each audit is compared with the previous one, and new high-priority problems raise an alert.</p>
                     <?php if ($user && $user['role'] !== 'viewer'): ?>
@@ -323,7 +323,7 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                     <div id="sitemap-list" class="list-area"></div>
                 </div></div>
 
-                <div class="view" id="view-404-monitor"><div class="card">
+                <div class="view cols" id="view-404-monitor"><div class="card">
                     <h3>404 Log</h3>
                     <p class="text-muted">This app does not detect 404s on your site. Add entries here or import them from your server logs.</p>
                     <?php if ($user && $user['role'] === 'admin'): ?><p class="text-muted settings-link-note"><small><?= count((array)Config::get('monitor.ignore_patterns')) ?> ignore pattern(s) active. <a href="<?= $h($base) ?>/settings#site">Change in Settings</a></small></p><?php endif; ?>
@@ -357,7 +357,7 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                     <div id="redirections-list" class="list-area"></div>
                 </div></div>
 
-                <div class="view" id="view-account">
+                <div class="view cols" id="view-account">
 <?php if (Auth::needsMfaEnrolment()): ?>
                     <div class="alert alert-error" role="alert"><strong>Two-step verification is required for administrators.</strong> Set it up below; the rest of the app opens as soon as it is on.</div>
 <?php endif; ?>

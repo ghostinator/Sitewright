@@ -214,6 +214,18 @@ body {
 .site-card .metric-label { font-size: 12px; color: var(--text-light); }
 .site-card-flags { display: flex; flex-wrap: wrap; gap: 6px; }
 
+/* The same treatment on every page: long tables and lists scroll inside their own box, lists run in columns, a page with several cards puts them side by side */
+.table-wrap { max-height: 520px; overflow: auto; }
+.table-wrap thead th { position: sticky; top: 0; background: #fff; z-index: 1; box-shadow: 0 1px 0 var(--border); }
+.list-area:has(> .list-item):not(:has(> :not(.list-item))) { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 0 24px; max-height: 560px; overflow: auto; align-content: start; }
+.view.active.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr)); gap: 0 24px; align-items: start; }
+.view.active.cols > .card { min-width: 0; }
+.view.active.cols > .card-wide { grid-column: 1 / -1; }
+.sub-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; align-items: start; margin-top: 12px; }
+.sub-card { border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; min-width: 0; }
+.sub-card > h5 { margin: 0 0 8px; font-size: 15px; }
+.sub-card > :last-child { margin-bottom: 0; }
+
 /* Forms */
 .form {
     max-width: 600px;
