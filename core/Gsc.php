@@ -134,7 +134,8 @@ final class Gsc
             $db->update('ga_links', ['account_id' => $intoId], ['account_id' => $dupId]);          // and so do its Google Analytics links
             $db->delete('gsc_connections', ['id' => $dupId]);
         });
-        if ($takeDup) { foreach ($db->fetchAll('SELECT id FROM `' . $db->t('gsc_connections') . '` WHERE account_id = :a', ['a' => $intoId]) as $l) { $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt($refresh, 'gsc:' . $l['id'])], ['id' => (int)$l['id']]); } }
+        $keep = $takeDup ? $refresh : Crypto::decrypt((string)$into['refresh_token_enc'], 'gsc:' . $intoId);   // the moved links must run on the token that stays, so the folded-in sign-in can be revoked at Google later without breaking them
+        { foreach ($db->fetchAll('SELECT id FROM `' . $db->t('gsc_connections') . '` WHERE account_id = :a', ['a' => $intoId]) as $l) { $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt($keep, 'gsc:' . $l['id'])], ['id' => (int)$l['id']]); } }
         Audit::log('gsc_accounts_merged', null, '', "$dupId into $intoId");
     }
 

@@ -91,6 +91,12 @@ test('merge: the later sign-in of the same Google account is folded into the ear
     ok(!$db->fetchOne('SELECT 1 x FROM sw_gsc_connections WHERE id = :i', ['i' => $late]), 'the later row is gone');
     $l = $db->fetchOne('SELECT * FROM sw_gsc_connections WHERE id = :i', ['i' => $link]); eq((int)$l['account_id'], $early); eq(Crypto::decrypt($l['refresh_token_enc'], "gsc:$link"), '1//LATE'); eq((int)$l['site_id'], 3);
     foreach ($GLOBALS['__calls'] as $c) { ok(!str_contains($c['url'] ?? '', 'revoke'), 'nothing was revoked'); }
+    // the account that stays already has Analytics: its token stays, and the moved link is re-keyed to it (so the old sign-in can be revoked later)
+    $reset(); $keepId = $legacy('1//KEEP', 'Keep'); $dupId = $legacy('1//DUP', 'Dup'); $db->update('gsc_connections', ['scopes' => $ALL], ['id' => $keepId]);
+    $lk = (int)$db->insert('gsc_connections', ['user_id' => 1, 'account_id' => $dupId, 'refresh_token_enc' => 'x', 'site_id' => 4, 'property_url' => 'sc-domain:x.example']); $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt('1//DUP', "gsc:$lk")], ['id' => $lk]);
+    $world(['refresh_token' => 'unused'], [], ['tok1KEEP' => ['sc-domain:x.example'], 'tok1DUP' => ['sc-domain:x.example']]);
+    Gsc::merge($dupId, $keepId);
+    eq(Crypto::decrypt($db->fetchOne('SELECT refresh_token_enc FROM sw_gsc_connections WHERE id = :i', ['i' => $keepId])['refresh_token_enc'], "gsc:$keepId"), '1//KEEP'); eq(Crypto::decrypt($db->fetchOne('SELECT refresh_token_enc FROM sw_gsc_connections WHERE id = :i', ['i' => $lk])['refresh_token_enc'], "gsc:$lk"), '1//KEEP', 'moved link now uses the surviving token');
     $reset(); $a = $legacy('1//A', 'A'); $b = $legacy('1//B', 'B'); $world(['refresh_token' => 'unused'], [], ['tok1A' => ['sc-domain:x.example'], 'tok1B' => ['sc-domain:other.example']]);
     throws(GscException::class, fn () => Gsc::merge($b, $a)); throws(GscException::class, fn () => Gsc::merge($a, $a)); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_gsc_connections')['n'], 2, 'nothing was merged');
 });
