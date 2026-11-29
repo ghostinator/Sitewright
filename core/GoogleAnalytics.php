@@ -13,6 +13,8 @@ final class GoogleAnalytics
     private const ADMIN = 'https://analyticsadmin.googleapis.com/v1beta';
     private const DATA = 'https://analyticsdata.googleapis.com/v1beta';
     private const WINDOW = '28daysAgo';
+    /** A property whose earlier week had fewer sessions than this is too small for a percentage to mean anything. */
+    private const DROP_MIN_SESSIONS = 50;
     /** For tests: the clock the read's "yesterday" is worked out from. */
     public static ?int $now = null;
 
@@ -107,6 +109,7 @@ final class GoogleAnalytics
             $tz = preg_match('#^[A-Za-z_]+(/[A-Za-z_+\-0-9]+){0,2}$#D', (string)($daily['metadata']['timeZone'] ?? '')) === 1 ? (string)$daily['metadata']['timeZone'] : '';
             try { $end = (new \DateTimeImmutable('@' . (self::$now ?? time())))->setTimezone(new \DateTimeZone($tz !== '' ? $tz : 'UTC'))->modify('-1 day')->format('Y-m-d'); } catch (\Throwable) { $end = gmdate('Y-m-d', strtotime('-1 day')); }
             $db->update('ga_links', ['time_zone' => $tz, 'end_day' => $end, 'totals' => (string)json_encode($totals), 'last_sync_at' => gmdate('Y-m-d H:i:s'), 'last_status' => 'ok', 'last_error' => null], ['site_id' => $siteId]);
+            self::checkDrop($siteId);
             return ['message' => 'Google Analytics read', 'data' => ['days' => count($days), 'pages' => count($pageRows), 'channels' => count($chanRows)]];
         } catch (GscException $e) {
             $msg = mb_substr($e->getMessage(), 0, 250);
@@ -221,6 +224,31 @@ final class GoogleAnalytics
         $end ??= (string)max(array_keys($by));
         $sum = static function (int $from, int $to) use ($by, $end): array { $s = 0; $v = 0; for ($i = $from; $i <= $to; $i++) { $k = gmdate('Y-m-d', strtotime("$end -$i days")); if (isset($by[$k])) { $s += $by[$k][0]; $v += $by[$k][1]; } } return ['sessions' => $s, 'views' => $v]; };
         return [$sum(0, 6), $sum(7, 13)];
+    }
+
+    /** Sessions in the 7 days up to the last day read and in the 7 before (by date, Google leaves out empty days); null unless the last read succeeded. @return ?array{cur:int,prev:int} */
+    public static function weekPair(int $siteId): ?array
+    {
+        $db = Database::getInstance();
+        $l = $db->fetchOne('SELECT end_day, last_status FROM `' . $db->t('ga_links') . '` WHERE site_id = :s', ['s' => $siteId]);
+        if (!$l || $l['last_status'] !== 'ok' || $l['end_day'] === null) { return null; }   // a failed read looks like zero visits: never compare it
+        [$cur, $prev] = self::weeks($db->fetchAll('SELECT day, sessions, views FROM `' . $db->t('ga_daily') . '` WHERE site_id = :s', ['s' => $siteId]), (string)$l['end_day']);
+        return ['cur' => (int)$cur['sessions'], 'prev' => (int)$prev['sessions']];
+    }
+
+    /** Real visits (as Google counts them) fell by traffic.drop_percent or more against the week before: one alert a week per site, under the same event as the Cloudflare drop. @return bool whether an alert was raised */
+    public static function checkDrop(int $siteId, ?int $now = null): bool
+    {
+        $pct = (int)Config::get('traffic.drop_percent'); if ($pct <= 0) { return false; }
+        $w = self::weekPair($siteId); if ($w === null || $w['prev'] < self::DROP_MIN_SESSIONS || $w['cur'] >= $w['prev'] * (100 - $pct) / 100) { return false; }
+        $db = Database::getInstance(); $now ??= time(); $week = gmdate('o-W', $now); $key = 'gadrop_' . $siteId; $kv = $db->t('kv');
+        $last = $db->fetchOne("SELECT v FROM `$kv` WHERE k = :k", ['k' => $key]);
+        if ($last && $last['v'] === $week) { return false; }
+        $name = (string)($db->fetchOne('SELECT name FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId])['name'] ?? 'Site ' . $siteId);
+        $fall = (int)round(($w['prev'] - $w['cur']) / $w['prev'] * 100);
+        Alerts::notify('traffic_drop', $name . ': visits fell ' . $fall . '% in Google Analytics (' . number_format($w['cur']) . ' sessions in the last 7 days, ' . number_format($w['prev']) . ' in the 7 before). Check the Traffic page.', 'warning', 'gadrop' . $siteId . '-' . $week, $siteId, $now);
+        $db->query("INSERT INTO `$kv` (k, v) VALUES (:k, :v) ON DUPLICATE KEY UPDATE v = VALUES(v)", ['k' => $key, 'v' => $week]);
+        return true;
     }
 
     /** Called by the worker: one read a day for every linked site. */

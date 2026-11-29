@@ -55,6 +55,8 @@ final class WeeklySummary
                 $sev = (array)((json_decode((string)$a['summary'], true) ?: [])['by_severity'] ?? []);
                 $lines[] = 'Latest audit (' . substr((string)$a['finished_at'], 0, 10) . '): ' . (int)($sev['error'] ?? 0) . ' errors, ' . (int)($sev['warning'] ?? 0) . ' warnings';
             }
+            $ga = GoogleAnalytics::weekPair($id);
+            if ($ga !== null && ($ga['cur'] > 0 || $ga['prev'] > 0)) { $lines[] = 'Visits (Google Analytics): ' . number_format($ga['cur']) . ' sessions in the last 7 days' . ($ga['prev'] > 0 ? ', ' . ($ga['cur'] >= $ga['prev'] ? '+' : '') . (int)round(($ga['cur'] - $ga['prev']) / $ga['prev'] * 100) . '% against the week before' : ''); }
             $n404 = (int)$db->fetchOne('SELECT COUNT(*) n FROM `' . $db->t('404_monitor') . '` WHERE project_id = :p AND last_accessed >= :s', ['p' => $id, 's' => $since])['n'];
             if ($n404 > 0) { $lines[] = 'Missing pages (404) seen this week: ' . $n404; }
             foreach (SiteExpiry::view($id, $now) as $e) {

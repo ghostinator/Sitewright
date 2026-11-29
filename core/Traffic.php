@@ -192,6 +192,7 @@ final class Traffic
         }
         $db->update('traffic_links', ['last_sync_at' => gmdate('Y-m-d H:i:s'), 'last_status' => 'ok', 'last_error' => null, 'note' => $notes ? mb_substr(implode(' ', $notes), 0, 240) : null, 'unavailable' => $gone ? (string)json_encode($gone) : null], ['site_id' => $siteId, 'source_id' => $sourceId]);
         self::checkDrop($siteId, (string)$link['site']);
+        self::checkErrors($siteId, (string)$link['site']);
         return ['message' => 'Read ' . $days . ' days of traffic', 'data' => ['days' => $days, 'notes' => $notes]];
     }
 
@@ -240,6 +241,34 @@ final class Traffic
     // ------------------------------------------------------------------ reading what we keep
 
     /** @return array{requests:int,visits:int} the sum over [$from, $to] (inclusive) */
+    /**
+     * Yesterday (the last full UTC day) from the response codes Cloudflare counted: a server-error (5xx) share at or above traffic.error_percent, or a sudden jump
+     * of "not found" (404) against the 7 days before (bots always scan WordPress sites, so only a jump means something), is one alert a day per kind, under the same event as the drop.
+     * @return list<string> the kinds raised
+     */
+    public static function checkErrors(int $siteId, string $name, ?int $now = null): array
+    {
+        $pct = (int)Config::get('traffic.error_percent'); if ($pct <= 0) { return []; }
+        $now ??= time(); $db = Database::getInstance(); $day = gmdate('Y-m-d', $now - 86400); $from = gmdate('Y-m-d', $now - 8 * 86400); $to = gmdate('Y-m-d', $now - 2 * 86400);
+        $count = static function (string $a, string $b, string $cond) use ($db, $siteId): int {
+            return (int)($db->fetchOne('SELECT COALESCE(SUM(requests), 0) n FROM `' . $db->t('traffic_breakdown') . "` WHERE site_id = :s AND source = :c AND kind = 'status' AND day BETWEEN :a AND :b" . $cond, ['s' => $siteId, 'c' => self::CLOUDFLARE, 'a' => $a, 'b' => $b])['n'] ?? 0);
+        };
+        $total = $count($day, $day, ''); if ($total < 200) { return []; }   // too few requests for a share to mean anything (or the codes are not available on this plan)
+        $found = [];
+        $e5 = $count($day, $day, ' AND k BETWEEN 500 AND 599');
+        if ($e5 * 100 >= $pct * $total) { $found['5xx'] = 'server errors (5xx) were ' . round($e5 / $total * 100, 1) . '% of requests yesterday (' . number_format($e5) . ' of ' . number_format($total) . ')'; }
+        $n4 = $count($day, $day, ' AND k = 404'); $bt = $count($from, $to, ''); $b4 = $count($from, $to, ' AND k = 404');
+        if ($n4 >= 100 && $bt > 0 && $n4 / $total >= max(0.10, 3 * $b4 / $bt)) { $found['404'] = '"not found" (404) answers jumped to ' . round($n4 / $total * 100) . '% of requests yesterday (' . number_format($n4) . '), against ' . round($b4 / $bt * 100) . '% the 7 days before'; }
+        $raised = []; $kv = $db->t('kv');
+        foreach ($found as $kind => $what) {
+            $key = 'terr_' . $siteId . '_' . $kind; $last = $db->fetchOne("SELECT v FROM `$kv` WHERE k = :k", ['k' => $key]);
+            if ($last && $last['v'] === $day) { continue; }
+            Alerts::notify('traffic_drop', $name . ': ' . $what . '. Cloudflare counts bots too; see the response codes on the Traffic page.', 'warning', 'terr' . $siteId . $kind . '-' . $day, $siteId, $now);
+            $db->query("INSERT INTO `$kv` (k, v) VALUES (:k, :v) ON DUPLICATE KEY UPDATE v = VALUES(v)", ['k' => $key, 'v' => $day]); $raised[] = (string)$kind;
+        }
+        return $raised;
+    }
+
     private static function sum(int $siteId, string $from, string $to): array
     {
         $db = Database::getInstance();
