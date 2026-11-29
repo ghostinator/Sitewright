@@ -97,7 +97,7 @@ final class SiteProfile
         $set('description', self::clean($xp->evaluate('string(//meta[translate(@name,"DESCRIPTION","description")="description"][1]/@content)'), $max('description')));
         $lang = self::clean($xp->evaluate('string(/html/@lang)'), 35);
         if ($lang !== null && preg_match('/^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8}){0,3}$/D', $lang)) { $out['language'] = $lang; }
-        if (preg_match('#clarity\.ms/tag/([A-Za-z0-9]{4,20})#', $body, $cm) === 1) { $out['clarity'] = 'Yes (project ' . $cm[1] . ')'; }   // only a site that has it gets this row
+        if (preg_match('#clarity\.ms/tag/([A-Za-z0-9]{4,20})#', $body, $cm) === 1 || (str_contains($body, 'clarity.ms/tag/') && preg_match('/"clarity"\s*,\s*"script"\s*,\s*"([A-Za-z0-9]{4,20})"/', $body, $cm) === 1)) { $out['clarity'] = 'Yes (project ' . $cm[1] . ')'; }   // the stock snippet builds the URL in script and passes the project id as its last argument   // only a site that has it gets this row
         $out['https'] = str_starts_with($finalUrl, 'https://') ? 'Yes' : 'No: the site is served over plain http';
 
         // platform

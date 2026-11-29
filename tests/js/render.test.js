@@ -996,10 +996,10 @@ test('clarity: before connecting it explains what Clarity is and what it can mis
   const many = { metricName: 'M', information: Array.from({ length: 30 }, (_, i) => ({ a: i })) }; box.replaceChildren(); SW.renderClarity(box, site, { ...d, pulls: { all: [many] } }, true); assert.equal(box.querySelectorAll('tbody tr').length, 10, 'only the first rows');
   const p = '<img src=x onerror=alert(1)>'; box.replaceChildren(); SW.renderClarity(box, { id: 8, name: p }, { ...d, error: p, status: 'error', day: p, last_pull_at: p, pulls: { all: [{ metricName: p, information: [{ [p]: p, k: p }] }] } }, true); [...box.querySelectorAll('input,form')].forEach(i => i.remove()); assertInert(box, p, 'clarity'); assert.ok(box.textContent.includes(p));
 });
-test('sites list: a site that loads Clarity (or is connected) has a Clarity button, others do not', () => {
+test('sites list: every site has a Clarity button, with or without the plugin and whether or not its home page shows the tag (the tag is not always visible)', () => {
   const { SW, box } = load(); const base = { base_url: 'https://x.example', last_status: 'never', last_sync_at: null, plugin_version: null, last_error: null, sync_enabled: 0, discourse: false, piwigo: false };
-  SW.renderSites(box, [{ ...base, id: 1, name: 'A', clarity: true }, { ...base, id: 2, name: 'B', clarity: false }, { ...base, id: 3, name: 'C' }]);
-  assert.deepEqual([...box.querySelectorAll('.list-item')].map(i => !!i.querySelector('[data-action="clarity-open"]')), [true, false, false]);
+  SW.renderSites(box, [{ ...base, id: 1, name: 'A', clarity: true }, { ...base, id: 2, name: 'B', clarity: false }, { ...base, id: 3, name: 'C' }, { ...base, id: 4, name: 'D', sync_enabled: 1 }]);
+  assert.deepEqual([...box.querySelectorAll('.list-item')].map(i => !!i.querySelector('[data-action="clarity-open"]')), [true, true, true, true]);
 });
 test('piwigo: before connecting it explains what is needed and shows only the key form; when connected it shows version, update flags, counts and plugins; unknown is not "up to date"; everything is text', () => {
   const { SW, box } = load();
