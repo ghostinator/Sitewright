@@ -5,7 +5,7 @@ namespace Sitewright\Core;
 
 /**
  * Suggested titles, descriptions and tags for the photos in a connected Piwigo gallery that lack them. Azure OpenAI looks at each photo (the gallery's medium-size copy) together with
- * the album names and tags the photo already has, and writes in the photographer's voice. NOTHING is written to the gallery until a person presses Apply on a suggestion; Apply only
+ * the album names and tags the photo already has, and writes in the style set under Settings (by default a plain description of what is shown). NOTHING is written to the gallery until a person presses Apply on a suggestion; Apply only
  * fills what is still missing at that moment (never replaces a title or description someone wrote since), and keeps what was there so it can be put back.
  * States: pending (waiting for a decision), applied, dismissed, failed (the model had nothing usable for the photo).
  */
@@ -13,17 +13,19 @@ final class PiwigoSuggest
 {
     private const SECONDS = 420;
 
-    public static function queueUnlessOpen(int $siteId, ?int $userId): int
+    /** @param list<int> $photoIds when given, only these photos (chosen by a person); otherwise the next photos that have an issue and no suggestion */
+    public static function queueUnlessOpen(int $siteId, ?int $userId, array $photoIds = []): int
     {
         $db = Database::getInstance();
-        $open = $db->fetchOne('SELECT id FROM `' . $db->t('jobs') . "` WHERE type = 'piwigo_suggest' AND status IN ('queued','running') AND payload = :p", ['p' => (string)json_encode(['site_id' => $siteId])]);
-        return $open ? (int)$open['id'] : Jobs::enqueue('piwigo_suggest', ['site_id' => $siteId], $userId, 0, 1);
+        $open = $db->fetchOne('SELECT id FROM `' . $db->t('jobs') . "` WHERE type = 'piwigo_suggest' AND status IN ('queued','running') AND payload LIKE :p", ['p' => '{"site_id":' . $siteId . '%']);
+        $ids = array_slice(array_values(array_unique(array_filter(array_map('intval', $photoIds), static fn (int $i): bool => $i > 0))), 0, 100);
+        return $open ? (int)$open['id'] : Jobs::enqueue('piwigo_suggest', ['site_id' => $siteId] + ($ids ? ['photo_ids' => $ids] : []), $userId, 0, 1);
     }
 
     /** @return string the instruction every request starts with: the owner's voice setting plus fixed rules that keep the model to what it can see */
     public static function instruction(): string
     {
-        return 'You write the title, description and tags for one photo in a personal photo gallery. ' . trim((string)Config::get('piwigo_ai.voice')) . "\n"
+        return 'You write the title, description and tags for one photo in a photo gallery. The title is a short plain label and the description simply explains what is shown. ' . trim((string)Config::get('piwigo_ai.voice')) . "\n"
             . 'Rules: describe only what is visible or given in the context; never invent place names, people\'s names, dates or events that are not in the context; do not identify people. '
             . 'Answer with one JSON object: {"title": a short title of at most 8 words, "description": one or two sentences, "tags": 3 to 6 short lowercase tags}. No markdown.';
     }
@@ -64,7 +66,12 @@ final class PiwigoSuggest
         if (!Azure::configured()) { throw new JobFailedException('Azure is not set up (Settings, Integrations: endpoint, deployment name and key).', 409); }
         $base = rtrim((string)$site['base_url'], '/'); $deadline = microtime(true) + self::SECONDS;
         $batch = max(1, min(50, (int)Config::get('piwigo_ai.batch'))); $ph = $db->t('piwigo_photos'); $sg = $db->t('piwigo_suggestions');
-        $todo = $db->fetchAll("SELECT p.photo_id FROM `$ph` p LEFT JOIN `$sg` s ON s.site_id = p.site_id AND s.photo_id = p.photo_id WHERE p.site_id = :s AND p.issues <> '' AND s.photo_id IS NULL ORDER BY p.photo_id LIMIT $batch", ['s' => $id]);
+        $chosen = array_slice(array_values(array_filter(array_map('intval', (array)($p['photo_ids'] ?? [])), static fn (int $i): bool => $i > 0)), 0, 100);
+        if ($chosen) {   // photos a person picked: asked about again unless already applied
+            $todo = $db->fetchAll("SELECT p.photo_id FROM `$ph` p LEFT JOIN `$sg` s ON s.site_id = p.site_id AND s.photo_id = p.photo_id WHERE p.site_id = :s AND p.photo_id IN (" . implode(',', $chosen) . ") AND (s.photo_id IS NULL OR s.state <> 'applied') ORDER BY p.photo_id", ['s' => $id]);
+        } else {
+            $todo = $db->fetchAll("SELECT p.photo_id FROM `$ph` p LEFT JOIN `$sg` s ON s.site_id = p.site_id AND s.photo_id = p.photo_id WHERE p.site_id = :s AND p.issues <> '' AND s.photo_id IS NULL ORDER BY p.photo_id LIMIT $batch", ['s' => $id]);
+        }
         $made = 0; $failed = 0; $stopped = null;
         foreach ($todo as $row) {
             if (microtime(true) > $deadline) { $stopped = 'time'; break; }

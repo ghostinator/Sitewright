@@ -18,7 +18,7 @@ function load() {
 }
 
 function assertInert(box, payload, where) {
-  const bad = box.querySelectorAll('img,script,svg,iframe,object,embed,style,link,form,input,base,meta');
+  const bad = [...box.querySelectorAll('img,script,svg,iframe,object,embed,style,link,form,input,base,meta')].filter(n => !(n.tagName === 'INPUT' && n.classList.contains('photo-pick') && n.getAttribute('type') === 'checkbox'));   // the photo tick-boxes are the one input this renderer makes, always a checkbox
   assert.equal(bad.length, 0, `${where}: injected element <${bad[0] && bad[0].tagName}> for ${payload}`);
   for (const n of box.querySelectorAll('*')) {
     for (const a of n.attributes) {

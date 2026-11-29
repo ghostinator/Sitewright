@@ -84,7 +84,7 @@ final class Config
                 'endpoint' => 'https://generativelanguage.googleapis.com/v1beta/models',
             ],
             'azure' => ['endpoint' => '', 'deployment' => '', 'api_key' => '', 'api_version' => 'v1'],
-            'piwigo_ai' => ['voice' => 'Write in the first person as the photographer who took it: plain, warm and specific, the way someone talks about their own photo. Never sound like a catalogue or an advert.', 'batch' => 20],
+            'piwigo_ai' => ['voice' => 'Describe plainly what the photo shows: the subject, the setting and the light. Be factual and neutral, in the third person. No jokes, opinions, drama or commentary, and no first person.', 'batch' => 20],
             'session' => [
                 'name' => 'sw_session', 'idle_timeout' => 1800, 'absolute_timeout' => 28800, 'secure' => null, 'remember_days' => 30,
             ],

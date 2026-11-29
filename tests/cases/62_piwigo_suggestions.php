@@ -102,3 +102,15 @@ test('Azure: the current "v1" route puts the deployment name in the body; a date
     Config::set('azure', ['endpoint' => 'https://res.openai.azure.com', 'deployment' => 'gpt-5.4-mini', 'api_key' => 'k', 'api_version' => '2025-04-01-preview']);
     [$o, $e] = Azure::describe('sys', 'txt', 'image/jpeg', 'J'); eq($e, null); ok(!isset(json_decode(end($sent)['body'], true)['model']), 'the older route names the deployment in the address, not the body');
 });
+
+test('suggest for chosen photos: only those are looked at (even ones skipped or failed before), applied ones are left alone, and the job is keyed to the site so two cannot run at once', function () use ($reset, $G, $ok, $info, $AZ, $azureAnswer, $db) {
+    $id = $reset(); $asked = [];
+    $db->query("INSERT INTO sw_piwigo_suggestions (site_id, photo_id, state, title, created_at) VALUES ($id, 1, 'dismissed', 'old', NOW()), ($id, 2, 'applied', 'done', NOW())");
+    $db->query("INSERT INTO sw_piwigo_photos (site_id, photo_id, name, file, has_comment, tag_count, issues, scanned_at) VALUES ($id, 4, 'IMG_0004', 'IMG_0004.jpg', 0, 0, 'title', NOW())");
+    $pages = [$AZ => function (array $r) use ($azureAnswer) { return $azureAnswer(['title' => 'Chosen', 'description' => 'D', 'tags' => ['x']]); }];
+    foreach ([1, 2, 4] as $n) { $pages["$G/ws.php?format=json&method=pwg.images.getInfo&image_id=$n"] = $ok($info($n)); $pages["$G/i/$n-me.jpg"] = [200, ['Content-Type' => 'image/jpeg'], 'J']; }
+    fakeWeb($pages);
+    $r = PiwigoSuggest::handleJob(['site_id' => $id, 'photo_ids' => [1, 2, 4, 999]]);
+    eq($r['data']['made'], 2, 'photo 1 (skipped before) and 4 (never asked); 2 is applied and 999 is not in the gallery'); eq($db->fetchOne('SELECT state s FROM sw_piwigo_suggestions WHERE photo_id = 1')['s'], 'pending'); eq($db->fetchOne('SELECT title t FROM sw_piwigo_suggestions WHERE photo_id = 2')['t'], 'done');
+    $a = PiwigoSuggest::queueUnlessOpen($id, null, [4]); $b = PiwigoSuggest::queueUnlessOpen($id, null); eq($a, $b, 'a second press while one is waiting joins it');
+});

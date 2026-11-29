@@ -363,14 +363,14 @@
         const sel = el('select', { attrs: { id: 'piwigo-issue', 'aria-label': 'Show' }, data: { change: 'piwigo-issue' } }, ...[['any', 'Any issue'], ['title', 'Title is the file name'], ['description', 'No description'], ['tags', 'No tags']].map(([v, l]) => el('option', { text: l, attrs: { value: v } })));
         sel.value = state.issue;
         const base = String(site.base_url || '').replace(/\/+$/, '');
-        const rows = items.map(i => el('tr', {}, el('td', { class: 'break-all' }, el('strong', { text: i.name || i.file || ('Photo ' + i.id) }), i.file && i.name !== i.file ? el('br') : null, i.file && i.name !== i.file ? el('small', { class: 'text-muted', text: i.file }) : null),
+        const rows = items.map(i => el('tr', {}, el('td', {}, el('input', { class: 'photo-pick', attrs: { type: 'checkbox', value: String(i.id), 'aria-label': 'Select ' + (i.name || i.file || ('photo ' + i.id)) } })), el('td', { class: 'break-all' }, el('strong', { text: i.name || i.file || ('Photo ' + i.id) }), i.file && i.name !== i.file ? el('br') : null, i.file && i.name !== i.file ? el('small', { class: 'text-muted', text: i.file }) : null),
             el('td', {}, ...String(i.issues || '').split(',').filter(Boolean).flatMap((k, n) => [n ? ' ' : null, el('span', { class: 'badge', text: PHOTO_ISSUES[k] || k })])),
             el('td', {}, el('a', { text: 'Edit in Piwigo', attrs: { href: base + '/admin.php?page=photo-' + encodeURIComponent(String(i.id)), target: '_blank', rel: 'noopener noreferrer' } }), i.page_url ? ' ' : null, i.page_url ? el('a', { text: 'View', attrs: { href: i.page_url, target: '_blank', rel: 'noopener noreferrer' } }) : null)));
         const shown = state.issue === 'any' ? (Number(s.title) + Number(s.description) + (s.tags_known ? Number(s.tags) : 0) > 0) : true;
         const more = items.length === state.limit;
         setContent(container, ...head, el('p', { text: fmtInt(s.total) + ' photos read on ' + s.scanned_at + ' UTC: ' + fmtInt(s.title) + ' with the file name as the title, ' + fmtInt(s.description) + ' without a description, ' + (s.tags_known ? fmtInt(s.tags) + ' without tags.' : 'tags could not be read, so photos without tags are not listed.') }),
-            el('p', {}, smallButton('Read the photos again', 'piwigo-scan', site.id), ' ', sel),
-            rows.length ? tableOf(['Photo', 'What is missing', ''], rows) : muted(shown ? 'Nothing to show here.' : 'Every photo has a title, a description and tags.'),
+            el('p', {}, smallButton('Read the photos again', 'piwigo-scan', site.id), ' ', sel, ' ', smallButton('Select all shown', 'piwigo-pick-all', site.id), ' ', smallButton('Suggest for the selected', 'piwigo-suggest-selected', site.id, 'btn-primary')),
+            rows.length ? tableOf(['', 'Photo', 'What is missing', ''], rows) : muted(shown ? 'Nothing to show here.' : 'Every photo has a title, a description and tags.'),
             el('p', {}, state.offset > 0 ? smallButton('Previous ' + state.limit, 'piwigo-photos-prev', site.id) : null, ' ', more ? smallButton('Next ' + state.limit, 'piwigo-photos-next', site.id) : null));
     }
 
@@ -384,7 +384,7 @@
         const sel = el('select', { attrs: { id: 'piwigo-sg-state', 'aria-label': 'Show' }, data: { change: 'piwigo-sg-state' } }, ...SUGGEST_STATES.map(([v, l]) => el('option', { text: l + ' (' + fmtInt(c[v] || 0) + ')', attrs: { value: v } })));
         sel.value = d.state || 'pending';
         const head = [el('h5', { text: 'Suggested titles, descriptions and tags' })];
-        if (!d.azure) head.push(muted('To get suggestions, set up Azure OpenAI under Settings, Integrations (endpoint, deployment name and key). Each photo is sent to your Azure resource once, with its album and tag names; the suggestion is written in your voice (also a setting). Nothing is changed in the gallery until you press Apply.'));
+        if (!d.azure) head.push(muted('To get suggestions, set up Azure OpenAI under Settings, Integrations (endpoint, deployment name and key). Each photo is sent to your Azure resource once, with its album and tag names; the wording is a setting (the default is a plain description of what is shown). Nothing is changed in the gallery until you press Apply.'));
         const go = el('button', { class: 'btn btn-sm btn-primary', text: 'Suggest for the next photos', attrs: { type: 'button' }, data: { action: 'piwigo-suggest', id: site.id } });
         if (!(d.azure && Number(d.left) > 0)) go.disabled = true;
         head.push(el('p', {}, go, ' ', sel,
@@ -1607,6 +1607,11 @@
         try { renderPiwigoSuggestions(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/suggestions?state=' + piwigoSuggest.state + '&limit=25&offset=' + piwigoSuggest.offset), piwigoSuggest.editing); }
         catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
     };
+    async function runSuggest(siteId, photoIds) {
+        const box = document.getElementById('piwigo-suggest');
+        try { const r = await runJob('/sites/' + encodeURIComponent(siteId) + '/piwigo/suggest', photoIds.length ? { photo_ids: photoIds } : {}, box, 'Writing suggestions (a few seconds per photo)'); showToast('Wrote ' + r.made + ' suggestions' + (r.failed ? ', ' + r.failed + ' had nothing usable' : '')); piwigoSuggest.state = 'pending'; piwigoSuggest.offset = 0; } catch (e) { showToast(e.message, 'error'); }
+        loadPiwigoSuggest();
+    }
     async function applySuggestions(ids) {
         try {
             const r = await apiRequest('POST', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/suggestions/apply', { ids });
@@ -2062,11 +2067,13 @@
             try { const r = await runJob('/sites/' + encodeURIComponent(t.dataset.id) + '/piwigo/scan', {}, box, 'Reading the photos (a large gallery takes a few minutes)'); showToast('Read ' + r.photos + ' photos'); piwigoPhotos.offset = 0; } catch (e) { showToast(e.message, 'error'); }
             loadPiwigoPhotos();
         },
-        'piwigo-suggest': async t => {
-            const box = document.getElementById('piwigo-suggest');
-            try { const r = await runJob('/sites/' + encodeURIComponent(t.dataset.id) + '/piwigo/suggest', {}, box, 'Writing suggestions (a few seconds per photo)'); showToast('Wrote ' + r.made + ' suggestions' + (r.failed ? ', ' + r.failed + ' had nothing usable' : '')); piwigoSuggest.state = 'pending'; piwigoSuggest.offset = 0; } catch (e) { showToast(e.message, 'error'); }
-            loadPiwigoSuggest();
+        'piwigo-suggest': t => runSuggest(t.dataset.id, []),
+        'piwigo-suggest-selected': t => {
+            const ids = [...document.querySelectorAll('#piwigo-photos .photo-pick:checked')].map(c => Number(c.value));
+            if (!ids.length) { showToast('Tick the photos you want suggestions for first.', 'error'); return; }
+            return runSuggest(t.dataset.id, ids);
         },
+        'piwigo-pick-all': () => { const boxes = [...document.querySelectorAll('#piwigo-photos .photo-pick')]; const all = boxes.every(c => c.checked); boxes.forEach(c => { c.checked = !all; }); },
         'piwigo-sg-apply': async t => { await applySuggestions([Number(t.dataset.id)]); },
         'piwigo-sg-apply-all': async () => {
             const ids = [...document.querySelectorAll('#piwigo-suggest [data-action="piwigo-sg-apply"]')].map(b => Number(b.dataset.id));

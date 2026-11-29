@@ -60,7 +60,8 @@ final class PiwigoController
         $id = $this->site($params);
         if (!Piwigo::status($id)['connected']) { Response::error('This site has no Piwigo key yet', 409); }
         if (!Azure::configured()) { Response::error('Azure is not set up. Settings, Integrations: endpoint, deployment name and key.', 409); }
-        Response::success('Writing suggestions', ['job_id' => PiwigoSuggest::queueUnlessOpen($id, self::uid())], 202);
+        $in = Request::json(); $ids = is_array($in['photo_ids'] ?? null) ? $in['photo_ids'] : [];
+        Response::success('Writing suggestions', ['job_id' => PiwigoSuggest::queueUnlessOpen($id, self::uid(), $ids)], 202);
     }
 
     public function suggestions(array $params): never
