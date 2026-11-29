@@ -6,12 +6,14 @@
  * Requires PHP: 7.4
  * License: MIT
  *
- * Install as a normal plugin or drop into wp-content/mu-plugins/. Secret: define('SITEWRIGHT_SECRET', '...') in wp-config.php (preferred)
+ * Install as a normal plugin (wp-content/plugins/sitewright-agent/sitewright-agent.php) or drop into wp-content/mu-plugins/ (a must-use copy cannot be updated from WordPress). Secret: define('SITEWRIGHT_SECRET', '...') in wp-config.php (preferred)
  * or paste it under Settings > Sitewright. Redirect rules are cached in the database and enforced without contacting Sitewright, so the
  * site keeps working if Sitewright is offline. Stored per 404: path (no query string), referer origin+path, hit counter, last-seen time.
  * No IP addresses and no user agents are stored.
  * Visit counting is OFF until the owner ticks "Visit counts": then a tiny script on each public page tells this site (not a third party) that a page was viewed. Stored per day and page: a number.
  * No IP address, cookie, user agent or visitor id is stored; browsers that send Do Not Track or Global Privacy Control are not counted; signed-in users and known bots are not counted.
+ * Updates: OFF until the owner ticks "Check GitHub for plugin updates" under Settings > Sitewright. Then WordPress looks (at most every 12 hours) at this plugin's public GitHub releases and shows
+ * the usual "update available" notice. Only the request itself leaves this site (no site name, address, user or visitor data). A normal plugin only; the update itself is WordPress's own.
  * Image text can only be CHANGED (alt text and title of images in the media library, nothing else) when the owner ticks "Change image text".
  * Extra details (site info, page list, search titles, existing redirects, store address, media counts, version counts) are OFF until the owner ticks
  * each one under Settings > Sitewright. Never offered: users, e-mail addresses, customers, orders, page text, comments, plugin names.
@@ -26,6 +28,7 @@ final class Sitewright_Agent
     const MAX_404_ROWS = 5000;
     const MAX_ITEMS = 200;         // rows per page of a list route
     const MAX_REDIRECTS = 1000;
+    const REPO = 'ghostinator/Sitewright';
     const VISIT_DAYS = 120;        // days of counts kept
     const MAX_VISIT_PATHS = 3000;  // distinct pages kept per day
     const MAX_HITS_PER_MINUTE = 600;
@@ -50,6 +53,7 @@ final class Sitewright_Agent
         add_action('template_redirect', [self::class, 'log_404'], 99);
         add_action('rest_api_init', [self::class, 'register_routes']);
         add_action('wp_footer', [self::class, 'beacon'], 99);
+        add_filter('pre_set_site_transient_update_plugins', [self::class, 'inject_update']);
         add_action('admin_menu', [self::class, 'admin_menu']);
         add_action('sitewright_cleanup', [self::class, 'cleanup']);
         if (!wp_next_scheduled('sitewright_cleanup')) { wp_schedule_event(time() + 3600, 'daily', 'sitewright_cleanup'); }
@@ -149,6 +153,48 @@ final class Sitewright_Agent
             $extra = (int)$wpdb->get_var("SELECT COUNT(*) FROM $v WHERE day = $day") - self::MAX_VISIT_PATHS;
             if ($extra > 0) { $wpdb->query("DELETE FROM $v WHERE day = $day ORDER BY views ASC LIMIT " . (int)$extra); }
         }
+    }
+
+    // ------------------------------------------------------------------ updates from GitHub (only after the owner ticks it; a normal plugin only)
+
+    /**
+     * The newest release whose tag is plugin-vX.Y.Z and that carries a sitewright-agent.zip asset on github.com. @param array<int,mixed> $releases GitHub's releases list
+     * @return array{version:string,package:string}|null
+     */
+    public static function pick_release(array $releases): ?array
+    {
+        $best = null;
+        foreach ($releases as $r) {
+            if (!is_array($r) || !empty($r['draft']) || !empty($r['prerelease']) || !preg_match('/^plugin-v(\d{1,3}\.\d{1,3}\.\d{1,3})$/D', (string)($r['tag_name'] ?? ''), $m)) { continue; }
+            foreach ((array)($r['assets'] ?? []) as $a) {
+                $u = is_array($a) ? (string)($a['browser_download_url'] ?? '') : '';
+                if (($a['name'] ?? '') === 'sitewright-agent.zip' && strpos($u, 'https://github.com/' . self::REPO . '/releases/download/') === 0 && ($best === null || version_compare($m[1], $best['version'], '>'))) { $best = ['version' => $m[1], 'package' => $u]; }
+            }
+        }
+        return $best;
+    }
+
+    private static function latest_release(): ?array
+    {
+        $c = get_site_transient('sitewright_latest');
+        if (is_array($c)) { return $c['v'] ?? null; }
+        $r = wp_remote_get('https://api.github.com/repos/' . self::REPO . '/releases?per_page=20', ['timeout' => 10, 'headers' => ['Accept' => 'application/vnd.github+json', 'User-Agent' => 'Sitewright-Agent/' . self::VERSION]]);
+        $ok = !is_wp_error($r) && (int)wp_remote_retrieve_response_code($r) === 200; $v = null;
+        if ($ok) { $j = json_decode((string)wp_remote_retrieve_body($r), true); $v = is_array($j) ? self::pick_release($j) : null; }
+        set_site_transient('sitewright_latest', ['v' => $v], $ok ? 12 * HOUR_IN_SECONDS : HOUR_IN_SECONDS);   // a failed look is not repeated for an hour
+        return $v;
+    }
+
+    /** Adds this plugin to WordPress's update list when GitHub has a newer release. Does nothing unless the owner ticked it, and never for a must-use copy. */
+    public static function inject_update($transient)
+    {
+        $file = plugin_basename(__FILE__);
+        if (!is_object($transient) || get_option('sitewright_updates') !== '1' || strpos($file, '/') === false) { return $transient; }
+        $v = self::latest_release();
+        if ($v !== null && version_compare($v['version'], self::VERSION, '>')) {
+            $transient->response[$file] = (object)['id' => 'github.com/' . self::REPO, 'slug' => dirname($file), 'plugin' => $file, 'new_version' => $v['version'], 'url' => 'https://github.com/' . self::REPO, 'package' => $v['package'], 'requires_php' => '7.4'];
+        }
+        return $transient;
     }
 
     // ------------------------------------------------------------------ visit counting (only after the owner ticks "Visit counts")
@@ -606,6 +652,10 @@ final class Sitewright_Agent
             update_option('sitewright_visits_on', !empty($new['visits']) ? '1' : '0', true);
             echo '<div class="updated"><p>Saved. Sitewright can read only what is ticked.</p></div>';
         }
+        if (isset($_POST['sitewright_updates_form']) && check_admin_referer('sitewright_updates_save')) {
+            update_option('sitewright_updates', !empty($_POST['sitewright_updates']) ? '1' : '0', false); delete_site_transient('sitewright_latest');
+            echo '<div class="updated"><p>Saved.</p></div>';
+        }
         $rules = get_option('sitewright_rules', []);
         echo '<div class="wrap"><h1>Sitewright</h1>';
         echo '<p>Secret: <strong>' . (self::secret() !== '' ? 'set' : 'NOT set') . '</strong>' . ($fromConst ? ' (from wp-config.php)' : '') . '. Rules enforced: <strong>' . (is_array($rules) ? count($rules) : 0) . '</strong>. Version ' . esc_html(self::VERSION) . '.</p>';
@@ -621,6 +671,11 @@ final class Sitewright_Agent
             echo '<p><label><input type="checkbox" name="sitewright_consent[]" value="' . esc_attr($type) . '"' . checked($on[$type], true, false) . '> <strong>' . esc_html($label) . '</strong></label><br><span class="description">' . esc_html($what) . '</span></p>';
         }
         submit_button('Save choices'); echo '</form>';
+        $mu = strpos(plugin_basename(__FILE__), '/') === false;
+        echo '<h2>Plugin updates</h2><form method="post">'; wp_nonce_field('sitewright_updates_save'); echo '<input type="hidden" name="sitewright_updates_form" value="1">';
+        echo '<p><label><input type="checkbox" name="sitewright_updates" value="1"' . checked(get_option('sitewright_updates') === '1', true, false) . ($mu ? ' disabled' : '') . '> <strong>Check GitHub for plugin updates</strong></label><br><span class="description">'
+            . ($mu ? 'This copy is in mu-plugins, which WordPress cannot update. Move it to wp-content/plugins/sitewright-agent/ and activate it, then tick this.' : 'WordPress looks at this plugin\'s public releases on github.com (at most every 12 hours) and shows the usual update notice. Nothing about your site is sent. Off until you tick it.') . '</span></p>';
+        if (!$mu) { submit_button('Save'); } echo '</form>';
         echo '</div>';
     }
 }

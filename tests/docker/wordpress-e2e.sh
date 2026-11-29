@@ -64,6 +64,11 @@ got=$($CLI wp eval 'echo json_encode([Sitewright_Agent::normalise_secret(" \"" .
 want='["abababababababababababababababababababababababababababababababab",null,null,null,null]'
 [ "$got" = "$want" ] || { echo "FAIL plugin secret validation: $got"; exit 1; }
 echo "plugin secret validation: ok"
+# plugin updates from GitHub: only the newest plugin-vX.Y.Z release with the right zip on github.com counts; off by default; a must-use copy never gets one
+got=$($CLI wp eval '$r = [["tag_name"=>"plugin-v1.4.2","assets"=>[["name"=>"sitewright-agent.zip","browser_download_url"=>"https://github.com/ghostinator/Sitewright/releases/download/plugin-v1.4.2/sitewright-agent.zip"]]],["tag_name"=>"plugin-v1.10.0","assets"=>[["name"=>"sitewright-agent.zip","browser_download_url"=>"https://github.com/ghostinator/Sitewright/releases/download/plugin-v1.10.0/sitewright-agent.zip"]]],["tag_name"=>"plugin-v9.0.0","assets"=>[["name"=>"sitewright-agent.zip","browser_download_url"=>"https://evil.example/x.zip"]]],["tag_name"=>"v2.0.0","assets"=>[["name"=>"sitewright-agent.zip","browser_download_url"=>"https://github.com/ghostinator/Sitewright/releases/download/v2.0.0/sitewright-agent.zip"]]],["tag_name"=>"plugin-v3.0.0","draft"=>true,"assets"=>[["name"=>"sitewright-agent.zip","browser_download_url"=>"https://github.com/ghostinator/Sitewright/releases/download/plugin-v3.0.0/sitewright-agent.zip"]]]]; $p = Sitewright_Agent::pick_release($r); $t = (object)["response"=>[]]; $off = Sitewright_Agent::inject_update($t); update_option("sitewright_updates","1"); $mu = Sitewright_Agent::inject_update((object)["response"=>[]]); echo json_encode([$p["version"], count($off->response), count($mu->response)]);' 2>&1 | tail -1)
+[ "$got" = '["1.10.0",0,0]' ] || { echo "FAIL plugin update check: $got"; exit 1; }
+$CLI wp option delete sitewright_updates >/dev/null 2>&1
+echo "plugin update check (newest by version, github.com only, off by default, never for a must-use copy): ok"
 docker run --rm --network $NET -v "$PWD":/app -w /app -e WP_URL=http://sw-wp -e WP_SECRET=$SECRET -e WP_DB_HOST=sw-wp-db -e WP_IMAGE_URL="$IMG_URL" \
   -e SW_TEST_DB_HOST=sw-db-mariadb-10-11 -e SW_TEST_DB_USER=root -e SW_TEST_DB_PASS=test-root-pw sw-php:8.3 php tests/e2e/wordpress.php
 rc=$?
