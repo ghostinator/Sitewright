@@ -369,7 +369,7 @@ test('Search Console: every account is listed with how many properties it sees; 
   assert.equal(sel(6).value, '', 'nothing matches: not linked'); assert.match(box.querySelectorAll('tbody tr')[2].textContent, /Not linked/);
   assert.deepEqual([...box.querySelectorAll('tbody [data-action]')].map(b => [b.dataset.action, b.dataset.id]), [['gsc-link-save', '4'], ['gsc-link-save', '5'], ['gsc-sync', '9'], ['gsc-link-save', '6']]);
   box.replaceChildren(); SW.renderGsc(box, { ...state, accounts: [state.accounts[0], { id: 3, label: 'Personal again', status: 'ok', error: null, same_as: 'Personal', properties: state.accounts[0].properties }], links: [] }, [{ id: 4, name: 'Blog', base_url: 'https://blog.example' }]);
-  assert.match(box.querySelector('.alert-warn').textContent, /same properties as "Personal".*same Google account added twice/s); assert.equal(box.querySelectorAll('.alert-warn').length, 1, 'only the duplicate is flagged');
+  assert.match(box.querySelector('.alert-warn').textContent, /same properties as "Personal".*same Google account signed in twice.*Merge/s); assert.equal(box.querySelectorAll('.alert-warn').length, 1, 'only the duplicate is flagged');
   box.replaceChildren(); SW.renderGsc(box, { ...state, accounts: [{ id: 1, label: 'Old', status: 'reauth', error: 'Google access was revoked or expired; connect again.', properties: [] }], links: [] }, [{ id: 4, name: 'Blog', base_url: 'https://blog.example' }]);
   assert.match(box.textContent, /needs sign-in again/); assert.match(box.querySelector('.alert-error').textContent, /revoked or expired/); assert.equal(box.querySelector('#gsc-link-4').options.length, 1, 'only "Not linked" while the account cannot be read');
   box.replaceChildren(); SW.renderGsc(box, { configured: true, redirect_uri: 'x', accounts: [], links: [] }, [{ id: 4, name: 'Blog', base_url: 'https://blog.example' }]); assert.match(box.textContent, /No Google account connected yet/); assert.equal(box.querySelector('table'), null, 'no table without an account'); assert.match(box.querySelector('[data-action="gsc-connect"]').textContent, /Connect Google Search Console/);
@@ -1082,4 +1082,12 @@ test('google accounts: each says whether Analytics is allowed; one that is not h
   SW.renderGsc(box, { configured: true, redirect_uri: 'x', accounts: [{ id: 1, label: 'A', status: 'ok', error: null, analytics: false, properties: [] }, { id: 2, label: 'B', status: 'ok', error: null, analytics: true, properties: [] }], links: [] }, []);
   assert.match(box.textContent, /Analytics not allowed yet/); assert.match(box.textContent, /Analytics allowed/);
   const b = [...box.querySelectorAll('[data-action="gsc-connect"]')].filter(x => /Allow Google Analytics/.test(x.textContent)); assert.equal(b.length, 1); assert.equal(b[0].dataset.id, '1');
+});
+
+test('google accounts: the email is shown (or says it is unknown); every account can be renamed; a duplicate offers Merge into the earlier one and warns against Remove', () => {
+  const { SW, box } = load();
+  SW.renderGsc(box, { configured: true, redirect_uri: 'x', accounts: [{ id: 1, label: 'A', email: 'a@example.com', status: 'ok', error: null, analytics: true, properties: [{ site_url: 's', permission: 'o' }] }, { id: 2, label: 'B', email: '', status: 'ok', error: null, analytics: false, properties: [{ site_url: 's', permission: 'o' }], same_as: 'A', same_as_id: 1 }], links: [] }, []);
+  assert.match(box.textContent, /\(a@example\.com\)/); assert.match(box.textContent, /email not known/);
+  assert.equal(box.querySelectorAll('[data-action="gsc-rename"]').length, 2);
+  const m = box.querySelectorAll('[data-action="gsc-merge"]'); assert.equal(m.length, 1); assert.equal(m[0].dataset.id, '2'); assert.equal(m[0].dataset.into, '1'); assert.match(box.textContent, /Do not use Remove here/);
 });

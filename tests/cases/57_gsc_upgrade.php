@@ -52,3 +52,45 @@ test('an account added before ids were recorded is bound by "Allow Google Analyt
     $reset(); $old = (int)$db->insert('gsc_connections', ['user_id' => 1, 'refresh_token_enc' => 'x', 'label' => 'Old']); $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt('1//LEGACY', "gsc:$old")], ['id' => $old]);
     $google(['refresh_token' => '1//N', 'scope' => $ALL, 'id_token' => $idt('3003')], [], []); $new = $signin($old); ok($new !== $old, 'two empty property lists prove nothing, so no binding');
 });
+
+// one fake Google where each stored sign-in sees its own properties: the access token is "tok" + the refresh token's letters
+$world = function (array $exchange, array $newSees, array $by) use ($TOKEN, $SITES) {
+    $site = fn (array $u) => [200, ['Content-Type' => 'application/json'], json_encode(['siteEntry' => array_map(fn ($x) => ['siteUrl' => $x, 'permissionLevel' => 'siteOwner'], $u)])];
+    fakeWeb([
+        $TOKEN => function ($r) use ($exchange) { parse_str($r['body'], $b); return ($b['grant_type'] ?? '') === 'authorization_code' ? [200, [], json_encode($exchange + ['access_token' => 'tokNEW', 'expires_in' => 3599, 'token_type' => 'Bearer'])] : [200, [], json_encode(['access_token' => 'tok' . preg_replace('/\W/', '', (string)$b['refresh_token']), 'expires_in' => 3599])]; },
+        $SITES => function ($r) use ($site, $newSees, $by) { foreach ($r['headers'] as $h) { if (preg_match('/^Authorization: Bearer (\w+)/i', $h, $m)) { return $site($m[1] === 'tokNEW' ? $newSees : ($by[$m[1]] ?? [])); } } return [401, [], '{}']; },
+    ]);
+};
+$legacy = function (string $refresh, string $label) use ($db) { $id = (int)$db->insert('gsc_connections', ['user_id' => 1, 'refresh_token_enc' => 'x', 'label' => $label]); $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt($refresh, "gsc:$id")], ['id' => $id]); return $id; };
+
+test('a new sign-in is matched to whichever old account sees exactly its properties (not only the one whose button was pressed); two identical old accounts cannot be told apart, so it stays separate; the email is kept', function () use ($db, $world, $signin, $count, $reset, $legacy, $idt, $ALL) {
+    $reset(); $l1 = $legacy('1//L1', 'One'); $l2 = $legacy('1//L2', 'Two');
+    $world(['refresh_token' => '1//N', 'scope' => $ALL, 'id_token' => $idt('4001')], ['sc-domain:y.example'], ['tok1L1' => ['sc-domain:x.example'], 'tok1L2' => ['sc-domain:y.example']]);
+    eq($signin($l1), $l2, 'pressed the button on One, signed in as Two: it is Two'); eq($count(), 2); $r = $db->fetchOne('SELECT google_sub, email FROM sw_gsc_connections WHERE id = :i', ['i' => $l2]); eq([$r['google_sub'], $r['email']], ['4001', 'someone@example.com']);
+    $reset(); $l1 = $legacy('1//L1', 'One'); $l2 = $legacy('1//L2', 'Two');
+    $world(['refresh_token' => '1//N', 'scope' => $ALL, 'id_token' => $idt('4002')], ['sc-domain:x.example'], ['tok1L1' => ['sc-domain:x.example'], 'tok1L2' => ['sc-domain:x.example']]);
+    $new = $signin(0); ok(!in_array($new, [$l1, $l2], true), 'a tie is not guessed'); eq($count(), 3);
+    $reset(); $l1 = $legacy('1//L1', 'One'); $l2 = $legacy('1//L2', 'Two');
+    $world(['refresh_token' => '1//N', 'scope' => $ALL, 'id_token' => $idt('4003')], ['sc-domain:x.example'], ['tok1L1' => ['sc-domain:x.example'], 'tok1L2' => ['sc-domain:x.example']]);
+    eq($signin($l2), $l2, 'with a tie, the account whose button was pressed wins');
+});
+
+test('rename: any account can be given a name (trimmed, bounded, control characters removed); an empty name or a link row is refused', function () use ($db, $reset, $legacy) {
+    $reset(); $a = $legacy('1//A', 'Google account 1'); Gsc::rename($a, "  Brandon\n personal  "); eq($db->fetchOne('SELECT label FROM sw_gsc_connections WHERE id = :i', ['i' => $a])['label'], 'Brandon personal');
+    throws(GscException::class, fn () => Gsc::rename($a, '   ')); $link = (int)$db->insert('gsc_connections', ['user_id' => 1, 'account_id' => $a, 'refresh_token_enc' => 'x']); throws(GscException::class, fn () => Gsc::rename($link, 'x'));
+    Gsc::rename($a, str_repeat('é', 200)); eq(mb_strlen($db->fetchOne('SELECT label FROM sw_gsc_connections WHERE id = :i', ['i' => $a])['label']), 80);
+});
+
+test('merge: the later sign-in of the same Google account is folded into the earlier: it keeps its id and links, takes the newer token and permissions, and Google is never asked to revoke; two different accounts are refused', function () use ($db, $world, $reset, $legacy, $ALL, $idt) {
+    $reset(); $early = $legacy('1//EARLY', 'Early'); $late = $legacy('1//LATE', 'Late');
+    $db->update('gsc_connections', ['scopes' => $ALL, 'google_sub' => '5001', 'email' => 'me@example.com'], ['id' => $late]);
+    $link = (int)$db->insert('gsc_connections', ['user_id' => 1, 'account_id' => $late, 'refresh_token_enc' => 'x', 'site_id' => 3, 'property_url' => 'sc-domain:x.example']); $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt('1//LATE', "gsc:$link")], ['id' => $link]);
+    $world(['refresh_token' => 'unused'], [], ['tok1EARLY' => ['sc-domain:x.example'], 'tok1LATE' => ['sc-domain:x.example']]);
+    Gsc::merge($late, $early);
+    $row = $db->fetchOne('SELECT * FROM sw_gsc_connections WHERE id = :i', ['i' => $early]); eq(Crypto::decrypt($row['refresh_token_enc'], "gsc:$early"), '1//LATE'); eq([$row['google_sub'], $row['email'], $row['scopes']], ['5001', 'me@example.com', $ALL]);
+    ok(!$db->fetchOne('SELECT 1 x FROM sw_gsc_connections WHERE id = :i', ['i' => $late]), 'the later row is gone');
+    $l = $db->fetchOne('SELECT * FROM sw_gsc_connections WHERE id = :i', ['i' => $link]); eq((int)$l['account_id'], $early); eq(Crypto::decrypt($l['refresh_token_enc'], "gsc:$link"), '1//LATE'); eq((int)$l['site_id'], 3);
+    foreach ($GLOBALS['__calls'] as $c) { ok(!str_contains($c['url'] ?? '', 'revoke'), 'nothing was revoked'); }
+    $reset(); $a = $legacy('1//A', 'A'); $b = $legacy('1//B', 'B'); $world(['refresh_token' => 'unused'], [], ['tok1A' => ['sc-domain:x.example'], 'tok1B' => ['sc-domain:other.example']]);
+    throws(GscException::class, fn () => Gsc::merge($b, $a)); throws(GscException::class, fn () => Gsc::merge($a, $a)); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_gsc_connections')['n'], 2, 'nothing was merged');
+});

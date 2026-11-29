@@ -96,6 +96,8 @@ return [
     ['POST',   '/api/gsc/connect',              $C . 'GscController@connect',     ['role' => 'admin']],
     ['GET',    '/api/gsc/callback',             $C . 'GscController@callback',    ['role' => 'admin']],
     ['GET',    '/api/gsc/{id}/properties',      $C . 'GscController@properties',  ['role' => 'admin']],
+    ['POST',   '/api/gsc/{id}/rename',          $C . 'GscController@rename',      ['role' => 'admin']],
+    ['POST',   '/api/gsc/{id}/merge',           $C . 'GscController@merge',       ['role' => 'admin']],
     ['POST',   '/api/gsc/{id}/property',        $C . 'GscController@setProperty', ['role' => 'admin']],
     ['POST',   '/api/gsc/{id}/site',            $C . 'GscController@setSite',     ['role' => 'admin']],
     ['POST',   '/api/gsc/{id}/sync',            $C . 'GscController@sync',        ['role' => 'admin']],

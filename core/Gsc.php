@@ -66,40 +66,87 @@ final class Gsc
         if (!is_string($refresh) || $refresh === '') { throw new GscException('Google did not return a refresh token. Remove Sitewright under your Google account\'s third-party access and connect again.'); }
         if (!str_contains((string)($tok['scope'] ?? self::SCOPE), 'webmasters')) { throw new GscException('The Search Console permission was not granted.'); }
         $db = Database::getInstance(); $t = $db->t('gsc_connections');
-        $scopes = mb_substr((string)($tok['scope'] ?? self::SCOPE), 0, 400); $sub = self::subOf($tok);
+        $scopes = mb_substr((string)($tok['scope'] ?? self::SCOPE), 0, 400); [$sub, $email] = self::claimsOf($tok);
         // the same Google account signing in again (to add a permission) updates its row in place: same id, so its links and its history stay
         $target = $sub !== '' ? (int)($db->fetchOne("SELECT id FROM `$t` WHERE account_id IS NULL AND google_sub = :s", ['s' => $sub])['id'] ?? 0) : 0;
         $up = (int)($pending['upgrade'] ?? 0);
-        if ($target === 0 && $sub !== '' && $up > 0) {   // an account added before the sub was recorded: bind only when the new sign-in sees exactly what the old one saw
-            $old = $db->fetchOne("SELECT id, google_sub FROM `$t` WHERE id = :i AND account_id IS NULL", ['i' => $up]);
-            if ($old && (string)($old['google_sub'] ?? '') === '') {
-                try {
-                    $now = self::propertyUrls((string)$tok['access_token']); $was = array_column(self::properties($up), 'site_url'); sort($now); sort($was);
-                    if ($now && $now === $was) { $target = $up; }
-                } catch (GscException) { /* cannot compare: it becomes a new account below */ }
+        if ($target === 0 && $sub !== '') {   // accounts added before the id was recorded: it is one of them when it sees exactly the same properties (the one whose button was pressed wins a tie)
+            try { $now = self::propertyUrls((string)$tok['access_token']); sort($now); } catch (GscException) { $now = []; }
+            $hits = [];
+            foreach ($now ? $db->fetchAll("SELECT id FROM `$t` WHERE account_id IS NULL AND (google_sub IS NULL OR google_sub = '') ORDER BY id") : [] as $c) {
+                try { $was = array_column(self::properties((int)$c['id']), 'site_url'); sort($was); } catch (GscException) { continue; }
+                if ($was === $now) { $hits[] = (int)$c['id']; }
             }
+            $target = in_array($up, $hits, true) ? $up : (count($hits) === 1 ? $hits[0] : 0);   // two different old accounts with identical properties cannot be told apart: a new account, to be merged by hand
         }
         if ($target > 0) {
-            $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt($refresh, 'gsc:' . $target), 'google_sub' => $sub, 'scopes' => $scopes, 'last_status' => 'new', 'last_error' => null], ['id' => $target]);
+            $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt($refresh, 'gsc:' . $target), 'google_sub' => $sub, 'email' => $email, 'scopes' => $scopes, 'last_status' => 'new', 'last_error' => null], ['id' => $target]);
             foreach ($db->fetchAll("SELECT id FROM `$t` WHERE account_id = :a", ['a' => $target]) as $l) { $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt($refresh, 'gsc:' . $l['id'])], ['id' => (int)$l['id']]); }   // its links use the newest sign-in too
             Audit::log('gsc_account_updated', $userId, '', 'account ' . $target);
             return $target;
         }
         $n = (int)$db->fetchOne("SELECT COUNT(*) n FROM `$t` WHERE account_id IS NULL")['n'] + 1;
-        $id = (int)$db->insert('gsc_connections', ['user_id' => $userId, 'refresh_token_enc' => 'pending', 'label' => 'Google account ' . $n, 'google_sub' => $sub !== '' ? $sub : null, 'scopes' => $scopes]);
+        $id = (int)$db->insert('gsc_connections', ['user_id' => $userId, 'refresh_token_enc' => 'pending', 'label' => 'Google account ' . $n, 'google_sub' => $sub !== '' ? $sub : null, 'email' => $email, 'scopes' => $scopes]);
         $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt($refresh, 'gsc:' . $id)], ['id' => $id]);
         Audit::log('gsc_connected', $userId);
         return $id;
     }
 
-    /** The Google account id from the id_token the token endpoint just returned over TLS (not a signature check: nothing here trusts it for access, only to tell accounts apart). */
-    private static function subOf(array $tok): string
+    /** The Google account id and email from the id_token the token endpoint just returned over TLS (not a signature check: nothing here trusts it for access, only to tell accounts apart and label them). @return array{0:string,1:string} */
+    private static function claimsOf(array $tok): array
     {
         $p = explode('.', (string)($tok['id_token'] ?? ''));
-        if (count($p) !== 3) { return ''; }
+        if (count($p) !== 3) { return ['', '']; }
         $j = json_decode((string)base64_decode(strtr($p[1], '-_', '+/')), true);
-        $s = is_array($j) ? (string)($j['sub'] ?? '') : '';
-        return preg_match('/^\d{1,40}$/D', $s) === 1 ? $s : '';
+        $s = is_array($j) ? (string)($j['sub'] ?? '') : ''; $e = is_array($j) ? (string)($j['email'] ?? '') : '';
+        return [preg_match('/^\d{1,40}$/D', $s) === 1 ? $s : '', filter_var($e, FILTER_VALIDATE_EMAIL) !== false ? mb_substr($e, 0, 190) : ''];
+    }
+
+    /** Give an account a name you will recognise. */
+    public static function rename(int $id, string $label): void
+    {
+        $label = mb_substr(trim(preg_replace('/[\s\x00-\x1F\x7F]+/u', ' ', $label) ?? ''), 0, 80);
+        if ($label === '') { throw new GscException('Give the account a name.'); }
+        if (self::connection($id)['account_id'] !== null) { throw new GscException('That is not a Google account.'); }
+        Database::getInstance()->update('gsc_connections', ['label' => $label], ['id' => $id]);
+        Audit::log('gsc_account_renamed', null, '', "account $id");
+    }
+
+    /**
+     * Two sign-ins that are really one Google account (they see exactly the same properties): fold the later one into the earlier. The earlier row keeps its id and its links; it takes
+     * the newer sign-in's token, permissions and email. The later row is removed WITHOUT telling Google to revoke anything (revoking would end the grant both rows share).
+     * @throws GscException
+     */
+    public static function merge(int $dupId, int $intoId): void
+    {
+        if ($dupId === $intoId) { throw new GscException('Choose two different accounts.'); }
+        $db = Database::getInstance(); $dup = self::connection($dupId); $into = self::connection($intoId);
+        if ($dup['account_id'] !== null || $into['account_id'] !== null) { throw new GscException('That is not a Google account.'); }
+        $a = array_column(self::properties($dupId), 'site_url'); $b = array_column(self::properties($intoId), 'site_url'); sort($a); sort($b);
+        if (!$a || $a !== $b) { throw new GscException('These two do not see exactly the same properties, so they are not provably the same Google account.'); }
+        $takeDup = str_contains((string)$dup['scopes'], 'analytics.readonly') || !str_contains((string)$into['scopes'], 'analytics.readonly');
+        if ($takeDup) {
+            $refresh = Crypto::decrypt((string)$dup['refresh_token_enc'], 'gsc:' . $dupId);
+            $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt($refresh, 'gsc:' . $intoId), 'google_sub' => $dup['google_sub'] ?: $into['google_sub'], 'scopes' => (string)$dup['scopes'], 'email' => (string)$dup['email'] ?: (string)$into['email'], 'last_status' => 'new', 'last_error' => null], ['id' => $intoId]);
+        }
+        $db->transaction(function (Database $db) use ($dupId, $intoId): void {
+            $db->update('gsc_connections', ['account_id' => $intoId], ['account_id' => $dupId]);   // its links now belong to the account that stays
+            $db->delete('gsc_connections', ['id' => $dupId]);
+        });
+        if ($takeDup) { foreach ($db->fetchAll('SELECT id FROM `' . $db->t('gsc_connections') . '` WHERE account_id = :a', ['a' => $intoId]) as $l) { $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt($refresh, 'gsc:' . $l['id'])], ['id' => (int)$l['id']]); } }
+        Audit::log('gsc_accounts_merged', null, '', "$dupId into $intoId");
+    }
+
+    /** The email of a sign-in that allowed it but whose row does not have it yet (read once from Google, then kept). */
+    private static function learnEmail(int $id): string
+    {
+        try {
+            $j = self::api('GET', 'https://openidconnect.googleapis.com/v1/userinfo', self::accessToken(self::connection($id)));
+            $e = (string)($j['email'] ?? '');
+            if (filter_var($e, FILTER_VALIDATE_EMAIL) === false) { return ''; }
+            Database::getInstance()->update('gsc_connections', ['email' => mb_substr($e, 0, 190)], ['id' => $id]);
+            return mb_substr($e, 0, 190);
+        } catch (GscException) { return ''; }
     }
 
     /** @return array<string,mixed> @throws GscException */
@@ -193,12 +240,12 @@ final class Gsc
     public static function accounts(): array
     {
         $db = Database::getInstance(); $out = [];
-        foreach ($db->fetchAll('SELECT id, label, created_at, last_status, scopes FROM `' . $db->t('gsc_connections') . '` WHERE account_id IS NULL ORDER BY id') as $a) {
-            $row = ['id' => (int)$a['id'], 'analytics' => str_contains((string)$a['scopes'], 'analytics.readonly'), 'label' => $a['label'] !== '' ? (string)$a['label'] : 'Google account ' . $a['id'], 'created_at' => (string)$a['created_at'], 'status' => (string)$a['last_status'], 'error' => null, 'properties' => []];
+        foreach ($db->fetchAll('SELECT id, label, email, created_at, last_status, scopes FROM `' . $db->t('gsc_connections') . '` WHERE account_id IS NULL ORDER BY id') as $a) {
+            $row = ['id' => (int)$a['id'], 'analytics' => str_contains((string)$a['scopes'], 'analytics.readonly'), 'email' => (string)$a['email'] !== '' ? (string)$a['email'] : (str_contains((string)$a['scopes'], 'userinfo.email') ? self::learnEmail((int)$a['id']) : ''), 'label' => $a['label'] !== '' ? (string)$a['label'] : 'Google account ' . $a['id'], 'created_at' => (string)$a['created_at'], 'status' => (string)$a['last_status'], 'error' => null, 'properties' => []];
             try { $row['properties'] = self::properties((int)$a['id']); } catch (GscException $e) { $row['error'] = mb_substr($e->getMessage(), 0, 200); }
             // two sign-ins that see exactly the same properties are almost certainly the same Google account added twice
             $sig = $row['properties'] ? implode('|', array_column($row['properties'], 'site_url')) : '';
-            if ($sig !== '') { $sig = md5(implode('|', (function (array $u): array { sort($u); return $u; })(array_column($row['properties'], 'site_url')))); foreach ($out as $o) { if (($o['_sig'] ?? '') === $sig) { $row['same_as'] = $o['label']; break; } } }
+            if ($sig !== '') { $sig = md5(implode('|', (function (array $u): array { sort($u); return $u; })(array_column($row['properties'], 'site_url')))); foreach ($out as $o) { if (($o['_sig'] ?? '') === $sig) { $row['same_as'] = $o['label']; $row['same_as_id'] = $o['id']; break; } } }
             $row['_sig'] = $sig;
             $out[] = $row;
         }

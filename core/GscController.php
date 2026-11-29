@@ -33,6 +33,20 @@ final class GscController
         Response::success($id > 0 ? 'Linked. Importing now.' : 'Link removed', ['connection_id' => $id, 'job_id' => $job]);
     }
 
+    public function rename(array $params): never
+    {
+        try { Gsc::rename(Validator::id($params['id'] ?? null), (string)(Request::json()['label'] ?? '')); } catch (GscException $e) { Response::error($e->getMessage(), 400); }
+        Response::success('Renamed');
+    }
+
+    /** Fold a sign-in that is really the same Google account as an earlier one into it. */
+    public function merge(array $params): never
+    {
+        $into = (int)(Request::json()['into'] ?? 0);
+        try { Gsc::merge(Validator::id($params['id'] ?? null), $into); } catch (GscException $e) { Response::error($e->getMessage(), 400); }
+        Response::success('Merged');
+    }
+
     public function connect(array $params): never
     {
         $up = (int)(Request::json()['account_id'] ?? 0);   // set when an existing account is adding a permission
