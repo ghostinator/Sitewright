@@ -22,11 +22,15 @@ final class Azure
     {
         if (!self::configured()) { return [null, 'Azure is not set up (Settings, Integrations: endpoint, deployment name and key).']; }
         $key = (string)Config::get('azure.api_key');
-        $url = rtrim((string)Config::get('azure.endpoint'), '/') . '/openai/deployments/' . rawurlencode((string)Config::get('azure.deployment')) . '/chat/completions?api-version=' . rawurlencode((string)Config::get('azure.api_version'));
-        $body = json_encode(['messages' => [
+        // Foundry and current Azure OpenAI resources answer the "v1" route (no dated api-version, the deployment name goes in the body); a dated version selects the older per-deployment route.
+        $ver = (string)Config::get('azure.api_version'); $base = rtrim((string)Config::get('azure.endpoint'), '/'); $dep = (string)Config::get('azure.deployment');
+        $url = $ver === 'v1' || $ver === '' ? $base . '/openai/v1/chat/completions' : $base . '/openai/deployments/' . rawurlencode($dep) . '/chat/completions?api-version=' . rawurlencode($ver);
+        $payload = ['messages' => [
             ['role' => 'system', 'content' => $system],
             ['role' => 'user', 'content' => [['type' => 'text', 'text' => $text], ['type' => 'image_url', 'image_url' => ['url' => 'data:' . $mime . ';base64,' . base64_encode($bytes), 'detail' => 'auto']]]],
-        ], 'max_completion_tokens' => 2000, 'response_format' => ['type' => 'json_object']], JSON_UNESCAPED_SLASHES);
+        ], 'max_completion_tokens' => 4000, 'response_format' => ['type' => 'json_object']];
+        if ($ver === 'v1' || $ver === '') { $payload = ['model' => $dep] + $payload; }
+        $body = json_encode($payload, JSON_UNESCAPED_SLASHES);
         try {
             $res = SafeHttpClient::default()->request('POST', $url, ['headers' => ['Content-Type: application/json', 'api-key: ' . $key], 'body' => $body, 'follow' => false, 'max_bytes' => 1048576, 'timeout' => 90, 'accept' => 'application/json']);
         } catch (FetchException $e) { return [null, 'Could not reach Azure: ' . str_replace($key, '[hidden]', $e->getMessage())]; }

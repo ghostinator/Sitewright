@@ -88,3 +88,13 @@ test('undo puts back the old title and description and replaces the tags with wh
     eq([$r['title'], $r['description'], json_decode($r['tags'], true)], ['New title', 'Better text', ['alpine', 'lake']]); ok(!PiwigoSuggest::edit($id, $sid, '', '', ''), 'nothing usable is refused');
     eq(PiwigoSuggest::dismiss($id, [$sid, 12345]), 1); $v = PiwigoSuggest::view($id, 'pending', 25, 0); eq([$v['counts']['dismissed'], count($v['items']), $v['azure']], [1, 0, true]);
 });
+
+test('Azure: the current "v1" route puts the deployment name in the body; a dated version uses the per-deployment route; Foundry host names are accepted for the endpoint', function () use ($azureAnswer) {
+    $sent = [];
+    $cap = function (array $r) use (&$sent, $azureAnswer) { $sent[] = $r; return $azureAnswer(['title' => 'T', 'description' => 'D', 'tags' => ['x']]); };
+    fakeWeb(['https://res.services.ai.azure.com/openai/v1/chat/completions' => $cap, 'https://res.openai.azure.com/openai/deployments/gpt-5.4-mini/chat/completions?api-version=2025-04-01-preview' => $cap]);
+    Config::set('azure', ['endpoint' => 'https://res.services.ai.azure.com/', 'deployment' => 'gpt-5.4-mini', 'api_key' => 'k', 'api_version' => 'v1']);
+    [$o, $e] = Azure::describe('sys', 'txt', 'image/jpeg', 'J'); eq([$o['title'], $e], ['T', null]); $b = json_decode($sent[0]['body'], true); eq($b['model'], 'gpt-5.4-mini'); ok(!str_contains($sent[0]['url'], 'api-version'));
+    Config::set('azure', ['endpoint' => 'https://res.openai.azure.com', 'deployment' => 'gpt-5.4-mini', 'api_key' => 'k', 'api_version' => '2025-04-01-preview']);
+    [$o, $e] = Azure::describe('sys', 'txt', 'image/jpeg', 'J'); eq($e, null); ok(!isset(json_decode($sent[1]['body'], true)['model']), 'the older route names the deployment in the address, not the body');
+});

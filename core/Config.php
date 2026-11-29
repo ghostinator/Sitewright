@@ -83,7 +83,7 @@ final class Config
                 'model'    => self::DEFAULT_GEMINI_MODEL,
                 'endpoint' => 'https://generativelanguage.googleapis.com/v1beta/models',
             ],
-            'azure' => ['endpoint' => '', 'deployment' => '', 'api_key' => '', 'api_version' => '2024-10-21'],
+            'azure' => ['endpoint' => '', 'deployment' => '', 'api_key' => '', 'api_version' => 'v1'],
             'piwigo_ai' => ['voice' => 'Write in the first person as the photographer who took it: plain, warm and specific, the way someone talks about their own photo. Never sound like a catalogue or an advert.', 'batch' => 20],
             'session' => [
                 'name' => 'sw_session', 'idle_timeout' => 1800, 'absolute_timeout' => 28800, 'secure' => null, 'remember_days' => 30,
