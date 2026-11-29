@@ -37,6 +37,11 @@
         container.append(el('div', { class: 'sub-grid' }, ...groups));
     }
 
+    /** A panel on the Sites page (setup guide, forum, gallery, Clarity) is its own card and can be closed. */
+    function addClose(container) {
+        if (container.classList && container.classList.contains('site-panel') && container.id) container.append(el('button', { class: 'btn btn-secondary btn-sm panel-close no-print', text: 'Close', attrs: { type: 'button' }, data: { action: 'panel-close', target: container.id } }));
+    }
+
     function setContent(container, ...nodes) {
         container.replaceChildren(...nodes.filter(n => n !== null && n !== undefined && n !== false));
     }
@@ -278,7 +283,7 @@
         if (d.connected && d.api_user) form.querySelector('#discourse-user').value = d.api_user;
         nodes.push(el('details', {}, el('summary', { text: d.connected ? 'Change the key' : 'Connect' }), form));
         if (!d.connected) form.parentNode.setAttribute('open', 'open');
-        setContent(container, ...nodes);
+        setContent(container, ...nodes); addClose(container);
     }
 
     const CLARITY_PART = { all: 'Totals for the last 24 hours', URL: 'By page', Source: 'By source' };
@@ -310,7 +315,7 @@
                 muted('Stored encrypted and never shown again. Saving it replaces any token stored before and reads Clarity once now.'), el('button', { class: 'btn btn-primary', text: d.connected ? 'Replace the token' : 'Connect', attrs: { type: 'submit' } }));
             const det = el('details', {}, el('summary', { text: d.connected ? 'Change the token' : 'Connect' }), form); if (!d.connected) det.setAttribute('open', 'open'); nodes.push(det);
         }
-        setContent(container, ...nodes);
+        setContent(container, ...nodes); addClose(container);
     }
 
     const PIWIGO_COUNTS = [['photos', 'Photos'], ['albums', 'Albums'], ['tags', 'Tags'], ['users', 'Users'], ['comments', 'Comments'], ['comments_waiting', 'Comments waiting for approval']];
@@ -344,7 +349,7 @@
         if (!d.connected) det.setAttribute('open', 'open');
         if (d.connected) nodes.push(el('div', { class: 'list-area', attrs: { id: 'piwigo-photos' } }), el('div', { class: 'list-area', attrs: { id: 'piwigo-suggest' } }));
         nodes.push(det);
-        setContent(container, ...nodes);
+        setContent(container, ...nodes); addClose(container);
     }
 
     const PHOTO_ISSUES = { title: 'title is the file name', description: 'no description', tags: 'no tags' };
@@ -487,7 +492,7 @@
         }
         nodes.push(el('h5', { text: 'Next steps' }), el('p', { class: 'text-muted', text: 'Two things worth doing for every site:' }),
             el('p', {}, profileButton('Watch the home page', 'profile-watch', site.id, ''), ' ', profileButton('Run a first audit', 'profile-audit', site.id, '')));
-        setContent(container, ...nodes);
+        setContent(container, ...nodes); addClose(container);
     }
 
     // ------------------------------------------------------------------ add sites from a DNS account
@@ -1450,7 +1455,7 @@
         document.getElementById('page-title').textContent = TITLES[view];
         document.title = 'Sitewright - ' + TITLES[view];
         if (push) history.pushState({ view }, '', viewUrl(view));
-        const loaders = { 'image-seo': () => { loadMediaFill(); }, dashboard: loadDashboard, watchlist: loadWatchlist, alerts: loadAlerts, 'site-audit': loadSiteAudits, opportunities: loadOpportunities, analytics: () => { loadAnalytics(); loadGsc(); }, traffic: () => { loadTraffic(); loadTrafficSources(); loadGa(); loadVisits(); }, 'content-ai': loadAiStatus, 'local-seo': loadLocations, '404-monitor': load404, redirections: loadRedirections, sitemaps: loadSitemaps, account: loadAccount, sites: loadSites, certificates: loadCertificates, users: loadUsers, audit: () => loadAudit(false), settings: loadSettings };
+        const loaders = { 'image-seo': () => { loadMediaFill(); }, dashboard: loadDashboard, watchlist: loadWatchlist, alerts: loadAlerts, 'site-audit': loadSiteAudits, opportunities: loadOpportunities, analytics: () => { loadAnalytics(); loadGsc(); loadGaLinks(); }, traffic: () => { loadTraffic(); loadTrafficSources(); loadGa(); loadVisits(); }, 'content-ai': loadAiStatus, 'local-seo': loadLocations, '404-monitor': load404, redirections: loadRedirections, sitemaps: loadSitemaps, account: loadAccount, sites: loadSites, certificates: loadCertificates, users: loadUsers, audit: () => loadAudit(false), settings: loadSettings };
         syncExportLinks();
         if (loaders[view]) loaders[view]();
         loadAllSitesSummary(view);
@@ -1566,6 +1571,8 @@
     const loadGa = async () => {
         const box = document.getElementById('ga-view'); if (!box) return;
         try { renderGa(box, await apiRequest('GET', '/ga' + (siteId > 0 ? '?site_id=' + siteId : '')), isAdmin(), siteId > 0 ? siteId : 0); groupSections(box); } catch (e) { showError(box, 'Could not load Google Analytics: ' + e.message); }
+    };
+    const loadGaLinks = async () => {
         const lk = document.getElementById('ga-links'); if (!lk || !isAdmin()) return;
         try { renderGaLinks(lk, await apiRequest('GET', '/ga/accounts'), siteList); } catch (e) { showError(lk, 'Could not load Google Analytics accounts: ' + e.message); }
     };
@@ -2017,6 +2024,12 @@
         catch (e) { showToast(e.message, 'error'); }
     };
     const clickActions = {
+        'tab': t => {
+            const g = t.dataset.group;
+            document.querySelectorAll('[data-action="tab"][data-group="' + g + '"]').forEach(b => { const on = b === t; b.classList.toggle('tab-on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });
+            document.querySelectorAll('[data-tabgroup="' + g + '"]').forEach(p => p.classList.toggle('hidden', p.dataset.tabpanel !== t.dataset.tab));
+        },
+        'panel-close': t => { const b = document.getElementById(t.dataset.target); if (b) { b.classList.add('hidden'); b.replaceChildren(); } },
         'overview-view': t => {
             overviewView.mode = t.dataset.mode === 'cards' ? 'cards' : 'table';
             try { window.localStorage.setItem('sw-overview', overviewView.mode); } catch (e) { /* ignore */ }
@@ -2249,7 +2262,7 @@
         'ga-link-save': async t => {
             const v = document.getElementById('ga-link-' + t.dataset.id).value, [acc, ...rest] = v.split('|');
             try { await apiRequest('POST', '/ga/link', { site_id: Number(t.dataset.id), account_id: v ? Number(acc) : 0, property_id: v ? rest.join('|') : '' }); showToast(v ? 'Linked. Reading now: refresh in a minute.' : 'Link removed'); } catch (e) { showToast(e.message, 'error'); }
-            loadGa(); setTimeout(loadGa, 15000);
+            loadGaLinks(); loadGa(); setTimeout(() => { loadGa(); loadGaLinks(); }, 15000);
         },
         'ga-sync': async t => { try { await apiRequest('POST', '/ga/' + encodeURIComponent(t.dataset.id) + '/sync', {}); showToast('Reading now: refresh in a minute'); } catch (e) { showToast(e.message, 'error'); } setTimeout(loadGa, 15000); },
         'gsc-rename': async t => { const cur = (t.closest('.list-item')?.querySelector('strong')?.textContent) || ''; const v = window.prompt('A name you will recognise for this Google account', cur); if (v && v.trim()) { await apiRequest('POST', '/gsc/' + encodeURIComponent(t.dataset.id) + '/rename', { label: v.trim() }); showToast('Renamed', 'success'); loadGsc(); } },

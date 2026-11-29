@@ -88,8 +88,11 @@ final class SiteSync
     {
         $body = $json === null ? '' : (string)json_encode($json, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         $t = time(); $n = bin2hex(random_bytes(12));
-        $url = rtrim((string)$site['base_url'], '/') . '/?rest_route=' . $route . ($query ? '&' . http_build_query($query) : '');
-        $headers = ['Accept: application/json', 'X-Sitewright-Signature: t=' . $t . ',n=' . $n . ',s=' . self::sign($secret, $method, $route, $t, $n, $body)];
+        // A page cache or CDN in front of a site can keep answering a GET with an old copy (seen: a status 22 hours old, so a plugin update never showed). A GET therefore carries a one-off
+        // parameter that no cache has seen, and asks not to be served from one; the plugin ignores the parameter and the signature does not cover it.
+        $bust = $method === 'GET' ? '&_sw=' . bin2hex(random_bytes(6)) : '';
+        $url = rtrim((string)$site['base_url'], '/') . '/?rest_route=' . $route . ($query ? '&' . http_build_query($query) : '') . $bust;
+        $headers = ['Accept: application/json', 'Cache-Control: no-cache, no-store', 'Pragma: no-cache', 'X-Sitewright-Signature: t=' . $t . ',n=' . $n . ',s=' . self::sign($secret, $method, $route, $t, $n, $body)];
         if ($json !== null) { $headers[] = 'Content-Type: application/json'; }
         try {
             $res = SafeHttpClient::default()->request($method, $url, ['headers' => $headers, 'body' => $body, 'follow' => false, 'max_bytes' => 4194304, 'timeout' => 25, 'accept' => 'application/json']);

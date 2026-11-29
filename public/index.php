@@ -236,10 +236,6 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                     <div id="visits-view" class="list-area"></div>
                 </div>
                 <?php if ($user && $user['role'] === 'admin'): ?>
-                <div class="card" id="ga-links-card">
-                    <h3>Google Analytics properties</h3>
-                    <div id="ga-links" class="list-area"></div>
-                </div>
                 <div class="card" id="traffic-sources-card">
                     <h3>Traffic sources</h3>
                     <div id="traffic-sources" class="list-area"></div>
@@ -248,10 +244,22 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
 
                 <div class="view" id="view-analytics"><div class="card">
                     <h3>Keyword Analytics</h3>
-                    <p class="text-muted">Keyword data comes from Google Search Console (read-only, connect below) and from anything you add or import through the API.</p>
-                    <p class="no-print"><a class="btn btn-secondary btn-sm export-link" data-export="/keywords" data-scoped="1" href="<?= $h($base) ?>/api/export/keywords">Download keywords (CSV, last 28 days)</a></p>
-                    <div id="gsc-box" class="list-area"></div>
-                    <div id="analytics-dashboard"></div>
+                    <?php if ($user && $user['role'] === 'admin'): ?>
+                    <div class="tabs no-print" role="tablist" aria-label="Analytics sections">
+                        <button type="button" class="tab tab-on" role="tab" aria-selected="true" data-action="tab" data-group="analytics" data-tab="dashboard">Dashboard</button>
+                        <button type="button" class="tab" role="tab" aria-selected="false" data-action="tab" data-group="analytics" data-tab="accounts">Google accounts and links</button>
+                    </div>
+                    <?php endif; ?>
+                    <div data-tabgroup="analytics" data-tabpanel="dashboard">
+                        <p class="text-muted">Keyword data comes from Google Search Console (read-only; connect it under <em>Google accounts and links</em>) and from anything you add or import through the API.</p>
+                        <p class="no-print"><a class="btn btn-secondary btn-sm export-link" data-export="/keywords" data-scoped="1" href="<?= $h($base) ?>/api/export/keywords">Download keywords (CSV, last 28 days)</a></p>
+                        <div id="analytics-dashboard"></div>
+                    </div>
+                    <div data-tabgroup="analytics" data-tabpanel="accounts" class="hidden">
+                        <p class="text-muted">The Google sign-ins and the service account Sitewright reads with, and which Search Console and Analytics property each site uses.</p>
+                        <div id="gsc-box" class="list-area"></div>
+                        <?php if ($user && $user['role'] === 'admin'): ?><h4>Google Analytics properties</h4><div id="ga-links" class="list-area"></div><?php endif; ?>
+                    </div>
                 </div></div>
 
                 <div class="view" id="view-content-ai"><div class="card">
@@ -400,8 +408,10 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
 
                 <div class="view" id="view-sites"><div class="card">
                     <h3>Connected sites</h3>
+                    <details class="how-to"><summary>How adding a site works</summary>
                     <p class="text-muted">Sitewright calls your WordPress site; the site never calls Sitewright, so this server can stay private. The <strong>Sitewright Agent</strong> plugin records 404s (path and referrer only: no IPs, no user agents) and enforces the redirect rules you manage here, even if Sitewright is offline.</p>
                     <ol class="text-muted"><li><a href="<?= $h($base) ?>/api/sites/plugin">Download the plugin</a> and install it (Plugins &rarr; Add New &rarr; Upload, or into <code>wp-content/mu-plugins/</code>).</li><li>Add the site below and copy the secret it shows (once) into <code>wp-config.php</code> as <code>define('SITEWRIGHT_SECRET', '…');</code> or Settings &rarr; Sitewright.</li><li>Press <em>Sync now</em>. Status turns to <em>ok</em>.</li></ol>
+                    </details>
                     <button type="button" class="btn btn-primary" data-action="toggle-form" data-target="site-create-form">Add site</button>
                     <form id="site-create-form" class="form hidden" autocomplete="off"><div class="form-row">
                         <div class="form-group"><label for="site-name">Name</label><input id="site-name" required maxlength="100"></div>
@@ -409,13 +419,15 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                         <div class="form-group"><label><input type="checkbox" id="site-wordpress" checked> This is a WordPress site and I will install the Sitewright plugin (needed for 404 collection and redirects). Untick it to only analyse and monitor the site.</label></div>
                         <button type="submit" class="btn btn-primary">Add site</button></form>
                     <div id="site-secret" class="hidden"></div>
-                    <div id="sites-list" class="list-area"></div>
-                    <div id="site-profile" class="list-area hidden"></div>
-                    <div id="discourse-panel" class="list-area hidden"></div>
-                    <div id="piwigo-panel" class="list-area hidden"></div>
-                    <div id="clarity-panel" class="list-area hidden"></div>
-                    <div id="site-import" class="list-area"></div>
-                </div></div>
+                    <div id="sites-list" class="list-area scroll-box scroll-tall"></div>
+                </div>
+                <div id="site-panels">
+                    <div id="site-profile" class="list-area site-panel hidden"></div>
+                    <div id="discourse-panel" class="list-area site-panel hidden"></div>
+                    <div id="piwigo-panel" class="list-area site-panel hidden"></div>
+                    <div id="clarity-panel" class="list-area site-panel hidden"></div>
+                    </div>
+                <div class="card"><h3>Import sites</h3><div id="site-import" class="list-area"></div></div></div>
 
                 <div class="view" id="view-certificates"><div class="card">
                     <h3>Certificates</h3>

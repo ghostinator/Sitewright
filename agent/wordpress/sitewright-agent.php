@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Sitewright Agent
  * Description: Lets a Sitewright server (which calls this site; this site never calls out) read the 404 log, push redirect rules that this plugin enforces locally, and read only the extra details the site owner approves under Settings > Sitewright.
- * Version: 1.4.0
+ * Version: 1.4.1
  * Requires PHP: 7.4
  * License: MIT
  *
@@ -22,7 +22,7 @@ if (!defined('ABSPATH')) { exit; }
 
 final class Sitewright_Agent
 {
-    const VERSION = '1.4.0';
+    const VERSION = '1.4.1';
     const MAX_SKEW = 300;          // seconds a signature stays valid
     const MAX_RULES = 5000;
     const MAX_404_ROWS = 5000;
@@ -54,6 +54,7 @@ final class Sitewright_Agent
         add_action('rest_api_init', [self::class, 'register_routes']);
         add_action('wp_footer', [self::class, 'beacon'], 99);
         add_filter('pre_set_site_transient_update_plugins', [self::class, 'inject_update']);
+        add_filter('rest_post_dispatch', [self::class, 'no_cache'], 10, 3);
         add_action('admin_menu', [self::class, 'admin_menu']);
         add_action('sitewright_cleanup', [self::class, 'cleanup']);
         if (!wp_next_scheduled('sitewright_cleanup')) { wp_schedule_event(time() + 3600, 'daily', 'sitewright_cleanup'); }
@@ -153,6 +154,13 @@ final class Sitewright_Agent
             $extra = (int)$wpdb->get_var("SELECT COUNT(*) FROM $v WHERE day = $day") - self::MAX_VISIT_PATHS;
             if ($extra > 0) { $wpdb->query("DELETE FROM $v WHERE day = $day ORDER BY views ASC LIMIT " . (int)$extra); }
         }
+    }
+
+    /** Answers under /sitewright/v1/ must never be kept by a page cache or CDN: a stale status hides an update, a stale 404 list hides what is new. */
+    public static function no_cache($result, $server, $request)
+    {
+        if ($request instanceof WP_REST_Request && strpos($request->get_route(), '/sitewright/v1/') === 0 && $result instanceof WP_REST_Response) { $result->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0'); $result->header('Pragma', 'no-cache'); }
+        return $result;
     }
 
     // ------------------------------------------------------------------ updates from GitHub (only after the owner ticks it; a normal plugin only)

@@ -58,7 +58,7 @@ $check('static-file 404 also captured', (bool)$db->fetchOne("SELECT 1 x FROM sw_
 $http("$WP/does-not-exist-1/");
 SiteSync::handleJob(['site_id' => $id]);
 $check('later hits update the same row (absolute count)', (int)$db->fetchOne("SELECT hits FROM sw_404_monitor WHERE uri = '/does-not-exist-1/'")['hits'] === 3);
-$check('cursor advanced and status ok', (int)$site()['cursor_seq'] > 0 && $site()['last_status'] === 'ok' && $site()['plugin_version'] === '1.4.0');
+$check('cursor advanced and status ok', (int)$site()['cursor_seq'] > 0 && $site()['last_status'] === 'ok' && $site()['plugin_version'] === '1.4.1');
 
 // ---- redirects pushed and enforced -------------------------------------------------------------------------------------------
 $ins = fn (string $s, string $t, string $ty) => $db->query("INSERT INTO sw_redirections (project_id, source_url, target_url, redirect_type, status) VALUES (:p, :s, :t, :ty, 'active')", ['p' => $id, 's' => $s, 't' => $t, 'ty' => $ty]);
@@ -182,6 +182,7 @@ $setVisits = function (bool $consent, bool $flag) use ($setConsent, $wpdb): void
     $wpdb->prepare("INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('sitewright_visits_on', ?, 'yes') ON DUPLICATE KEY UPDATE option_value = VALUES(option_value)")->execute([$flag ? '1' : '0']);
 };
 $setVisits(false, false);
+$cc = SafeHttpClient::default()->request('POST', "$WP/?rest_route=/sitewright/v1/hit", ['headers' => ['Content-Type: application/json'], 'body' => '{}', 'follow' => false]); $check('answers under /sitewright/v1/ tell caches not to keep them', stripos(json_encode($cc['headers']), 'no-store') !== false, json_encode($cc['headers']));
 $check('visits off: the public route answers "no content" and nothing is stored; the page carries no counting script', $hit('/hello/') === 204 && $vrows() === [] && !str_contains((string)$http("$WP/hello/")['body'], 'sitewright-visits'));
 $x = $get('/sitewright/v1/visits'); $check('visits off: the signed read route refuses with "not approved"', $x['status'] === 403 && ($x['json']['code'] ?? '') === 'sitewright_not_approved', json_encode($x));
 $setVisits(true, true);

@@ -226,6 +226,17 @@ body {
 .sub-card > h5 { margin: 0 0 8px; font-size: 15px; }
 .sub-card > :last-child { margin-bottom: 0; }
 
+/* Tabs inside a card, and the distinct panels of the Sites page */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 4px 0 16px; flex-wrap: wrap; }
+.tab { background: none; border: 0; border-bottom: 3px solid transparent; padding: 8px 14px; font: inherit; font-weight: 600; color: var(--text-light); cursor: pointer; }
+.tab:hover { color: var(--dark); }
+.tab-on { color: var(--dark); border-bottom-color: var(--primary-color); }
+.how-to { margin: 0 0 14px; } .how-to summary { cursor: pointer; font-weight: 600; }
+#site-panels { display: grid; gap: 24px; margin-bottom: 24px; }
+.site-panel { position: relative; background: white; border: 1px solid var(--border); border-left: 5px solid var(--primary-color); border-radius: 8px; padding: 20px 24px; box-shadow: 0 1px 4px rgba(0,0,0,.06); scroll-margin-top: 16px; }
+.site-panel > h4:first-of-type { margin: 0 0 12px; padding: 0 90px 10px 0; border-bottom: 1px solid var(--border); font-size: 18px; }
+.site-panel .panel-close { position: absolute; top: 14px; right: 16px; }
+
 /* Forms */
 .form {
     max-width: 600px;

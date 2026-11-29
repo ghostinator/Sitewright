@@ -178,7 +178,7 @@ function fakeWeb(array $pages, array $dns = [], array $cfg = []): void
     $resolver = static fn (string $h): array => $dns[$h] ?? ['93.184.216.34'];
     $transport = static function (array $r) use ($pages): array {
         $GLOBALS['__calls'][] = $r;
-        $p = $pages[$r['url']] ?? [404, [], 'not found'];
+        $p = $pages[preg_replace('/&_sw=[a-f0-9]+/', '', $r['url'])] ?? [404, [], 'not found'];   // the one-off cache-busting parameter of a site call is not part of what a test names
         if ($p instanceof Throwable) { throw $p; }
         if (is_callable($p)) { $p = $p($r); }
         return ['status' => $p[0], 'headers' => $p[1], 'body' => $p[2]];
