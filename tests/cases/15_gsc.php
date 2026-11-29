@@ -22,9 +22,9 @@ test('gsc: not configured => refuses to start (needs client id/secret, redirect 
     ok(!Gsc::configured()); throws(GscException::class, function () use (&$s) { Gsc::authUrl($s); });
     Config::set('google', $googleCfg); ok(Gsc::configured());
 });
-test('gsc: auth URL is read-only scope, offline, PKCE S256, with a session-bound random state', function () use ($b64u) {
+test('gsc: auth URL asks read-only scopes (Search Console, Analytics) and who the account is, offline, PKCE S256, with a session-bound random state', function () use ($b64u) {
     $s = []; $url = Gsc::authUrl($s); parse_str((string)parse_url($url, PHP_URL_QUERY), $q);
-    eq(parse_url($url, PHP_URL_HOST), 'accounts.google.com'); eq($q['scope'], 'https://www.googleapis.com/auth/webmasters.readonly');
+    eq(parse_url($url, PHP_URL_HOST), 'accounts.google.com'); eq($q['scope'], 'https://www.googleapis.com/auth/webmasters.readonly https://www.googleapis.com/auth/analytics.readonly openid email');
     eq($q['response_type'], 'code'); eq($q['access_type'], 'offline'); eq($q['code_challenge_method'], 'S256'); eq($q['redirect_uri'], 'https://sitewright.example/api/gsc/callback');
     eq($q['state'], $s['gsc_oauth']['state']); eq($q['code_challenge'], $b64u(hash('sha256', $s['gsc_oauth']['verifier'], true)));
     ok(strlen($q['state']) >= 30 && strlen($s['gsc_oauth']['verifier']) >= 43);

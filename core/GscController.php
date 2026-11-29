@@ -35,7 +35,8 @@ final class GscController
 
     public function connect(array $params): never
     {
-        try { $url = Gsc::authUrl($_SESSION); } catch (GscException $e) { Response::error($e->getMessage(), 409); }
+        $up = (int)(Request::json()['account_id'] ?? 0);   // set when an existing account is adding a permission
+        try { $url = Gsc::authUrl($_SESSION, $up); } catch (GscException $e) { Response::error($e->getMessage(), 409); }
         Response::success('Redirect to Google', ['url' => $url]);
     }
 

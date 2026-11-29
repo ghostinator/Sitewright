@@ -873,9 +873,9 @@
         if (!accounts.length) nodes.push(muted('No Google account connected yet. Each Google account you add shows all the Search Console properties it can see below.'));
         for (const a of accounts) {
             const bad = a.error || a.status === 'reauth';
-            nodes.push(listItem([el('strong', { text: a.label }), ' ', el('span', { class: 'badge' + (bad ? ' badge-bad' : ' badge-ok'), text: bad ? 'needs sign-in again' : (a.properties || []).length + ' propert' + ((a.properties || []).length === 1 ? 'y' : 'ies') + ' visible' }),
+            nodes.push(listItem([el('strong', { text: a.label }), ' ', el('span', { class: 'badge' + (bad ? ' badge-bad' : ' badge-ok'), text: bad ? 'needs sign-in again' : (a.properties || []).length + ' propert' + ((a.properties || []).length === 1 ? 'y' : 'ies') + ' visible' }), ' ', el('span', { class: 'badge' + (a.analytics ? ' badge-ok' : ''), text: a.analytics ? 'Analytics allowed' : 'Analytics not allowed yet' }),
                 a.error ? el('div', { class: 'alert alert-error', text: a.error }) : null,
-                a.same_as ? el('div', { class: 'alert alert-warn', text: 'This sees exactly the same properties as "' + a.same_as + '", so it is probably the same Google account added twice. Remove one of them, then add the other account (Google will ask which account to use).' }) : null], [smallButton('Remove account', 'gsc-disconnect', a.id, 'btn-danger')]));
+                a.same_as ? el('div', { class: 'alert alert-warn', text: 'This sees exactly the same properties as "' + a.same_as + '", so it is probably the same Google account added twice. Remove one of them, then add the other account (Google will ask which account to use).' }) : null], [].concat(a.analytics || !state.configured ? [] : [smallButton('Allow Google Analytics', 'gsc-connect', a.id)], [smallButton('Remove account', 'gsc-disconnect', a.id, 'btn-danger')])));
         }
         if (state.configured) nodes.push(el('p', {}, smallButton(accounts.length ? 'Add another Google account' : 'Connect Google Search Console', 'gsc-connect', 0, 'btn-primary'),
             accounts.length ? el('small', { class: 'text-muted', text: ' A property you cannot see here belongs to a different Google account: add that account.' }) : null));
@@ -1985,7 +1985,7 @@
         },
         'delete-audit': async t => { if (confirm('Delete this audit and its results?')) { await apiRequest('DELETE', '/site-audits/' + encodeURIComponent(t.dataset.id)); showToast('Audit deleted');  viewedAudit = null; setContent(document.getElementById('audit-report'), null); loadSiteAudits(); } },
         'delete-site': async t => { if (confirm('Remove this site from Sitewright? Its rules and 404 entries are kept.')) { await apiRequest('DELETE', '/sites/' + encodeURIComponent(t.dataset.id)); showToast('Site removed'); loadSites(); loadSiteOptions(); } },
-        'gsc-connect': async () => { const d = await apiRequest('POST', '/gsc/connect', {}); window.location.assign(d.url); },
+        'gsc-connect': async t => { const id = Number(t.dataset.id) || 0; const d = await apiRequest('POST', '/gsc/connect', id ? { account_id: id } : {}); window.location.assign(d.url); },
         'gsc-link-save': async t => {
             const v = document.getElementById('gsc-link-' + t.dataset.id).value, [acc, ...rest] = v.split('|');
             try { await apiRequest('POST', '/gsc/link', { site_id: Number(t.dataset.id), account_id: v ? Number(acc) : 0, property_url: v ? rest.join('|') : '' }); showToast(v ? 'Linked. Importing now: refresh in a minute.' : 'Link removed'); } catch (e) { showToast(e.message, 'error'); }
@@ -2027,7 +2027,7 @@
     });
 
     const gscResult = new URLSearchParams(window.location.search).get('gsc');
-    if (gscResult) { showToast(gscResult === 'connected' ? 'Google Search Console connected. Choose a property next.' : 'Could not connect Google Search Console. Try again.', gscResult === 'connected' ? 'success' : 'error'); history.replaceState({}, '', window.location.pathname); }
+    if (gscResult) { showToast(gscResult === 'connected' ? 'Google account saved. Choose a property next.' : 'Could not connect Google Search Console. Try again.', gscResult === 'connected' ? 'success' : 'error'); history.replaceState({}, '', window.location.pathname); }
     loadSiteOptions();
     window.addEventListener('popstate', () => switchView(viewFromLocation(), false));
     switchView(viewFromLocation(), false);

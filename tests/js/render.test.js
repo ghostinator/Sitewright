@@ -1076,3 +1076,10 @@ test('image changes: what changed on the site is listed with Undo only while it 
   box.replaceChildren(); SW.renderMediaChanges(box, { changes: [] }); assert.equal(box.textContent, '');
   for (const p of PAYLOADS) { box.replaceChildren(); SW.renderMediaChanges(box, { changes: [{ id: 1, image_url: p, old_alt: p, new_alt: p, old_title: p, new_title: p, applied_at: p, undone_at: null }] }); assertInert(box, p, 'media changes'); assert.ok(box.textContent.includes(p)); }
 });
+
+test('google accounts: each says whether Analytics is allowed; one that is not has an "Allow Google Analytics" button naming the account; one that is does not', () => {
+  const { SW, box } = load();
+  SW.renderGsc(box, { configured: true, redirect_uri: 'x', accounts: [{ id: 1, label: 'A', status: 'ok', error: null, analytics: false, properties: [] }, { id: 2, label: 'B', status: 'ok', error: null, analytics: true, properties: [] }], links: [] }, []);
+  assert.match(box.textContent, /Analytics not allowed yet/); assert.match(box.textContent, /Analytics allowed/);
+  const b = [...box.querySelectorAll('[data-action="gsc-connect"]')].filter(x => /Allow Google Analytics/.test(x.textContent)); assert.equal(b.length, 1); assert.equal(b[0].dataset.id, '1');
+});

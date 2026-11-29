@@ -15,6 +15,7 @@ final class Gsc
     private const REVOKE = 'https://oauth2.googleapis.com/revoke';
     private const API = 'https://www.googleapis.com/webmasters/v3';
     public const SCOPE = 'https://www.googleapis.com/auth/webmasters.readonly';
+    public const SCOPE_GA = 'https://www.googleapis.com/auth/analytics.readonly';
     private const MAX_ROWS = 100000;
 
     public static function configured(): bool
@@ -29,15 +30,15 @@ final class Gsc
     }
 
     /** Start the flow. $session is $_SESSION (by reference) so the pending state is bound to this browser session. */
-    public static function authUrl(array &$session): string
+    public static function authUrl(array &$session, int $upgradeAccount = 0): string
     {
         if (!self::configured()) { throw new GscException('Google Search Console is not configured (client id/secret, redirect URI and app_key are required)'); }
         $state = self::b64url(random_bytes(24));
         $verifier = self::b64url(random_bytes(48));
-        $session['gsc_oauth'] = ['state' => $state, 'verifier' => $verifier, 'until' => time() + 600];
+        $session['gsc_oauth'] = ['state' => $state, 'verifier' => $verifier, 'until' => time() + 600, 'upgrade' => max(0, $upgradeAccount)];   // upgrade: the account whose "allow Analytics" button started this
         $g = (array)Config::get('google');
         return self::AUTH . '?' . http_build_query([
-            'client_id' => $g['client_id'], 'redirect_uri' => $g['redirect_uri'], 'response_type' => 'code', 'scope' => self::SCOPE,
+            'client_id' => $g['client_id'], 'redirect_uri' => $g['redirect_uri'], 'response_type' => 'code', 'scope' => self::SCOPE . ' ' . self::SCOPE_GA . ' openid email',   // openid/email only so Google says which account this is; Analytics may be un-ticked on the consent screen
             'access_type' => 'offline', 'prompt' => 'select_account consent',   // always offer the account chooser: with several Google accounts, the browser's current one must not be reused by mistake
              'include_granted_scopes' => 'false', 'state' => $state,
             'code_challenge' => self::b64url(hash('sha256', $verifier, true)), 'code_challenge_method' => 'S256',
@@ -64,12 +65,41 @@ final class Gsc
         $refresh = $tok['refresh_token'] ?? null;
         if (!is_string($refresh) || $refresh === '') { throw new GscException('Google did not return a refresh token. Remove Sitewright under your Google account\'s third-party access and connect again.'); }
         if (!str_contains((string)($tok['scope'] ?? self::SCOPE), 'webmasters')) { throw new GscException('The Search Console permission was not granted.'); }
-        $db = Database::getInstance();
-        $n = (int)$db->fetchOne('SELECT COUNT(*) n FROM `' . $db->t('gsc_connections') . '` WHERE account_id IS NULL')['n'] + 1;
-        $id = (int)$db->insert('gsc_connections', ['user_id' => $userId, 'refresh_token_enc' => 'pending', 'label' => 'Google account ' . $n]);
+        $db = Database::getInstance(); $t = $db->t('gsc_connections');
+        $scopes = mb_substr((string)($tok['scope'] ?? self::SCOPE), 0, 400); $sub = self::subOf($tok);
+        // the same Google account signing in again (to add a permission) updates its row in place: same id, so its links and its history stay
+        $target = $sub !== '' ? (int)($db->fetchOne("SELECT id FROM `$t` WHERE account_id IS NULL AND google_sub = :s", ['s' => $sub])['id'] ?? 0) : 0;
+        $up = (int)($pending['upgrade'] ?? 0);
+        if ($target === 0 && $sub !== '' && $up > 0) {   // an account added before the sub was recorded: bind only when the new sign-in sees exactly what the old one saw
+            $old = $db->fetchOne("SELECT id, google_sub FROM `$t` WHERE id = :i AND account_id IS NULL", ['i' => $up]);
+            if ($old && (string)($old['google_sub'] ?? '') === '') {
+                try {
+                    $now = self::propertyUrls((string)$tok['access_token']); $was = array_column(self::properties($up), 'site_url'); sort($now); sort($was);
+                    if ($now && $now === $was) { $target = $up; }
+                } catch (GscException) { /* cannot compare: it becomes a new account below */ }
+            }
+        }
+        if ($target > 0) {
+            $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt($refresh, 'gsc:' . $target), 'google_sub' => $sub, 'scopes' => $scopes, 'last_status' => 'new', 'last_error' => null], ['id' => $target]);
+            foreach ($db->fetchAll("SELECT id FROM `$t` WHERE account_id = :a", ['a' => $target]) as $l) { $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt($refresh, 'gsc:' . $l['id'])], ['id' => (int)$l['id']]); }   // its links use the newest sign-in too
+            Audit::log('gsc_account_updated', $userId, '', 'account ' . $target);
+            return $target;
+        }
+        $n = (int)$db->fetchOne("SELECT COUNT(*) n FROM `$t` WHERE account_id IS NULL")['n'] + 1;
+        $id = (int)$db->insert('gsc_connections', ['user_id' => $userId, 'refresh_token_enc' => 'pending', 'label' => 'Google account ' . $n, 'google_sub' => $sub !== '' ? $sub : null, 'scopes' => $scopes]);
         $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt($refresh, 'gsc:' . $id)], ['id' => $id]);
         Audit::log('gsc_connected', $userId);
         return $id;
+    }
+
+    /** The Google account id from the id_token the token endpoint just returned over TLS (not a signature check: nothing here trusts it for access, only to tell accounts apart). */
+    private static function subOf(array $tok): string
+    {
+        $p = explode('.', (string)($tok['id_token'] ?? ''));
+        if (count($p) !== 3) { return ''; }
+        $j = json_decode((string)base64_decode(strtr($p[1], '-_', '+/')), true);
+        $s = is_array($j) ? (string)($j['sub'] ?? '') : '';
+        return preg_match('/^\d{1,40}$/D', $s) === 1 ? $s : '';
     }
 
     /** @return array<string,mixed> @throws GscException */
@@ -121,8 +151,19 @@ final class Gsc
     /** @return array<int,array{site_url:string,permission:string}> @throws GscException */
     public static function properties(int $connId): array
     {
-        $conn = self::connection($connId);
-        $j = self::api('GET', self::API . '/sites', self::accessToken($conn));
+        return self::propertiesWith(self::accessToken(self::connection($connId)));
+    }
+
+    /** @return list<string> */
+    private static function propertyUrls(string $accessToken): array
+    {
+        return array_column(self::propertiesWith($accessToken), 'site_url');
+    }
+
+    /** @return array<int,array{site_url:string,permission:string}> @throws GscException */
+    private static function propertiesWith(string $accessToken): array
+    {
+        $j = self::api('GET', self::API . '/sites', $accessToken);
         $out = [];
         foreach ((array)($j['siteEntry'] ?? []) as $e) {
             if (is_array($e) && is_string($e['siteUrl'] ?? null) && ($e['permissionLevel'] ?? '') !== 'siteUnverifiedUser') { $out[] = ['site_url' => $e['siteUrl'], 'permission' => (string)($e['permissionLevel'] ?? '')]; }
@@ -152,8 +193,8 @@ final class Gsc
     public static function accounts(): array
     {
         $db = Database::getInstance(); $out = [];
-        foreach ($db->fetchAll('SELECT id, label, created_at, last_status FROM `' . $db->t('gsc_connections') . '` WHERE account_id IS NULL ORDER BY id') as $a) {
-            $row = ['id' => (int)$a['id'], 'label' => $a['label'] !== '' ? (string)$a['label'] : 'Google account ' . $a['id'], 'created_at' => (string)$a['created_at'], 'status' => (string)$a['last_status'], 'error' => null, 'properties' => []];
+        foreach ($db->fetchAll('SELECT id, label, created_at, last_status, scopes FROM `' . $db->t('gsc_connections') . '` WHERE account_id IS NULL ORDER BY id') as $a) {
+            $row = ['id' => (int)$a['id'], 'analytics' => str_contains((string)$a['scopes'], 'analytics.readonly'), 'label' => $a['label'] !== '' ? (string)$a['label'] : 'Google account ' . $a['id'], 'created_at' => (string)$a['created_at'], 'status' => (string)$a['last_status'], 'error' => null, 'properties' => []];
             try { $row['properties'] = self::properties((int)$a['id']); } catch (GscException $e) { $row['error'] = mb_substr($e->getMessage(), 0, 200); }
             // two sign-ins that see exactly the same properties are almost certainly the same Google account added twice
             $sig = $row['properties'] ? implode('|', array_column($row['properties'], 'site_url')) : '';
