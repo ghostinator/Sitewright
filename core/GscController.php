@@ -47,6 +47,13 @@ final class GscController
         Response::success('Merged');
     }
 
+    /** Add a Google service account from its key file (the text of the JSON). The key is checked with Google, kept encrypted, and never shown again. */
+    public function addService(array $params): never
+    {
+        try { $id = Gsc::addServiceAccount((string)(Request::json()['key'] ?? ''), (int)(Auth::user()['id'] ?? 0) ?: null); } catch (GscException $e) { Response::error($e->getMessage(), 400); }
+        Response::success('Service account saved', ['id' => $id]);
+    }
+
     public function connect(array $params): never
     {
         $up = (int)(Request::json()['account_id'] ?? 0);   // set when an existing account is adding a permission

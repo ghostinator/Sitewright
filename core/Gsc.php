@@ -123,6 +123,7 @@ final class Gsc
         if ($dupId === $intoId) { throw new GscException('Choose two different accounts.'); }
         $db = Database::getInstance(); $dup = self::connection($dupId); $into = self::connection($intoId);
         if ($dup['account_id'] !== null || $into['account_id'] !== null) { throw new GscException('That is not a Google account.'); }
+        if (self::isService($dup) || self::isService($into)) { throw new GscException('A service account cannot be merged with a signed-in Google account.'); }
         $a = array_column(self::properties($dupId), 'site_url'); $b = array_column(self::properties($intoId), 'site_url'); sort($a); sort($b);
         if (!$a || $a !== $b) { throw new GscException('These two do not see exactly the same properties, so they are not provably the same Google account.'); }
         $takeDup = str_contains((string)$dup['scopes'], 'analytics.readonly') || !str_contains((string)$into['scopes'], 'analytics.readonly');
@@ -177,6 +178,44 @@ final class Gsc
         return $db->fetchOne('SELECT * FROM `' . $db->t('gsc_connections') . '` WHERE id = :i', ['i' => $id]) ?? throw new GscException('Connection not found');
     }
 
+    /** A service account row: marked by a google_sub that no person's can be. */
+    private static function isService(array $row): bool { return str_starts_with((string)($row['google_sub'] ?? ''), 'sa:'); }
+
+    /**
+     * Add a Google service account (a robot identity with its own key file): no consent screen, no expiry. The owner adds its email as a user of each Search Console property and
+     * Analytics property. Checked before it is kept: it must be a real key, and Google must accept it. Adding the same one again replaces its key. @throws GscException
+     */
+    public static function addServiceAccount(string $keyJson, ?int $userId = null): int
+    {
+        $k = strlen($keyJson) <= 8192 ? json_decode($keyJson, true) : null;
+        $email = is_array($k) ? (string)($k['client_email'] ?? '') : '';
+        if (!is_array($k) || ($k['type'] ?? '') !== 'service_account' || filter_var($email, FILTER_VALIDATE_EMAIL) === false || !is_string($k['private_key'] ?? null) || @openssl_pkey_get_private($k['private_key']) === false) {
+            throw new GscException('That is not a Google service account key file (the JSON downloaded from Google Cloud, Service accounts, Keys).');
+        }
+        $clean = (string)json_encode(['type' => 'service_account', 'client_email' => $email, 'private_key' => $k['private_key']]);   // only what is needed
+        try { self::propertiesWith(self::serviceToken(['client_email' => $email, 'private_key' => $k['private_key']])); }   // Google must accept the key before anything is kept
+        catch (GscException $e) { throw new GscException($e->getMessage() === 'invalid_grant' ? 'Google did not accept that key (is it disabled or deleted in Google Cloud?).' : $e->getMessage()); }
+        $db = Database::getInstance(); $t = $db->t('gsc_connections'); $sub = 'sa:' . substr(sha1(strtolower($email)), 0, 24);
+        $old = $db->fetchOne("SELECT id FROM `$t` WHERE account_id IS NULL AND google_sub = :s", ['s' => $sub]);
+        $id = $old ? (int)$old['id'] : (int)$db->insert('gsc_connections', ['user_id' => $userId ?? 1, 'refresh_token_enc' => 'pending', 'label' => 'Service account', 'google_sub' => $sub, 'scopes' => self::SCOPE . ' ' . self::SCOPE_GA, 'email' => mb_substr($email, 0, 190)]);
+        $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt($clean, 'gsc:' . $id), 'last_status' => 'new', 'last_error' => null], ['id' => $id]);
+        foreach ($db->fetchAll("SELECT id FROM `$t` WHERE account_id = :a", ['a' => $id]) as $l) { $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt($clean, 'gsc:' . $l['id']), 'last_status' => 'new', 'last_error' => null], ['id' => (int)$l['id']]); }
+        self::clearReauth($id);
+        Audit::log($old ? 'gsc_service_replaced' : 'gsc_service_added', $userId, '', 'account ' . $id);
+        return $id;
+    }
+
+    /** The access token a service account key earns: a signed request (RS256) that Google exchanges for a token. @throws GscException */
+    private static function serviceToken(array $key): string
+    {
+        $b64 = static fn (string $x): string => rtrim(strtr(base64_encode($x), '+/', '-_'), '=');
+        $now = time();
+        $in = $b64((string)json_encode(['alg' => 'RS256', 'typ' => 'JWT'])) . '.' . $b64((string)json_encode(['iss' => $key['client_email'], 'scope' => self::SCOPE . ' ' . self::SCOPE_GA, 'aud' => self::TOKEN, 'iat' => $now, 'exp' => $now + 3000]));
+        $pk = @openssl_pkey_get_private((string)$key['private_key']);
+        if ($pk === false || !openssl_sign($in, $sig, $pk, OPENSSL_ALGO_SHA256)) { throw new GscException('The stored service account key cannot be used; add it again.'); }
+        return (string)self::tokenRequest(['grant_type' => 'urn:ietf:params:oauth:grant-type:jwt-bearer', 'assertion' => $in . '.' . $b64($sig)])['access_token'];
+    }
+
     public const REAUTH = 'Google access was revoked or expired; connect again.';
 
     /** One Google grant is shared by a sign-in and all its site links, so when Google refuses it they all need signing in again: mark them, and tell the owner once, by name. */
@@ -192,10 +231,14 @@ final class Gsc
 
     private static function reauthAlert(int $root): void
     {
-        $db = Database::getInstance(); $r = $db->fetchOne('SELECT label, email FROM `' . $db->t('gsc_connections') . '` WHERE id = :i AND account_id IS NULL', ['i' => $root]);
+        $db = Database::getInstance(); $r = $db->fetchOne('SELECT label, email, google_sub FROM `' . $db->t('gsc_connections') . '` WHERE id = :i AND account_id IS NULL', ['i' => $root]);
         if (!$r) { return; }
         $sites = (int)$db->fetchOne('SELECT COUNT(DISTINCT site_id) n FROM (SELECT site_id FROM `' . $db->t('gsc_connections') . '` WHERE account_id = :a AND site_id > 0 UNION SELECT site_id FROM `' . $db->t('ga_links') . '` WHERE account_id = :b) x', ['a' => $root, 'b' => $root])['n'];
         $who = ($r['label'] !== '' ? $r['label'] : 'Google account ' . $root) . ($r['email'] !== '' ? ' (' . $r['email'] . ')' : '');
+        if (self::isService($r)) {
+            Alerts::notify('gsc_sync_failed', "The service account \"$who\" was refused by Google (its key may have been disabled or deleted), so Search Console and Analytics for $sites site(s) are no longer updating. In Google Cloud create a new key for it, then in Sitewright open Search Console and add the service account again.", 'warning', 'greauth' . $root);
+            return;
+        }
         Alerts::notify('gsc_sync_failed', "The Google sign-in \"$who\" has stopped working (Google says access was revoked or expired), so Search Console and Analytics for $sites site(s) are no longer updating. In Sitewright, open Search Console and press Allow again on that account.", 'warning', 'greauth' . $root);
     }
 
@@ -211,8 +254,10 @@ final class Gsc
     {
         $g = (array)Config::get('google');
         try {
+            $secret = Crypto::decrypt((string)$conn['refresh_token_enc'], 'gsc:' . $conn['id']);
+            if (str_starts_with($secret, '{')) { $key = json_decode($secret, true); return self::serviceToken(is_array($key) && isset($key['client_email'], $key['private_key']) ? $key : throw new GscException('The stored service account key cannot be used; add it again.')); }
             $t = self::tokenRequest([
-                'grant_type' => 'refresh_token', 'refresh_token' => Crypto::decrypt((string)$conn['refresh_token_enc'], 'gsc:' . $conn['id']),
+                'grant_type' => 'refresh_token', 'refresh_token' => $secret,
                 'client_id' => $g['client_id'], 'client_secret' => $g['client_secret'],
             ]);
         } catch (GscException $e) {
@@ -278,13 +323,13 @@ final class Gsc
     public static function accounts(bool $withProperties = true): array
     {
         $db = Database::getInstance(); $out = [];
-        foreach ($db->fetchAll('SELECT id, label, email, created_at, last_status, scopes FROM `' . $db->t('gsc_connections') . '` WHERE account_id IS NULL ORDER BY id') as $a) {
-            $row = ['id' => (int)$a['id'], 'analytics' => str_contains((string)$a['scopes'], 'analytics.readonly'), 'email' => (string)$a['email'] !== '' ? (string)$a['email'] : (str_contains((string)$a['scopes'], 'userinfo.email') ? self::learnEmail((int)$a['id']) : ''), 'label' => $a['label'] !== '' ? (string)$a['label'] : 'Google account ' . $a['id'], 'created_at' => (string)$a['created_at'], 'status' => (string)$a['last_status'], 'error' => null, 'properties' => []];
+        foreach ($db->fetchAll('SELECT id, label, email, created_at, last_status, scopes, google_sub FROM `' . $db->t('gsc_connections') . '` WHERE account_id IS NULL ORDER BY id') as $a) {
+            $svc = self::isService($a); $row = ['id' => (int)$a['id'], 'service' => $svc, 'analytics' => str_contains((string)$a['scopes'], 'analytics.readonly'), 'email' => (string)$a['email'] !== '' ? (string)$a['email'] : (!$svc && str_contains((string)$a['scopes'], 'userinfo.email') ? self::learnEmail((int)$a['id']) : ''), 'label' => $a['label'] !== '' ? (string)$a['label'] : 'Google account ' . $a['id'], 'created_at' => (string)$a['created_at'], 'status' => (string)$a['last_status'], 'error' => null, 'properties' => []];
             if (!$withProperties) { $out[] = $row; continue; }
             try { $row['properties'] = self::properties((int)$a['id']); } catch (GscException $e) { $row['error'] = mb_substr($e->getMessage(), 0, 200); }
             // two sign-ins that see exactly the same properties are almost certainly the same Google account added twice
             $sig = $row['properties'] ? implode('|', array_column($row['properties'], 'site_url')) : '';
-            if ($sig !== '') { $sig = md5(implode('|', (function (array $u): array { sort($u); return $u; })(array_column($row['properties'], 'site_url')))); foreach ($out as $o) { if (($o['_sig'] ?? '') === $sig) { $row['same_as'] = $o['label']; $row['same_as_id'] = $o['id']; break; } } }
+            if ($sig !== '' && !$svc) { $sig = md5(implode('|', (function (array $u): array { sort($u); return $u; })(array_column($row['properties'], 'site_url')))); foreach ($out as $o) { if (($o['_sig'] ?? '') === $sig) { $row['same_as'] = $o['label']; $row['same_as_id'] = $o['id']; break; } } }
             $row['_sig'] = $sig;
             $out[] = $row;
         }
@@ -348,6 +393,7 @@ final class Gsc
             foreach ($db->fetchAll('SELECT site_id FROM `' . $db->t('ga_links') . '` WHERE account_id = :a', ['a' => $connId]) as $g) { foreach (['ga_links', 'ga_daily', 'ga_rows'] as $t) { $db->delete($t, ['site_id' => (int)$g['site_id']]); } }
             $db->delete('gsc_connections', ['account_id' => $connId]);
         }
+        if (self::isService($conn)) { Database::getInstance()->delete('gsc_connections', ['id' => $connId]); Audit::log('gsc_disconnected'); return; }   // its key is not a token: nothing to revoke, and it must never be sent anywhere but Google's token address
         try {   // best effort: tell Google to forget the grant
             SafeHttpClient::default()->request('POST', self::REVOKE, ['headers' => ['Content-Type: application/x-www-form-urlencoded'], 'body' => http_build_query(['token' => Crypto::decrypt((string)$conn['refresh_token_enc'], 'gsc:' . $connId)]), 'follow' => false, 'max_bytes' => 4096, 'timeout' => 10]);
         } catch (\Throwable) {

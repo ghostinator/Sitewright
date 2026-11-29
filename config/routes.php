@@ -97,6 +97,7 @@ return [
     ['GET',    '/api/gsc',                      $C . 'GscController@status',      ['role' => 'admin']],
     ['GET',    '/api/gsc/accounts',             $C . 'GscController@accounts',    ['role' => 'admin']],
     ['POST',   '/api/gsc/link',                 $C . 'GscController@link',        ['role' => 'admin', 'limit' => 'media']],
+    ['POST',   '/api/gsc/service-account',      $C . 'GscController@addService',  ['role' => 'admin']],
     ['POST',   '/api/gsc/connect',              $C . 'GscController@connect',     ['role' => 'admin']],
     ['GET',    '/api/gsc/callback',             $C . 'GscController@callback',    ['role' => 'admin']],
     ['GET',    '/api/gsc/{id}/properties',      $C . 'GscController@properties',  ['role' => 'admin']],

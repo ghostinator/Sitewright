@@ -1122,3 +1122,13 @@ test('google analytics links: a row per site with every readable property groupe
   box.replaceChildren(); SW.renderGaLinks(box, { accounts: [], missing: [{ id: 2, label: 'Old' }], links: [] }, [{ id: 5, name: 'School' }]); assert.match(box.textContent, /No Google account has allowed Google Analytics yet/); assert.equal(box.querySelector('select'), null);
   box.replaceChildren(); SW.renderGaLinks(box, { accounts: [{ id: 1, label: 'Main', email: '', error: 'Google Analytics Admin API is not switched on', properties: [] }], missing: [], links: [] }, [{ id: 5, name: 'School' }]); assert.match(box.querySelector('.alert-error').textContent, /Admin API is not switched on/);
 });
+
+test('service accounts: a button to add one is always there (even before a Google sign-in is set up); an added one is named as a service account and offers no Allow Analytics / Merge', () => {
+  const { SW, box } = load();
+  SW.renderGsc(box, { configured: false, redirect_uri: 'x', accounts: [], links: [] }, []);
+  assert.equal(box.querySelectorAll('[data-action="gsc-service"]').length, 1);
+  box.replaceChildren();
+  SW.renderGsc(box, { configured: true, redirect_uri: 'x', accounts: [{ id: 3, label: 'Service account', email: 'robot@example.iam.gserviceaccount.com', service: true, status: 'ok', error: null, analytics: true, properties: [{ site_url: 's', permission: 'o' }] }], links: [] }, []);
+  assert.match(box.textContent, /service account robot@example\.iam\.gserviceaccount\.com/);
+  assert.equal(box.querySelectorAll('[data-action="gsc-merge"]').length, 0); assert.equal([...box.querySelectorAll('[data-action="gsc-connect"]')].filter(x => /Allow Google Analytics/.test(x.textContent)).length, 0);
+});
