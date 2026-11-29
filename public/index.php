@@ -220,7 +220,16 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                     <p class="text-muted">How many people reach each site, as counted by Cloudflare at its edge, so ad blockers cannot hide them. These are estimates, they include bots, and numbers from different sources are shown side by side and never added together. Sitewright keeps its own daily copy, because Cloudflare keeps only about a month.</p>
                     <div id="traffic-view" class="list-area"></div>
                 </div>
+                <div class="card" id="ga-card">
+                    <h3>Google Analytics</h3>
+                    <p class="text-muted">The same sites as Google Analytics counts them. Google's tag runs in the browser, so ad blockers hide some visitors from it: expect lower numbers than Cloudflare's, and treat the two as two views, not one total.</p>
+                    <div id="ga-view" class="list-area"></div>
+                </div>
                 <?php if ($user && $user['role'] === 'admin'): ?>
+                <div class="card" id="ga-links-card">
+                    <h3>Google Analytics properties</h3>
+                    <div id="ga-links" class="list-area"></div>
+                </div>
                 <div class="card" id="traffic-sources-card">
                     <h3>Traffic sources</h3>
                     <div id="traffic-sources" class="list-area"></div>

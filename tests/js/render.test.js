@@ -52,6 +52,8 @@ for (const p of PAYLOADS) {
       locations: () => SW.renderLocations(box, [{ id: 1, name: p, address: p, city: p, state: p, postal_code: p, country: p, latitude: p, longitude: p }]),
       users: () => SW.renderUsers(box, [{ id: 1, username: p, email: p, role: 'viewer', disabled: true, mfa: true, created_at: p }, { id: 2, username: 'me', email: 'me@example.test', role: 'admin', disabled: false, mfa: false, created_at: 'x' }], 2),
       sites: () => SW.renderSites(box, [{ id: 1, name: p, base_url: p, last_status: p, last_sync_at: p, plugin_version: p, last_error: p }]),
+      ga: () => SW.renderGa(box, { linked: true, property: p, property_id: p, time_zone: p, status: 'error', error: p, last_sync_at: p, totals: { sessions: 5, users: 4, views: 9, engaged: 3 }, last7: { sessions: 5, views: 9 }, prev7: null, days: [], pages: [[p, 1, 2, 3]], channels: [[p, 1, 2, 3]] }, true, 5),   // no days: the chart is an svg, which this shared check bans
+      galinks: () => SW.renderGaLinks(box, { accounts: [{ id: 1, label: p, email: p, error: p, properties: [{ id: p, name: p, account: p }] }], missing: [{ id: 2, label: p }], links: [{ site_id: 5, account_id: 1, property_id: p, last_status: p, last_sync_at: p, last_error: p }] }, [{ id: 5, name: p, base_url: p }]),
       gsc: () => SW.renderGsc(box, { configured: true, redirect_uri: p, accounts: [{ id: 1, label: p, status: p, error: p, properties: [{ site_url: p, permission: p }] }], links: [{ connection_id: 2, site_id: 5, account_id: 1, property_url: p, last_sync_at: p, last_status: p, last_error: p, rows_synced: 5 }] }, [{ id: 5, name: p, base_url: p }]),
       audit: () => SW.renderAudit(box, [{ id: 1, created_at: p, username: p, action: p, ip: p, detail: p }]),
       sitemap: () => SW.renderSitemapResult(box, { fetched: p, total_found: p, added: p, stopped_early: true, max_pages: p }, '/api/sitemap/generate-xml'),
@@ -1090,4 +1092,33 @@ test('google accounts: the email is shown (or says it is unknown); every account
   assert.match(box.textContent, /\(a@example\.com\)/); assert.match(box.textContent, /email not known/);
   assert.equal(box.querySelectorAll('[data-action="gsc-rename"]').length, 2);
   const m = box.querySelectorAll('[data-action="gsc-merge"]'); assert.equal(m.length, 1); assert.equal(m[0].dataset.id, '2'); assert.equal(m[0].dataset.into, '1'); assert.match(box.textContent, /Do not use Remove here/);
+});
+
+test('google analytics: all sites compare this week with the one before (a dash when there is nothing to compare); one site shows sessions, page views, the 28-day people figure with its caveat, pages, channels and the time zone; unlinked and empty states say what to do', () => {
+  const { SW, box } = load();
+  SW.renderGa(box, { sites: [{ id: 1, name: 'Linked', linked: true, status: 'ok', last_sync_at: '2026-11-29 04:00:00', last7: { sessions: 120, views: 300 }, prev7: { sessions: 100, views: 300 } }, { id: 2, name: 'Young', linked: true, status: 'ok', last_sync_at: null, last7: { sessions: 3, views: 4 }, prev7: null }, { id: 3, name: 'Bad', linked: true, status: 'error', last_sync_at: null, last7: null, prev7: null }, { id: 4, name: 'None', linked: false }] }, true, 0);
+  const rows = [...box.querySelectorAll('tbody tr')].map(r => r.textContent);
+  assert.match(rows[0], /Linked120\+20%300no change2026-11-29/); assert.match(rows[1], /Young3no comparison yet4no comparison yetwaiting for the first read/); assert.match(rows[2], /could not read/); assert.match(rows[3], /Not linked to a Google Analytics property/);
+  assert.equal(box.querySelectorAll('[data-pick-site]').length + box.querySelectorAll('button.btn-link').length >= 4, true);
+  box.replaceChildren(); SW.renderGa(box, { sites: [{ id: 4, name: 'None', linked: false }] }, true, 0); assert.match(box.textContent, /No site is linked.*Google Analytics properties below/s); assert.equal(box.querySelector('table'), null);
+  box.replaceChildren(); SW.renderGa(box, { sites: [{ id: 4, name: 'None', linked: false }] }, false, 0); assert.ok(!/below/.test(box.textContent));
+  const one = { linked: true, property: 'School Website', property_id: 'properties/1', time_zone: 'America/Denver', status: 'ok', error: null, last_sync_at: '2026-11-29 04:00:00', totals: { sessions: 280, users: 150, views: 560, engaged: 232 }, last7: { sessions: 100, views: 200 }, prev7: { sessions: 80, views: 200 }, days: [['2026-08-01', 10], ['2026-08-02', 12]], pages: [['/', 200, 120, 300]], channels: [['Organic Search', 150, 100, 320]] };
+  box.replaceChildren(); SW.renderGa(box, one, true, 7);
+  assert.match(box.textContent, /School Website/); assert.match(box.textContent, /Sessions, last 7 days: 100.*\+25%/s); assert.match(box.textContent, /280 sessions, 150 people, 560 page views, 232 engaged sessions/); assert.match(box.textContent, /cannot be added up from the days/);
+  assert.match(box.textContent, /2026-08-01 to 2026-08-02.*America\/Denver.*newest days can still change/s); assert.match(box.textContent, /Top pages.*\/300120/s); assert.match(box.textContent, /Organic Search150100/); assert.equal(box.querySelector('[data-action="ga-sync"]').dataset.id, '7');
+  box.replaceChildren(); SW.renderGa(box, one, false, 7); assert.equal(box.querySelector('[data-action="ga-sync"]'), null, 'only admins read now');
+  box.replaceChildren(); SW.renderGa(box, { linked: false }, true, 7); assert.match(box.textContent, /not linked.*properties below/s);
+  box.replaceChildren(); SW.renderGa(box, { ...one, last_sync_at: null, days: [], status: 'new' }, true, 7); assert.match(box.textContent, /Reading the first numbers now/);
+  box.replaceChildren(); SW.renderGa(box, { ...one, days: [], totals: null }, true, 7); assert.match(box.textContent, /no visits recorded/);
+  box.replaceChildren(); SW.renderGa(box, { ...one, status: 'error', error: 'Google Analytics Data API is not switched on' }, true, 7); assert.match(box.querySelector('.alert-error').textContent, /not switched on/);
+});
+test('google analytics links: a row per site with every readable property grouped by account, the current one selected; accounts that have not allowed Analytics are named with what to do; none allowed says so; everything is text', () => {
+  const { SW, box } = load();
+  const state = { accounts: [{ id: 1, label: 'Main', email: 'me@example.com', error: null, properties: [{ id: 'properties/1', name: 'School Website', account: 'Canvas' }, { id: 'properties/2', name: 'Other', account: 'Canvas' }] }], missing: [{ id: 2, label: 'Old (old@example.com)' }], links: [{ site_id: 5, account_id: 1, property_id: 'properties/2', last_status: 'ok', last_sync_at: '2026-11-29 04:00:00', last_error: null }] };
+  SW.renderGaLinks(box, state, [{ id: 5, name: 'School', base_url: 'https://s.example' }, { id: 6, name: 'Bare', base_url: 'https://b.example' }]);
+  assert.match(box.querySelector('.alert-warn').textContent, /Old \(old@example\.com\).*Allow Google Analytics/s);
+  assert.equal(box.querySelector('#ga-link-5').value, '1|properties/2'); assert.equal(box.querySelector('#ga-link-6').value, ''); assert.equal(box.querySelector('optgroup').label, 'Main (me@example.com)'); assert.equal(box.querySelectorAll('#ga-link-5 option').length, 3);
+  assert.equal(box.querySelector('[data-action="ga-link-save"][data-id="5"]') !== null, true); assert.match(box.textContent, /ok.*2026-11-29 04:00:00 UTC/s);
+  box.replaceChildren(); SW.renderGaLinks(box, { accounts: [], missing: [{ id: 2, label: 'Old' }], links: [] }, [{ id: 5, name: 'School' }]); assert.match(box.textContent, /No Google account has allowed Google Analytics yet/); assert.equal(box.querySelector('select'), null);
+  box.replaceChildren(); SW.renderGaLinks(box, { accounts: [{ id: 1, label: 'Main', email: '', error: 'Google Analytics Admin API is not switched on', properties: [] }], missing: [], links: [] }, [{ id: 5, name: 'School' }]); assert.match(box.querySelector('.alert-error').textContent, /Admin API is not switched on/);
 });

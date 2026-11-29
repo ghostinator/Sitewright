@@ -195,6 +195,12 @@ final class Gsc
         return (string)$t['access_token'];
     }
 
+    /** A fresh access token for a Google sign-in (an account or a link), for the other Google readers. @throws GscException */
+    public static function accessTokenFor(int $connId): string
+    {
+        return self::accessToken(self::connection($connId));
+    }
+
     /** @return array<int,array{site_url:string,permission:string}> @throws GscException */
     public static function properties(int $connId): array
     {
@@ -237,11 +243,12 @@ final class Gsc
      * Every Google sign-in with all the Search Console properties it can see (read live from Google; a sign-in that cannot be read says why instead of hiding).
      * @return list<array{id:int,label:string,created_at:string,status:string,error:?string,properties:list<array{site_url:string,permission:string}>,same_as?:string}> (same_as: the label of an earlier account that sees exactly the same properties)
      */
-    public static function accounts(): array
+    public static function accounts(bool $withProperties = true): array
     {
         $db = Database::getInstance(); $out = [];
         foreach ($db->fetchAll('SELECT id, label, email, created_at, last_status, scopes FROM `' . $db->t('gsc_connections') . '` WHERE account_id IS NULL ORDER BY id') as $a) {
             $row = ['id' => (int)$a['id'], 'analytics' => str_contains((string)$a['scopes'], 'analytics.readonly'), 'email' => (string)$a['email'] !== '' ? (string)$a['email'] : (str_contains((string)$a['scopes'], 'userinfo.email') ? self::learnEmail((int)$a['id']) : ''), 'label' => $a['label'] !== '' ? (string)$a['label'] : 'Google account ' . $a['id'], 'created_at' => (string)$a['created_at'], 'status' => (string)$a['last_status'], 'error' => null, 'properties' => []];
+            if (!$withProperties) { $out[] = $row; continue; }
             try { $row['properties'] = self::properties((int)$a['id']); } catch (GscException $e) { $row['error'] = mb_substr($e->getMessage(), 0, 200); }
             // two sign-ins that see exactly the same properties are almost certainly the same Google account added twice
             $sig = $row['properties'] ? implode('|', array_column($row['properties'], 'site_url')) : '';

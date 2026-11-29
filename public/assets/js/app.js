@@ -696,6 +696,55 @@
         }
         setContent(container, ...nodes);
     }
+    /** Google Analytics numbers: d = {sites:[...]} for every site, or one site's view. */
+    function renderGa(container, d, canAdmin, siteId) {
+        const num = v => v === null || v === undefined ? '–' : fmtInt(v);
+        if (Array.isArray(d.sites)) {
+            const any = d.sites.some(s => s.linked);
+            if (!any) return setContent(container, muted('No site is linked to a Google Analytics property yet.' + (canAdmin ? ' Link them under Google Analytics properties below.' : '')));
+            const rows = d.sites.map(s => el('tr', {}, el('td', {}, el('button', { class: 'btn-link', text: s.name, attrs: { type: 'button' }, data: { pickSite: s.id } })),
+                ...(s.linked ? [el('td', { text: num(s.last7 && s.last7.sessions) }), el('td', { text: changeText(pctChange(s.last7 && s.last7.sessions, s.prev7 && s.prev7.sessions)) }), el('td', { text: num(s.last7 && s.last7.views) }), el('td', { text: changeText(pctChange(s.last7 && s.last7.views, s.prev7 && s.prev7.views)) }),
+                    el('td', {}, s.status === 'error' ? el('span', { class: 'badge badge-bad', text: 'could not read' }) : s.last_sync_at ? el('span', { text: s.last_sync_at + ' UTC' }) : el('span', { class: 'text-muted', text: 'waiting for the first read' }))]
+                    : [el('td', { class: 'text-muted', text: 'Not linked to a Google Analytics property', attrs: { colspan: '5' } })])));
+            return setContent(container, el('h4', { text: 'All sites: the last 7 days' }), tableOf(['Site', 'Sessions', 'vs the week before', 'Page views', 'vs the week before', 'Last read'], rows),
+                muted('Sessions are visits as Google Analytics counts them. People who block the tag are missing.'));
+        }
+        if (!d.linked) return setContent(container, muted('This site is not linked to a Google Analytics property yet.' + (canAdmin ? ' Link it under Google Analytics properties below.' : '')));
+        const nodes = [el('h4', { text: d.property || 'Google Analytics' })];
+        if (d.status === 'error' && d.error) nodes.push(el('div', { class: 'alert alert-error', text: d.error }));
+        if (!d.last_sync_at) { nodes.push(muted('Reading the first numbers now. This takes a minute or two.')); }
+        else if (!(d.days || []).length) { nodes.push(muted('Google Analytics has no visits recorded for this property in the last 28 days.')); }
+        else {
+            const stat = (label, cur, prev) => el('p', {}, el('strong', { text: label + ': ' + num(cur) }), ' ', el('span', { class: 'text-muted', text: changeText(pctChange(cur, prev)) + ' (the 7 days before)' }));
+            nodes.push(stat('Sessions, last 7 days', d.last7 && d.last7.sessions, d.prev7 && d.prev7.sessions), stat('Page views, last 7 days', d.last7 && d.last7.views, d.prev7 && d.prev7.views));
+            if (d.totals) nodes.push(el('p', {}, el('strong', { text: 'Last 28 days: ' }), num(d.totals.sessions) + ' sessions, ' + num(d.totals.users) + ' people, ' + num(d.totals.views) + ' page views, ' + num(d.totals.engaged) + ' engaged sessions. '), el('small', { class: 'text-muted', text: 'People are counted once over the whole period, so they cannot be added up from the days.' }));
+            nodes.push(el('div', {}, trendSvg(d.days.map(x => x[1]), 'Sessions per day'), el('br'), el('small', { class: 'text-muted', text: 'Sessions per day, ' + d.days[0][0] + ' to ' + d.days[d.days.length - 1][0] + (d.time_zone ? ', days in the property\'s time zone (' + d.time_zone + ')' : '') + '. The newest days can still change.' })));
+            if ((d.pages || []).length) nodes.push(el('h5', { text: 'Top pages (28 days)' }), tableOf(['Page', 'Views', 'People'], d.pages.map(([p, s, u, v]) => el('tr', {}, el('td', { class: 'break-all', text: p }), el('td', { text: fmtInt(v) }), el('td', { text: fmtInt(u) })))));
+            if ((d.channels || []).length) nodes.push(el('h5', { text: 'Where sessions came from (28 days)' }), tableOf(['Channel', 'Sessions', 'People'], d.channels.map(([c, s, u]) => el('tr', {}, el('td', { text: c }), el('td', { text: fmtInt(s) }), el('td', { text: fmtInt(u) })))));
+        }
+        nodes.push(el('small', { class: 'text-muted', text: 'Last read ' + (d.last_sync_at || 'never') + ' UTC.' }));
+        if (canAdmin && siteId) nodes.push(el('p', {}, smallButton('Read now', 'ga-sync', siteId)));
+        setContent(container, ...nodes);
+    }
+    /** Which Google Analytics property each site reads: state = {accounts:[{id,label,email,error,properties:[{id,name,account}]}], missing:[{id,label}], links:[{site_id,account_id,property_id,last_status,last_sync_at,last_error}]}. */
+    function renderGaLinks(container, state, sites) {
+        const accounts = state.accounts || [], missing = state.missing || [], links = state.links || [], nodes = [];
+        for (const a of accounts) if (a.error) nodes.push(el('div', { class: 'alert alert-error', text: a.label + ': ' + a.error }));
+        if (missing.length) nodes.push(el('div', { class: 'alert alert-warn', text: 'Not allowed to read Google Analytics yet: ' + missing.map(m => m.label).join(', ') + '. Use Allow Google Analytics next to the account under Analytics, Google accounts.' }));
+        if (!accounts.length) { nodes.push(muted('No Google account has allowed Google Analytics yet.')); return setContent(container, ...nodes); }
+        if (Array.isArray(sites) && sites.length) {
+            const rows = sites.map(site => {
+                const l = links.find(x => Number(x.site_id) === Number(site.id));
+                const sel = el('select', { attrs: { id: 'ga-link-' + site.id, 'aria-label': 'Google Analytics property for ' + site.name } }, el('option', { text: 'Not linked', attrs: { value: '' } }),
+                    ...accounts.filter(a => (a.properties || []).length).map(a => el('optgroup', { attrs: { label: a.label + (a.email ? ' (' + a.email + ')' : '') } }, ...a.properties.map(p => el('option', { text: p.name + ' (' + p.account + ')', attrs: { value: a.id + '|' + p.id } })))));
+                sel.value = l ? l.account_id + '|' + l.property_id : '';
+                const status = l ? [el('span', { class: 'badge' + (l.last_status === 'ok' ? ' badge-ok' : l.last_status === 'error' || l.last_status === 'reauth' ? ' badge-bad' : ''), text: l.last_status }), l.last_sync_at ? ' ' + l.last_sync_at + ' UTC' : ' not read yet', l.last_error ? el('div', { class: 'text-muted break-all', text: l.last_error }) : null] : [muted('Not linked')];
+                return el('tr', {}, el('th', { text: site.name, attrs: { scope: 'row' } }), el('td', {}, sel), el('td', {}, ...status), el('td', { class: 'row-actions' }, smallButton('Save', 'ga-link-save', site.id, 'btn-primary')));
+            });
+            nodes.push(el('div', { class: 'table-wrap' }, el('table', { class: 'data-table' }, el('thead', {}, el('tr', {}, ...['Site', 'Google Analytics property', 'Reading', ''].map(h => el('th', { text: h, attrs: { scope: 'col' } })))), el('tbody', {}, ...rows))));
+        }
+        setContent(container, ...nodes);
+    }
     /** The accounts that traffic is read from: state = {sources:[{id,name,check_ok,check_msg,zones:[{id,name}],zones_error}], links:[{site_id,source_id,zone_id,zone_name,last_status,last_sync_at,last_error,note}]}. The token is only ever typed here. */
     function renderTrafficSources(container, state, sites) {
         const nodes = [], sources = state.sources || [], links = state.links || [];
@@ -1113,7 +1162,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderClarity, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderClarity, renderGa, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -1259,7 +1308,7 @@
         document.getElementById('page-title').textContent = TITLES[view];
         document.title = 'Sitewright - ' + TITLES[view];
         if (push) history.pushState({ view }, '', viewUrl(view));
-        const loaders = { 'image-seo': () => { loadMediaFill(); }, dashboard: loadDashboard, watchlist: loadWatchlist, alerts: loadAlerts, 'site-audit': loadSiteAudits, opportunities: loadOpportunities, analytics: () => { loadAnalytics(); loadGsc(); }, traffic: () => { loadTraffic(); loadTrafficSources(); }, 'content-ai': loadAiStatus, 'local-seo': loadLocations, '404-monitor': load404, redirections: loadRedirections, sitemaps: loadSitemaps, account: loadAccount, sites: loadSites, certificates: loadCertificates, users: loadUsers, audit: () => loadAudit(false), settings: loadSettings };
+        const loaders = { 'image-seo': () => { loadMediaFill(); }, dashboard: loadDashboard, watchlist: loadWatchlist, alerts: loadAlerts, 'site-audit': loadSiteAudits, opportunities: loadOpportunities, analytics: () => { loadAnalytics(); loadGsc(); }, traffic: () => { loadTraffic(); loadTrafficSources(); loadGa(); }, 'content-ai': loadAiStatus, 'local-seo': loadLocations, '404-monitor': load404, redirections: loadRedirections, sitemaps: loadSitemaps, account: loadAccount, sites: loadSites, certificates: loadCertificates, users: loadUsers, audit: () => loadAudit(false), settings: loadSettings };
         syncExportLinks();
         if (loaders[view]) loaders[view]();
         loadAllSitesSummary(view);
@@ -1371,6 +1420,12 @@
     const loadTraffic = async () => {
         const box = document.getElementById('traffic-view'); if (!box) return;
         try { renderTraffic(box, await apiRequest('GET', '/traffic' + (siteId > 0 ? '?site_id=' + siteId : '')), isAdmin()); } catch (e) { showError(box, 'Could not load traffic: ' + e.message); }
+    };
+    const loadGa = async () => {
+        const box = document.getElementById('ga-view'); if (!box) return;
+        try { renderGa(box, await apiRequest('GET', '/ga' + (siteId > 0 ? '?site_id=' + siteId : '')), isAdmin(), siteId > 0 ? siteId : 0); } catch (e) { showError(box, 'Could not load Google Analytics: ' + e.message); }
+        const lk = document.getElementById('ga-links'); if (!lk || !isAdmin()) return;
+        try { renderGaLinks(lk, await apiRequest('GET', '/ga/accounts'), siteList); } catch (e) { showError(lk, 'Could not load Google Analytics accounts: ' + e.message); }
     };
     const loadTrafficSources = async () => {
         const box = document.getElementById('traffic-sources'); if (!box || !isAdmin()) return;
@@ -1991,6 +2046,12 @@
             try { await apiRequest('POST', '/gsc/link', { site_id: Number(t.dataset.id), account_id: v ? Number(acc) : 0, property_url: v ? rest.join('|') : '' }); showToast(v ? 'Linked. Importing now: refresh in a minute.' : 'Link removed'); } catch (e) { showToast(e.message, 'error'); }
             loadGsc(); setTimeout(loadAnalytics, 20000);
         },
+        'ga-link-save': async t => {
+            const v = document.getElementById('ga-link-' + t.dataset.id).value, [acc, ...rest] = v.split('|');
+            try { await apiRequest('POST', '/ga/link', { site_id: Number(t.dataset.id), account_id: v ? Number(acc) : 0, property_id: v ? rest.join('|') : '' }); showToast(v ? 'Linked. Reading now: refresh in a minute.' : 'Link removed'); } catch (e) { showToast(e.message, 'error'); }
+            loadGa(); setTimeout(loadGa, 15000);
+        },
+        'ga-sync': async t => { try { await apiRequest('POST', '/ga/' + encodeURIComponent(t.dataset.id) + '/sync', {}); showToast('Reading now: refresh in a minute'); } catch (e) { showToast(e.message, 'error'); } setTimeout(loadGa, 15000); },
         'gsc-rename': async t => { const cur = (t.closest('.list-item')?.querySelector('strong')?.textContent) || ''; const v = window.prompt('A name you will recognise for this Google account', cur); if (v && v.trim()) { await apiRequest('POST', '/gsc/' + encodeURIComponent(t.dataset.id) + '/rename', { label: v.trim() }); showToast('Renamed', 'success'); loadGsc(); } },
         'gsc-merge': async t => { const into = Number(t.dataset.into) || 0; if (confirm('Merge these two? They are the same Google account.')) { await apiRequest('POST', '/gsc/' + encodeURIComponent(t.dataset.id) + '/merge', { into }); showToast('Merged', 'success'); loadGsc(); } },
         'gsc-sync': async t => { await apiRequest('POST', '/gsc/' + encodeURIComponent(t.dataset.id) + '/sync', {}); showToast('Sync started; refresh in a minute'); },
