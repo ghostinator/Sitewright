@@ -100,3 +100,19 @@ test('merge: the later sign-in of the same Google account is folded into the ear
     $reset(); $a = $legacy('1//A', 'A'); $b = $legacy('1//B', 'B'); $world(['refresh_token' => 'unused'], [], ['tok1A' => ['sc-domain:x.example'], 'tok1B' => ['sc-domain:other.example']]);
     throws(GscException::class, fn () => Gsc::merge($b, $a)); throws(GscException::class, fn () => Gsc::merge($a, $a)); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_gsc_connections')['n'], 2, 'nothing was merged');
 });
+
+test('a Google sign-in that Google refuses marks the whole account (its sign-in, Search Console links and Analytics links) as needing sign-in again; signing in again lets them run again', function () use ($db, $reset, $legacy, $google, $signin, $idt, $ALL, $TOKEN) {
+    $reset(); $db->query('TRUNCATE sw_ga_links'); $root = $legacy('1//DEAD', 'Main'); $db->update('gsc_connections', ['google_sub' => '7001', 'scopes' => $ALL, 'email' => 'me@example.com'], ['id' => $root]);
+    $link = (int)$db->insert('gsc_connections', ['user_id' => 1, 'account_id' => $root, 'refresh_token_enc' => 'x', 'site_id' => 3, 'property_url' => 'sc-domain:x.example']); $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt('1//DEAD', "gsc:$link")], ['id' => $link]);
+    $other = $legacy('1//OK', 'Other'); $olink = (int)$db->insert('gsc_connections', ['user_id' => 1, 'account_id' => $other, 'refresh_token_enc' => 'x', 'site_id' => 4, 'property_url' => 'sc-domain:y.example']);
+    $db->query("INSERT INTO sw_ga_links (site_id, account_id, property_id, property_name, last_status) VALUES (3, $root, 'properties/1', 'P', 'ok')");
+    fakeWeb([$TOKEN => [400, [], '{"error":"invalid_grant"}']]);
+    throws(GscException::class, fn () => Gsc::accessTokenFor($link));
+    $st = fn (string $sql) => $db->fetchOne($sql)['last_status'];
+    eq([$st("SELECT last_status FROM sw_gsc_connections WHERE id = $root"), $st("SELECT last_status FROM sw_gsc_connections WHERE id = $link"), $st('SELECT last_status FROM sw_ga_links WHERE site_id = 3')], ['reauth', 'reauth', 'reauth'], 'the whole account');
+    ok($st("SELECT last_status FROM sw_gsc_connections WHERE id = $olink") !== 'reauth', 'another Google account is not touched');
+    Gsc::scheduleDue();   // the daily reminder path runs without error
+    $google(['refresh_token' => '1//NEW', 'scope' => $ALL, 'id_token' => $idt('7001')], ['sc-domain:x.example']);
+    eq($signin($root), $root, 'same account, updated in place');
+    eq([$st("SELECT last_status FROM sw_gsc_connections WHERE id = $root"), $st("SELECT last_status FROM sw_gsc_connections WHERE id = $link"), $st('SELECT last_status FROM sw_ga_links WHERE site_id = 3')], ['new', 'new', 'new'], 'ready to run again');
+});

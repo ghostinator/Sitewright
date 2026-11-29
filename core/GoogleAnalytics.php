@@ -110,8 +110,9 @@ final class GoogleAnalytics
             return ['message' => 'Google Analytics read', 'data' => ['days' => count($days), 'pages' => count($pageRows), 'channels' => count($chanRows)]];
         } catch (GscException $e) {
             $msg = mb_substr($e->getMessage(), 0, 250);
-            $db->update('ga_links', ['last_sync_at' => gmdate('Y-m-d H:i:s'), 'last_status' => 'error', 'last_error' => $msg], ['site_id' => $siteId]);
-            Alerts::notify('gsc_sync_failed', 'Google Analytics read failed: ' . $msg, 'warning', 'ga' . $siteId, $siteId);
+            $reauth = $msg === Gsc::REAUTH;   // already announced once for the whole Google account
+            $db->update('ga_links', ['last_sync_at' => gmdate('Y-m-d H:i:s'), 'last_status' => $reauth ? 'reauth' : 'error', 'last_error' => $msg], ['site_id' => $siteId]);
+            if (!$reauth) { Alerts::notify('gsc_sync_failed', 'Google Analytics read failed: ' . $msg, 'warning', 'ga' . $siteId, $siteId); }
             throw new JobFailedException($msg, 502);
         }
     }

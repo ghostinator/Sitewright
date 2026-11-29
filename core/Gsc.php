@@ -82,6 +82,7 @@ final class Gsc
         if ($target > 0) {
             $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt($refresh, 'gsc:' . $target), 'google_sub' => $sub, 'email' => $email, 'scopes' => $scopes, 'last_status' => 'new', 'last_error' => null], ['id' => $target]);
             foreach ($db->fetchAll("SELECT id FROM `$t` WHERE account_id = :a", ['a' => $target]) as $l) { $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt($refresh, 'gsc:' . $l['id'])], ['id' => (int)$l['id']]); }   // its links use the newest sign-in too
+            self::clearReauth($target);
             Audit::log('gsc_account_updated', $userId, '', 'account ' . $target);
             return $target;
         }
@@ -136,6 +137,7 @@ final class Gsc
         });
         $keep = $takeDup ? $refresh : Crypto::decrypt((string)$into['refresh_token_enc'], 'gsc:' . $intoId);   // the moved links must run on the token that stays, so the folded-in sign-in can be revoked at Google later without breaking them
         { foreach ($db->fetchAll('SELECT id FROM `' . $db->t('gsc_connections') . '` WHERE account_id = :a', ['a' => $intoId]) as $l) { $db->update('gsc_connections', ['refresh_token_enc' => Crypto::encrypt($keep, 'gsc:' . $l['id'])], ['id' => (int)$l['id']]); } }
+        self::clearReauth($intoId);
         Audit::log('gsc_accounts_merged', null, '', "$dupId into $intoId");
     }
 
@@ -175,6 +177,35 @@ final class Gsc
         return $db->fetchOne('SELECT * FROM `' . $db->t('gsc_connections') . '` WHERE id = :i', ['i' => $id]) ?? throw new GscException('Connection not found');
     }
 
+    public const REAUTH = 'Google access was revoked or expired; connect again.';
+
+    /** One Google grant is shared by a sign-in and all its site links, so when Google refuses it they all need signing in again: mark them, and tell the owner once, by name. */
+    private static function markReauth(int $root): void
+    {
+        $db = Database::getInstance();
+        foreach (['gsc_connections' => ['id = :r OR account_id = :r2', ['r' => $root, 'r2' => $root]], 'ga_links' => ['account_id = :r', ['r' => $root]]] as $t => [$where, $bind]) {
+            $db->query('UPDATE `' . $db->t($t) . "` SET last_status = 'reauth', last_error = :e WHERE $where", ['e' => self::REAUTH] + $bind);
+        }
+        RateLimiter::hit('greauth-remind:' . $root, 1, 86400);   // this alert is the first reminder
+        self::reauthAlert($root);
+    }
+
+    private static function reauthAlert(int $root): void
+    {
+        $db = Database::getInstance(); $r = $db->fetchOne('SELECT label, email FROM `' . $db->t('gsc_connections') . '` WHERE id = :i AND account_id IS NULL', ['i' => $root]);
+        if (!$r) { return; }
+        $sites = (int)$db->fetchOne('SELECT COUNT(DISTINCT site_id) n FROM (SELECT site_id FROM `' . $db->t('gsc_connections') . '` WHERE account_id = :a AND site_id > 0 UNION SELECT site_id FROM `' . $db->t('ga_links') . '` WHERE account_id = :b) x', ['a' => $root, 'b' => $root])['n'];
+        $who = ($r['label'] !== '' ? $r['label'] : 'Google account ' . $root) . ($r['email'] !== '' ? ' (' . $r['email'] . ')' : '');
+        Alerts::notify('gsc_sync_failed', "The Google sign-in \"$who\" has stopped working (Google says access was revoked or expired), so Search Console and Analytics for $sites site(s) are no longer updating. In Sitewright, open Search Console and press Allow again on that account.", 'warning', 'greauth' . $root);
+    }
+
+    /** After the owner signs in again, links that were waiting for it may run again (the daily scheduler skips "reauth"). */
+    private static function clearReauth(int $root): void
+    {
+        $db = Database::getInstance();
+        foreach (['gsc_connections', 'ga_links'] as $t) { $db->query('UPDATE `' . $db->t($t) . "` SET last_status = 'new', last_error = NULL WHERE account_id = :r AND last_status = 'reauth'", ['r' => $root]); }
+    }
+
     /** Fresh access token for a connection. A revoked/expired grant marks the connection "reauth". @throws GscException */
     private static function accessToken(array $conn): string
     {
@@ -186,9 +217,8 @@ final class Gsc
             ]);
         } catch (GscException $e) {
             if ($e->getMessage() === 'invalid_grant') {
-                $db = Database::getInstance();
-                $db->update('gsc_connections', ['last_status' => 'reauth', 'last_error' => 'Google access was revoked or expired; connect again.'], ['id' => (int)$conn['id']]);
-                throw new GscException('Google access was revoked or expired; connect again.');
+                self::markReauth((int)(($conn['account_id'] ?? null) ?: $conn['id']));
+                throw new GscException(self::REAUTH);
             }
             throw $e;
         } catch (ConfigException) {
@@ -378,7 +408,7 @@ final class Gsc
         } catch (GscException $e) {
             $msg = mb_substr($e->getMessage(), 0, 250);
             $db->query('UPDATE `' . $db->t('gsc_connections') . "` SET last_sync_at = NOW(), last_status = IF(last_status = 'reauth', 'reauth', 'error'), last_error = :e WHERE id = :i", ['e' => $msg, 'i' => $id]);
-            Alerts::notify('gsc_sync_failed', 'Search Console sync failed: ' . $msg, 'warning', 'gsc' . $id, (int)($conn['site_id'] ?? 0));
+            if ($msg !== self::REAUTH) { Alerts::notify('gsc_sync_failed', 'Search Console sync failed: ' . $msg, 'warning', 'gsc' . $id, (int)($conn['site_id'] ?? 0)); }   // a dead sign-in is one alert for the whole account
             throw new JobFailedException($msg, 502);
         }
     }
@@ -439,6 +469,7 @@ final class Gsc
     public static function scheduleDue(): int
     {
         $db = Database::getInstance();
+        foreach ($db->fetchAll('SELECT id FROM `' . $db->t('gsc_connections') . "` WHERE account_id IS NULL AND last_status = 'reauth'") as $r) { if (RateLimiter::hit('greauth-remind:' . $r['id'], 1, 86400)['allowed']) { self::reauthAlert((int)$r['id']); } }   // a sign-in that stays broken is mentioned once a day
         $n = 0;
         foreach ($db->fetchAll('SELECT id FROM `' . $db->t('gsc_connections') . "` WHERE property_url <> '' AND last_status <> 'reauth' AND (last_sync_at IS NULL OR last_sync_at < NOW() - INTERVAL 1 DAY)") as $c) {
             $payload = (string)json_encode(['connection_id' => (int)$c['id']]);
