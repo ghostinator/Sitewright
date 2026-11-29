@@ -36,6 +36,11 @@ final class Piwigo
         $db->query('DELETE FROM `' . $db->t('site_remote') . '` WHERE site_id = :s AND kind = :k', ['s' => $siteId, 'k' => self::KIND]);
     }
 
+    /** For PiwigoSuggest: one required read, one required write (a form POST), and the stored key. */
+    public static function get(string $base, string $key, string $method, float $deadline): mixed { return self::api($base, $key, $method, $deadline, true); }
+    public static function post(string $base, string $key, string $method, array $form, float $deadline): mixed { return self::api($base, $key, $method, $deadline, true, $form); }
+    public static function keyFor(int $siteId): ?string { return self::key($siteId); }
+
     private static function key(int $siteId): ?string
     {
         $db = Database::getInstance();
@@ -117,13 +122,13 @@ final class Piwigo
      * @return mixed the "result" of the answer, or null for an optional call that failed
      * @throws JobFailedException when the call is required and fails
      */
-    private static function api(string $base, string $key, string $method, float $deadline, bool $required): mixed
+    private static function api(string $base, string $key, string $method, float $deadline, bool $required, ?array $form = null): mixed
     {
 
         $fail = static function (string $m, int $s) use ($required, $key): mixed { if ($required) { throw new JobFailedException(str_replace($key, '[hidden]', $m), $s); } return null; };   // the gallery's own words can repeat the key
         if (microtime(true) > $deadline) { return $fail('The gallery took too long to answer', 504); }
         try {
-            $res = SafeHttpClient::default()->request('GET', $base . '/ws.php?format=json&method=' . $method, ['headers' => ['Accept: application/json', 'X-Piwigo-API: ' . $key], 'follow' => false, 'max_bytes' => 4194304, 'timeout' => 25, 'accept' => 'application/json']);
+            $res = SafeHttpClient::default()->request($form === null ? 'GET' : 'POST', $base . '/ws.php?format=json&method=' . $method, ['headers' => array_merge(['Accept: application/json', 'X-Piwigo-API: ' . $key], $form === null ? [] : ['Content-Type: application/x-www-form-urlencoded']), 'body' => $form === null ? null : http_build_query($form), 'follow' => false, 'max_bytes' => 4194304, 'timeout' => 25, 'accept' => 'application/json']);
         } catch (FetchException $e) { return $fail('Could not reach the gallery: ' . $e->getMessage(), 502); }
         $s = (int)$res['status'];
         if ($s >= 300 && $s < 400) { return $fail('The gallery redirected the API call (check the site address: http vs https, www, a sub-folder)', 502); }

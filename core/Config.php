@@ -83,6 +83,8 @@ final class Config
                 'model'    => self::DEFAULT_GEMINI_MODEL,
                 'endpoint' => 'https://generativelanguage.googleapis.com/v1beta/models',
             ],
+            'azure' => ['endpoint' => '', 'deployment' => '', 'api_key' => '', 'api_version' => '2024-10-21'],
+            'piwigo_ai' => ['voice' => 'Write in the first person as the photographer who took it: plain, warm and specific, the way someone talks about their own photo. Never sound like a catalogue or an advert.', 'batch' => 20],
             'session' => [
                 'name' => 'sw_session', 'idle_timeout' => 1800, 'absolute_timeout' => 28800, 'secure' => null, 'remember_days' => 30,
             ],
@@ -255,6 +257,7 @@ final class Config
         if (($v = $env('SW_SESSION_REMEMBER_DAYS')) !== null) { $cfg['session']['remember_days'] = max(0, min(90, (int)$v)); }
         if (($v = $env('SW_GEMINI_API_KEY')) !== null) { $cfg['gemini']['api_key'] = $v; }
         if (($v = $env('SW_GEMINI_MODEL')) !== null) { $cfg['gemini']['model'] = $v; }
+        foreach (['endpoint' => 'SW_AZURE_ENDPOINT', 'deployment' => 'SW_AZURE_DEPLOYMENT', 'api_key' => 'SW_AZURE_API_KEY', 'api_version' => 'SW_AZURE_API_VERSION'] as $k => $e) { if (($v = $env($e)) !== null) { $cfg['azure'][$k] = $v; } }
         if (($v = $env('SW_BASE_URL')) !== null) { $cfg['base_url'] = rtrim($v, '/'); }
         if (($v = $env('SW_ALLOWED_HOSTS')) !== null) { $cfg['allowed_hosts'] = $list($v); }
         if (($v = $env('SW_CONTACT')) !== null) { $cfg['contact'] = $v; }

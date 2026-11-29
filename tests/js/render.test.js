@@ -1165,3 +1165,23 @@ test('service accounts: a button to add one is always there (even before a Googl
   assert.match(box.textContent, /service account robot@example\.iam\.gserviceaccount\.com/);
   assert.equal(box.querySelectorAll('[data-action="gsc-merge"]').length, 0); assert.equal([...box.querySelectorAll('[data-action="gsc-connect"]')].filter(x => /Allow Google Analytics/.test(x.textContent)).length, 0);
 });
+
+test('piwigo suggestions: waiting ones can be applied, edited or skipped; applied ones can be undone; nothing is offered without Azure; everything is text', () => {
+  const { dom, SW, box } = load();
+  const site = { id: 9, base_url: 'https://gallery.example/' };
+  const evil = '<img src=x onerror=alert(1)>';
+  const item = (id, state, extra = {}) => Object.assign({ id, photo_id: 100 + id, name: 'IMG_' + id, file: 'IMG_' + id + '.jpg', issues: 'title', title: 'Morning light', description: 'I took this at dawn.', tags: ['sunrise', 'ridge'], state }, extra);
+  SW.renderPiwigoSuggestions(box, site, { azure: false, counts: { pending: 0 }, left: 5, state: 'pending', items: [] });
+  assert.match(box.textContent, /set up Azure OpenAI/); assert.equal(box.querySelector('[data-action="piwigo-suggest"]').disabled, true);
+  SW.renderPiwigoSuggestions(box, site, { azure: true, counts: { pending: 2, applied: 1, dismissed: 0, failed: 1 }, left: 3, state: 'pending', items: [item(1, 'pending'), item(2, 'pending', { title: evil, tags: [evil] })] });
+  assert.equal(box.querySelector('[data-action="piwigo-suggest"]').disabled, false); assert.match(box.textContent, /3 photos that need attention have no suggestion yet/);
+  assert.equal(box.querySelectorAll('[data-action="piwigo-sg-apply"]').length, 2); assert.equal(box.querySelectorAll('[data-action="piwigo-sg-edit"]').length, 2); assert.equal(box.querySelectorAll('[data-action="piwigo-sg-skip"]').length, 2);
+  assert.ok(box.querySelector('[data-action="piwigo-sg-apply-all"]')); assert.match(box.textContent, /Morning light/); assert.ok(box.textContent.includes(evil)); assert.equal(box.querySelectorAll('img,script').length, 0);
+  assert.equal(box.querySelector('a').href, 'https://gallery.example/admin.php?page=photo-101');
+  SW.renderPiwigoSuggestions(box, site, { azure: true, counts: {}, left: 0, state: 'pending', items: [item(1, 'pending'), item(2, 'pending')] }, 2);
+  assert.equal(box.querySelector('[data-sg-form="2"] #sg-title').value, 'Morning light'); assert.equal(box.querySelector('#sg-tags').value, 'sunrise, ridge'); assert.ok(box.querySelector('[data-action="piwigo-sg-save"]'));
+  SW.renderPiwigoSuggestions(box, site, { azure: true, counts: { applied: 1 }, left: 0, state: 'applied', items: [item(3, 'applied')] });
+  assert.ok(box.querySelector('[data-action="piwigo-sg-undo"]')); assert.equal(box.querySelector('[data-action="piwigo-sg-apply"]'), null);
+  SW.renderPiwigoSuggestions(box, site, { azure: true, counts: { failed: 1 }, left: 0, state: 'failed', items: [item(4, 'failed', { error: 'Azure\'s content filter declined this photo.' })] });
+  assert.match(box.textContent, /content filter declined/); assert.equal(box.querySelector('[data-action="piwigo-sg-apply"]'), null);
+});

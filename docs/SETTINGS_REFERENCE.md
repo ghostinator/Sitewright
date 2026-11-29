@@ -77,6 +77,12 @@ Gemini, Google, geocoding and what the server may fetch.
 | Measure as | `pagespeed.strategy` | mobile | mobile / desktop |  | Mobile is what Google ranks by; desktop is the other view. |
 | Gemini API key | `gemini.api_key` | (secret) | secret | `SW_GEMINI_API_KEY` | Content AI uses templates when this is empty. Secret: write-only, stored encrypted. |
 | Gemini model | `gemini.model` | gemini-3.6-flash | string | `SW_GEMINI_MODEL` | For example gemini-3.6-flash. |
+| Azure OpenAI endpoint | `azure.endpoint` | (empty) | string | `SW_AZURE_ENDPOINT` | Used to write suggested photo titles, descriptions and tags for a Piwigo gallery. The photo and its album and tag names are sent to this Azure resource, only when you press "Suggest" on the Sites page. Looks like https://your-resource.openai.azure.com |
+| Azure deployment name | `azure.deployment` | (empty) | string | `SW_AZURE_DEPLOYMENT` | The name you gave the deployment in Azure, of a model that can look at pictures (for example gpt-4o). |
+| Azure key | `azure.api_key` | (secret) | secret | `SW_AZURE_API_KEY` | One of the two keys on the Azure resource (Keys and Endpoint). Stored encrypted and sent in a request header; never shown again. Secret: write-only, stored encrypted. |
+| Azure API version | `azure.api_version` | 2024-10-21 | string | `SW_AZURE_API_VERSION` | Leave as is unless Azure asks for a newer one. |
+| Voice for photo descriptions | `piwigo_ai.voice` | Write in the first person as the photographer who took it: plain, warm and specific, the way someone talks about their own photo. Never sound like a catalogue or an advert. |  to 600 |  | Tells the model how to write. Add what you like (your style, words you avoid, places you shoot). It is told never to invent names, places or dates. |
+| Photos per "Suggest" run | `piwigo_ai.batch` | 20 | 1 to 50 photos |  | How many photos get a suggestion each time you press Suggest. Each photo is one Azure request. |
 | Look up coordinates for new locations | `enable_geocoding` | off | bool | `SW_ENABLE_GEOCODING` | Sends the address to OpenStreetMap Nominatim when a location has no coordinates. |
 | Contact in the crawler User-Agent | `contact` | (empty) |  to 200 | `SW_CONTACT` | Shown to the sites Sitewright fetches (a URL or e-mail). |
 | Google OAuth client id | `google.client_id` | (empty) | string | `SW_GOOGLE_CLIENT_ID` | For Search Console. |

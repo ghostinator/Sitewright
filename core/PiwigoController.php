@@ -55,6 +55,51 @@ final class PiwigoController
         Response::success('Photos', ['summary' => Piwigo::photoSummary($id), 'items' => Piwigo::photos($id, $issue, Request::queryInt('limit', 50, 1, 200), Request::queryInt('offset', 0, 0, 1000000))]);
     }
 
+    public function suggest(array $params): never
+    {
+        $id = $this->site($params);
+        if (!Piwigo::status($id)['connected']) { Response::error('This site has no Piwigo key yet', 409); }
+        if (!Azure::configured()) { Response::error('Azure is not set up. Settings, Integrations: endpoint, deployment name and key.', 409); }
+        Response::success('Writing suggestions', ['job_id' => PiwigoSuggest::queueUnlessOpen($id, self::uid())], 202);
+    }
+
+    public function suggestions(array $params): never
+    {
+        $id = $this->site($params);
+        Response::success('Suggestions', PiwigoSuggest::view($id, (string)Request::query('state', 'pending'), Request::queryInt('limit', 25, 1, 100), Request::queryInt('offset', 0, 0, 1000000)));
+    }
+
+    /** Writes the chosen suggestions to the gallery (the only call here that changes it). */
+    public function apply(array $params): never
+    {
+        $id = $this->site($params); $in = Request::json();
+        $ids = is_array($in['ids'] ?? null) ? $in['ids'] : [];
+        try { $r = PiwigoSuggest::apply($id, $ids); } catch (JobFailedException $e) { Response::error($e->getMessage(), $e->httpStatus >= 400 && $e->httpStatus < 600 ? $e->httpStatus : 502); }
+        Audit::log('piwigo_suggestions_applied', null, '', 'site #' . $id . ', ' . count(array_filter($r, static fn (array $x): bool => $x['ok'])) . ' photos');
+        Response::success('Applied', ['results' => $r]);
+    }
+
+    public function dismiss(array $params): never
+    {
+        $id = $this->site($params); $in = Request::json();
+        Response::success('Skipped', ['dismissed' => PiwigoSuggest::dismiss($id, is_array($in['ids'] ?? null) ? $in['ids'] : [])]);
+    }
+
+    public function editSuggestion(array $params): never
+    {
+        $id = $this->site($params); $in = Request::json();
+        if (!PiwigoSuggest::edit($id, (int)($in['id'] ?? 0), (string)($in['title'] ?? ''), (string)($in['description'] ?? ''), (string)($in['tags'] ?? ''))) { Validator::fail('title', 'write a title, a description or a tag'); }
+        Response::success('Saved');
+    }
+
+    public function undo(array $params): never
+    {
+        $id = $this->site($params); $in = Request::json();
+        try { PiwigoSuggest::undo($id, (int)($in['id'] ?? 0)); } catch (JobFailedException $e) { Response::error($e->getMessage(), $e->httpStatus >= 400 && $e->httpStatus < 600 ? $e->httpStatus : 502); }
+        Audit::log('piwigo_suggestion_undone', null, '', 'site #' . $id);
+        Response::success('Put back');
+    }
+
     public function disconnect(array $params): never
     {
         $id = $this->site($params);
