@@ -23,7 +23,9 @@ final class Azure
         if (!self::configured()) { return [null, 'Azure is not set up (Settings, Integrations: endpoint, deployment name and key).']; }
         $key = (string)Config::get('azure.api_key');
         // Foundry and current Azure OpenAI resources answer the "v1" route (no dated api-version, the deployment name goes in the body); a dated version selects the older per-deployment route.
-        $ver = (string)Config::get('azure.api_version'); $base = rtrim((string)Config::get('azure.endpoint'), '/'); $dep = (string)Config::get('azure.deployment');
+        $ver = (string)Config::get('azure.api_version'); $ep = (string)Config::get('azure.endpoint'); $base = (string)parse_url($ep, PHP_URL_SCHEME) . '://' . (string)parse_url($ep, PHP_URL_HOST);
+        // only the host counts: a pasted sample address such as .../openai/v1/responses is reduced to it
+        $dep = (string)Config::get('azure.deployment');
         $url = $ver === 'v1' || $ver === '' ? $base . '/openai/v1/chat/completions' : $base . '/openai/deployments/' . rawurlencode($dep) . '/chat/completions?api-version=' . rawurlencode($ver);
         $payload = ['messages' => [
             ['role' => 'system', 'content' => $system],

@@ -95,6 +95,10 @@ test('Azure: the current "v1" route puts the deployment name in the body; a date
     fakeWeb(['https://res.services.ai.azure.com/openai/v1/chat/completions' => $cap, 'https://res.openai.azure.com/openai/deployments/gpt-5.4-mini/chat/completions?api-version=2025-04-01-preview' => $cap]);
     Config::set('azure', ['endpoint' => 'https://res.services.ai.azure.com/', 'deployment' => 'gpt-5.4-mini', 'api_key' => 'k', 'api_version' => 'v1']);
     [$o, $e] = Azure::describe('sys', 'txt', 'image/jpeg', 'J'); eq([$o['title'], $e], ['T', null]); $b = json_decode($sent[0]['body'], true); eq($b['model'], 'gpt-5.4-mini'); ok(!str_contains($sent[0]['url'], 'api-version'));
+    Config::set('azure', ['endpoint' => 'https://res.services.ai.azure.com/openai/v1/responses', 'deployment' => 'gpt-5.4-mini', 'api_key' => 'k', 'api_version' => 'v1']); $before = count($sent);
+    [$o, $e] = Azure::describe('sys', 'txt', 'image/jpeg', 'J'); eq([$e, count($sent)], [null, $before + 1], 'an endpoint pasted with the sample\'s path is reduced to its host');
+    foreach (['https://ai-brandoncook4097ai177344797028.services.ai.azure.com/openai/v1/responses', 'https://res.openai.azure.com', 'https://res.cognitiveservices.azure.com/', ''] as $good) { ok(Sitewright\Core\Settings::coerce('azure.endpoint', $good) === $good, $good); }
+    foreach (['http://res.openai.azure.com', 'https://evil.example/openai/v1', 'https://res.openai.azure.com.evil.example', 'https://res.openai.azure.com/a b'] as $bad) { try { Sitewright\Core\Settings::coerce('azure.endpoint', $bad); ok(false, "accepted $bad"); } catch (Throwable $e2) { ok(true); } }
     Config::set('azure', ['endpoint' => 'https://res.openai.azure.com', 'deployment' => 'gpt-5.4-mini', 'api_key' => 'k', 'api_version' => '2025-04-01-preview']);
-    [$o, $e] = Azure::describe('sys', 'txt', 'image/jpeg', 'J'); eq($e, null); ok(!isset(json_decode($sent[1]['body'], true)['model']), 'the older route names the deployment in the address, not the body');
+    [$o, $e] = Azure::describe('sys', 'txt', 'image/jpeg', 'J'); eq($e, null); ok(!isset(json_decode(end($sent)['body'], true)['model']), 'the older route names the deployment in the address, not the body');
 });
