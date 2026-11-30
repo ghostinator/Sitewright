@@ -2228,14 +2228,11 @@
             if (isHsts && !confirm('Browsers will then insist on https for this site for a year. Only do this if the whole site works over https and the certificate renews itself.')) return;
             t.disabled = true; setContent(msg, null);
             try {
-                const params = { code: t.dataset.code };
-                if (t.dataset.fix === 'redirect') {
-                    const d = await apiRequest('GET', '/site-audits/' + encodeURIComponent(t.dataset.audit) + '/issues?code=' + encodeURIComponent(t.dataset.code) + '&limit=50');
-                    params.urls = [...new Set((d.issues || []).map(i => i.url))].slice(0, 50);
-                }
+                const params = { code: t.dataset.code };   // redirects: the server picks the findings that have no rule yet
                 if (isHsts) { params.hsts = true; params.confirm_hsts = true; }
                 const r = await apiRequest('POST', '/site-audits/' + encodeURIComponent(t.dataset.audit) + '/fix', { action: t.dataset.fix, params });
-                setContent(msg, el('span', { text: (r.message || 'Done.') + ' Run the audit again to confirm.' }));   // stays disabled: pressing twice would only repeat it
+                if (r.remaining > 0) { t.disabled = false; setContent(msg, el('span', { text: r.message || 'Done.' })); }   // more findings left: the next press does the next ones
+                else setContent(msg, el('span', { text: (r.message || 'Done.') + ' Run the audit again to confirm.' }));   // stays disabled: pressing twice would only repeat it
             } catch (err) {
                 t.disabled = false;
                 setContent(msg, el('div', { class: 'alert alert-error', attrs: { role: 'alert' }, text: err.message }));

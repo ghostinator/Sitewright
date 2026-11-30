@@ -7,6 +7,8 @@ namespace Sitewright\Core;
 final class Robots
 {
     public const EMPTY = ['disallow' => [], 'allow' => [], 'sitemaps' => []];
+    /** Every rule is matched against every crawled and sitemap URL: a huge (broken or hostile) robots.txt must not hold a worker. */
+    private const MAX_RULES = 2000;
 
     /** @return array{disallow:list<string>, allow:list<string>, sitemaps:list<string>} */
     public static function parse(string $body): array
@@ -22,7 +24,7 @@ final class Robots
             }
             $prevAgent = false;
             if (preg_match('/^sitemap:\s*(\S+)$/i', $line, $m)) { $out['sitemaps'][] = $m[1]; }
-            elseif ($applies && preg_match('/^(allow|disallow):\s*(\S+)$/i', $line, $m)) { $out[strtolower($m[1])][] = $m[2]; }   // an empty value matches nothing
+            elseif ($applies && count($out['disallow']) + count($out['allow']) < self::MAX_RULES && preg_match('/^(allow|disallow):\s*(\S+)$/i', $line, $m)) { $out[strtolower($m[1])][] = $m[2]; }   // an empty value matches nothing
         }
         return $out;
     }

@@ -32,9 +32,9 @@ final class SitemapReader
         try {
             $r = $c->get($url, ['max_bytes' => self::MAX_FILE_BYTES, 'timeout' => 10, 'deadline' => $deadline, 'accept' => 'application/xml,text/xml,*/*;q=0.5']);
         } catch (FetchException) {
-            $partial = $partial || $must; return;
+            $partial = true; return;   // too large, timed out or unreachable: a sitemap may be there, so the read is incomplete, never "no sitemap"
         }
-        if ($r['status'] !== 200) { $partial = $partial || $must; return; }
+        if ($r['status'] !== 200) { $partial = $partial || $must || $r['status'] >= 500; return; }   // a guessed address that answers 404 is simply absent
         if ($r['bytes'] >= self::MAX_FILE_BYTES) { $partial = true; }
         if (str_starts_with($r['body'], "\x1f\x8b")) { $error ??= 'A compressed (.gz) sitemap was found but is not read'; $partial = true; return; }
         $prev = libxml_use_internal_errors(true);

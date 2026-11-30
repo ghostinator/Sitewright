@@ -1,5 +1,5 @@
 <?php
-use Sitewright\Core\{AuditChecks, Config, Jobs, Robots, SiteAudit};
+use Sitewright\Core\{AuditChecks, Config, Jobs, ResponseTooLargeException, Robots, SiteAudit};
 
 if (!dbAvailable()) { test('database available', fn () => ok(false, 'MariaDB not reachable')); return; }
 $db = freshDb();
@@ -95,4 +95,21 @@ test('a partial sitemap (a child answers 500) gives no indexable_not_in_sitemap;
     ok(!isset($i['indexable_not_in_sitemap']));
     $i = $run($web(['/s1.xml', '/s2.xml'], ["$u/s1.xml" => $sm(['/']), "$u/s2.xml" => $sm([])]));
     ok(isset($i['indexable_not_in_sitemap']['/extra']));
+});
+
+test('an oversized, 5xx or timed-out sitemap is not reported as "No sitemap found"; a truly absent one still is', function () use ($run, $base, $pg, $u) {
+    foreach ([new ResponseTooLargeException('Response too large'), [503, [], 'busy']] as $bad) {
+        $i = $run($base('<a href="/a">a</a>', ["$u/a" => $pg('A'), "$u/sitemap.xml" => $bad]));
+        ok(!isset($i['sitemap_missing']), json_encode(array_keys($i))); ok(!isset($i['indexable_not_in_sitemap']));
+    }
+    $i = $run($base('<a href="/a">a</a>', ["$u/a" => $pg('A')]));
+    eq(1, count($i['sitemap_missing'] ?? []));
+});
+test('a redirect chain too long for the detail column keeps its first and LAST address intact', function () use ($u) {
+    $hops = array_map(fn ($n) => "$u/" . str_repeat(chr(97 + $n), 150), range(0, 4));
+    $out = AuditChecks::crossPage([], [$hops[0] => ['status' => 200, 'final' => "$u/the-final-page", 'redirected' => true, 'hops' => $hops, 'loop' => false]], ['urls' => [], 'files' => [], 'error' => null, 'skip' => true], ['rules' => Robots::EMPTY, 'status' => 0], $u);
+    $d = $out[0][2]; eq('redirect_chain', $out[0][0]);
+    ok(mb_strlen($d) < 500, (string)mb_strlen($d)); eq($hops[0] . ' → … → ' . "$u/the-final-page", $d);
+    $short = AuditChecks::crossPage([], ["$u/a" => ['status' => 200, 'final' => "$u/c", 'redirected' => true, 'hops' => ["$u/a", "$u/b"], 'loop' => false]], ['urls' => [], 'files' => [], 'error' => null, 'skip' => true], ['rules' => Robots::EMPTY, 'status' => 0], $u);
+    eq("$u/a → $u/b → $u/c", $short[0][2]);
 });

@@ -1201,7 +1201,7 @@ test('audit report: fix button when available (with its data), reason text when 
   SW.renderSiteAuditReport(box, auditWith([typeRow(fix())]), true);
   const b = box.querySelector('[data-action="audit-fix"]'); assert.ok(b); assert.equal(b.disabled, false); assert.equal(b.textContent, 'Create a redirect');
   assert.equal(b.dataset.audit, '5'); assert.equal(b.dataset.fix, 'redirect'); assert.equal(b.dataset.code, 'redirect_chain'); assert.equal(b.dataset.confirm, undefined);
-  box.replaceChildren(); SW.renderSiteAuditReport(box, auditWith([typeRow(fix({ action: 'plugin_headers', confirm: true }), 'no_hsts')]), true);
+  box.replaceChildren(); SW.renderSiteAuditReport(box, auditWith([typeRow(fix({ action: 'plugin_headers', confirm: true }), 'hdr_hsts')]), true);
   assert.equal(box.querySelector('[data-action="audit-fix"]').dataset.confirm, '1');
   box.replaceChildren(); SW.renderSiteAuditReport(box, auditWith([typeRow(fix({ available: false, why_not: 'Connect the WordPress plugin first <i>' }))]), true);
   assert.equal(box.querySelector('[data-action="audit-fix"]'), null); assert.match(box.textContent, /Connect the WordPress plugin first <i>/); assert.equal(box.querySelector('i'), null);
@@ -1224,7 +1224,7 @@ test('single-page analysis lists more findings with how-to steps and no fix butt
 });
 
 // ---- the audit-fix click handler, driven for real with a stubbed fetch and confirm
-async function fixPage({ fixReply, issues = [], confirmAnswer = true } = {}) {
+async function fixPage({ fixReply, issues = [], confirmAnswer = true, fixData } = {}) {
   const html = '<!doctype html><body><script type="application/json" id="app-config">{"basePath":"","csrfToken":"tok","user":{"role":"admin"}}</script><h2 id="page-title"></h2><div id="c"></div></body>';
   const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'http://localhost/' });
   const calls = [], dialogs = []; let release = null;
@@ -1237,7 +1237,7 @@ async function fixPage({ fixReply, issues = [], confirmAnswer = true } = {}) {
       calls.push(call);
       if (fixReply === 'hold') await new Promise(r => { release = r; });
       if (fixReply && fixReply.error) return { ok: false, status: 409, json: async () => ({ success: false, message: fixReply.error }) };
-      return json({ done: 1, skipped: 0, message: 'The site now sends the headers.' });
+      return json(fixData || { done: 1, skipped: 0, message: 'The site now sends the headers.' });
     }
     return json([]);   // site options and whatever the page loads at start
   };
@@ -1254,25 +1254,25 @@ const hdrFix = (o = {}) => ({ steps: ['s'], fix: { action: 'plugin_headers', lab
 const fixPosts = calls => calls.filter(c => c.method === 'POST');
 
 test('audit-fix: HSTS with the dialog cancelled sends nothing and leaves the button enabled', async () => {
-  const t = await fixPage({ confirmAnswer: false }); const b = await t.run(hdrFix({ confirm: true }), 'no_hsts');
+  const t = await fixPage({ confirmAnswer: false }); const b = await t.run(hdrFix({ confirm: true }), 'hdr_hsts');
   assert.equal(t.dialogs.length, 1); assert.match(t.dialogs[0], /insist on https/); assert.equal(t.calls.length, 0); assert.equal(b.disabled, false);
 });
 test('audit-fix: HSTS accepted sends exactly one POST with hsts and confirm_hsts together', async () => {
-  const t = await fixPage(); await t.run(hdrFix({ confirm: true }), 'no_hsts');
+  const t = await fixPage(); await t.run(hdrFix({ confirm: true }), 'hdr_hsts');
   const p = fixPosts(t.calls); assert.equal(p.length, 1); assert.equal(p[0].url, '/api/site-audits/5/fix');
-  assert.deepEqual(p[0].body, { action: 'plugin_headers', params: { code: 'no_hsts', hsts: true, confirm_hsts: true } });
+  assert.deepEqual(p[0].body, { action: 'plugin_headers', params: { code: 'hdr_hsts', hsts: true, confirm_hsts: true } });
 });
 test('audit-fix: a header fix without confirm asks nothing and sends neither hsts nor confirm_hsts', async () => {
   const t = await fixPage(); await t.run(hdrFix(), 'hdr_nosniff');
   assert.equal(t.dialogs.length, 0); const p = fixPosts(t.calls); assert.equal(p.length, 1);
   assert.deepEqual(p[0].body, { action: 'plugin_headers', params: { code: 'hdr_nosniff' } });
 });
-test('audit-fix: a redirect fix sends at most 50 of the issue URLs, once each', async () => {
-  const issues = Array.from({ length: 120 }, (_, i) => ({ url: 'https://h.example/p' + i }));
-  const t = await fixPage({ issues }); await t.run({ steps: ['s'], fix: { action: 'redirect', label: 'Create a redirect', available: true, why_not: null } }, 'redirect_chain');
-  const g = t.calls.find(c => c.method === 'GET'); assert.match(g.url, /code=redirect_chain&limit=50/);
-  const p = fixPosts(t.calls); assert.equal(p.length, 1); assert.equal(p[0].body.action, 'redirect'); assert.equal(p[0].body.params.urls.length, 50);
-  assert.equal(new Set(p[0].body.params.urls).size, 50); assert.equal(p[0].body.params.code, 'redirect_chain');
+test('audit-fix: a redirect fix sends no urls (the server picks them) and, when findings remain, shows the count and lets the button be pressed again', async () => {
+  const t = await fixPage({ fixData: { done: 50, skipped: 0, remaining: 70, message: '50 redirects created. They reach the site at its next sync. 70 more: press again.' } });
+  const b = await t.run({ steps: ['s'], fix: { action: 'redirect', label: 'Create a redirect', available: true, why_not: null } }, 'redirect_chain');
+  assert.equal(t.calls.filter(c => c.method === 'GET').length, 0, 'no issue list is fetched');
+  const p = fixPosts(t.calls); assert.equal(p.length, 1); assert.deepEqual(p[0].body, { action: 'redirect', params: { code: 'redirect_chain' } });
+  assert.match(b.closest('.fix-row').querySelector('.fix-msg').textContent, /70 more: press again/); assert.equal(b.disabled, false);
 });
 test('audit-fix: while pending the button is disabled and a second click sends nothing', async () => {
   const t = await fixPage({ fixReply: 'hold' }); const b = await t.run(hdrFix());

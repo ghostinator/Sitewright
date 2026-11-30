@@ -35,7 +35,9 @@ final class AuditChecks
         if ($missing !== []) { $out[] = ['social_tags_missing', 'Missing: ' . implode(', ', $missing)]; }
 
         $mixed = $a['mixed'] ?? [];
-        if ($mixed !== [] && str_starts_with($final, 'https://')) { $out[] = ['mixed_content', count($mixed) . ' insecure resource(s), e.g. ' . implode(', ', array_slice($mixed, 0, 3))]; }
+        $csp = $res['headers']['content-security-policy'] ?? '';   // the browser upgrades every http address itself when the page asks for it
+        $upgrades = preg_match('/(^|[;,])\s*upgrade-insecure-requests\b/i', is_array($csp) ? implode(', ', $csp) : (string)$csp) === 1;
+        if ($mixed !== [] && str_starts_with($final, 'https://') && !$upgrades) { $out[] = ['mixed_content', count($mixed) . ' insecure resource(s), e.g. ' . implode(', ', array_slice($mixed, 0, 3))]; }
 
         $can = $a['links_canonical'] ?? [];
         if (count($can) > 1) { $out[] = ['canonical_multiple', count($can) . ' canonical tags']; }
@@ -85,7 +87,11 @@ final class AuditChecks
 
         foreach ($fetches as $url => $f) {
             if (!empty($f['loop'])) { $out[] = ['redirect_loop', $url, 'The address keeps redirecting and never reaches a page']; }
-            elseif (count($f['hops'] ?? []) >= 2) { $out[] = ['redirect_chain', $f['hops'][0], implode(' → ', array_merge($f['hops'], [(string)$f['final']]))]; }
+            elseif (count($f['hops'] ?? []) >= 2) {
+                $d = implode(' → ', array_merge($f['hops'], [(string)$f['final']]));
+                if (mb_strlen($d) >= 500) { $d = $f['hops'][0] . ' → … → ' . (string)$f['final']; }   // the detail column holds 500 characters: keep the first and the final address whole
+                $out[] = ['redirect_chain', $f['hops'][0], $d];
+            }
         }
 
         foreach ($pages as $url => $p) {
@@ -116,7 +122,7 @@ final class AuditChecks
 
         if (empty($sitemap['skip'])) {
             $urls = $sitemap['urls'] ?? [];
-            if ($urls === []) { $out[] = ['sitemap_missing', $origin . '/', (string)($sitemap['error'] ?? 'No sitemap found')]; }
+            if ($urls === []) { if (empty($sitemap['partial'])) { $out[] = ['sitemap_missing', $origin . '/', (string)($sitemap['error'] ?? 'No sitemap found')]; } }   // a sitemap that exists but could not be read (too large, 5xx, timed out, .gz) is not "missing"
             else {
                 $listed = [];
                 foreach ($urls as $u) {
@@ -157,7 +163,7 @@ final class AuditChecks
         $out = [];
         if (str_starts_with(strtolower($finalUrl), 'https://') && empty($h['strict-transport-security'])) { $out[] = ['hdr_hsts', 'No Strict-Transport-Security header']; }
         if (strtolower(trim($h['x-content-type-options'] ?? '')) !== 'nosniff') { $out[] = ['hdr_nosniff', 'No X-Content-Type-Options: nosniff header']; }
-        if (empty($h['x-frame-options']) && !preg_match('/(^|;)\s*frame-ancestors\b/i', $h['content-security-policy'] ?? '')) { $out[] = ['hdr_frame', 'No X-Frame-Options header and no frame-ancestors in a Content-Security-Policy']; }
+        if (empty($h['x-frame-options']) && !preg_match('/(^|[;,])\s*frame-ancestors\b/i', $h['content-security-policy'] ?? '')) { $out[] = ['hdr_frame', 'No X-Frame-Options header and no frame-ancestors in a Content-Security-Policy']; }
         if (empty($h['referrer-policy'])) { $out[] = ['hdr_referrer', 'No Referrer-Policy header']; }
         return $out;
     }

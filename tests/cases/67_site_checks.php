@@ -17,6 +17,7 @@ test('hdr_frame is satisfied by X-Frame-Options or a CSP frame-ancestors', funct
     ok(!in_array('hdr_frame', $codes(AuditChecks::headers(['x-frame-options' => 'DENY'], 'https://a.example/'))));
     ok(!in_array('hdr_frame', $codes(AuditChecks::headers(['Content-Security-Policy' => "default-src 'self'; frame-ancestors 'self'"], 'https://a.example/'))));
     ok(in_array('hdr_frame', $codes(AuditChecks::headers(['Content-Security-Policy' => "default-src 'self'"], 'https://a.example/'))));
+    ok(!in_array('hdr_frame', $codes(AuditChecks::headers(['Content-Security-Policy' => ["default-src 'self'", "frame-ancestors 'self'"]], 'https://a.example/'))), 'a second CSP header (joined with ", ") counts');
 });
 test('imageSizes flags a 1.4 MB image, skips an unknown length, and never exceeds maxChecks requests', function () use ($mkClient) {
     $c = $mkClient(['https://a.example/big.jpg' => [200, ['Content-Length' => '1468006']], 'https://a.example/small.jpg' => [200, ['Content-Length' => '1000']], 'https://a.example/nolen.jpg' => [200, []]]);
@@ -141,4 +142,71 @@ test('audit comparison: changing days-left is neither new nor fixed and raises n
     } finally { SiteExpiry::$certReader = null; }
     eq(0, $s['new'], json_encode($s)); eq(0, $s['fixed']); eq(0, $s['new_high']);
     ok($t['new'] === 1 && $t['fixed'] === 1 && $t['new_high'] === 0, json_encode($t));   // thin_content word count still differs: new + fixed as before
+});
+
+/** Several audits of the same site in a row (no reset between them); returns each audit's summary plus its id. */
+$seq = function (...$webs) use ($db) {
+    foreach (['audits', 'audit_pages', 'audit_issues', 'jobs', 'sitemaps', 'rate_limits', 'pagespeed_runs'] as $t) { $db->query("TRUNCATE sw_$t"); }
+    Config::set('limits.crawl_delay_ms', 0); Config::set('sites.rdap_enabled', false);
+    $out = [];
+    foreach ($webs as $web) {
+        if (is_callable($web)) { $web(); continue; }   // a step between audits (simulates old data)
+        fakeWeb($web); SiteAudit::start(0, 'https://c.example/', null); while (Jobs::runNext()) {}
+        $a = $db->fetchOne('SELECT id, summary FROM sw_audits ORDER BY id DESC LIMIT 1');
+        $out[] = ['id' => (int)$a['id']] + json_decode((string)$a['summary'], true);
+    }
+    return $out;
+};
+$sm = fn (array $paths) => [200, ['Content-Type' => 'application/xml'], '<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . implode('', array_map(fn ($p) => "<url><loc>https://c.example$p</loc></url>", $paths)) . '</urlset>'];
+
+test('comparison: an issue whose detail is longer than its column (mixed content with long URLs) matches itself next time, so no alert every audit', function () use ($seq, $pg) {
+    Config::set('pagespeed.enabled', false);
+    $imgs = implode('', array_map(fn ($n) => '<img src="http://cdn.example/' . str_repeat($n, 220) . '.jpg" width="1" height="1">', ['a', 'b', 'c']));
+    $web = ['https://c.example/' => $pg('Home', $imgs)];
+    [$a, $b] = $seq($web, $web);
+    eq(1, $a['by_code']['mixed_content'] ?? 0);
+    eq(0, $b['new'], json_encode($b)); eq(0, $b['fixed']); eq(0, $b['new_high']);
+});
+test('comparison: a 0-page (robots-blocked) audit is never the one compared with', function () use ($seq, $pg) {
+    Config::set('pagespeed.enabled', false);
+    $ok = ['https://c.example/' => $pg('Home', '<img src="http://cdn.example/x.jpg" width="1" height="1">')];
+    $blocked = $ok + ['https://c.example/robots.txt' => [200, ['Content-Type' => 'text/plain'], "User-agent: *\nDisallow: /\n"]];
+    [$a, $b, $c] = $seq($ok, $blocked, $ok);
+    eq(0, $b['pages']); eq($a['id'], $c['previous_audit_id']); eq(0, $c['new'], json_encode($c)); eq(0, $c['new_high']);
+});
+test('comparison: the first audit after the new checks (previous audit has no checks_version) raises no new-high alert for them; they still show', function () use ($seq, $pg, $db) {
+    Config::set('pagespeed.enabled', false);
+    $web = ['https://c.example/' => $pg('Home', '<img src="http://cdn.example/x.jpg" width="1" height="1">')];
+    $legacy = function () use ($db) {   // what the code before this release left behind: no checks_version and none of the new codes
+        $id = (int)$db->fetchOne('SELECT MAX(id) i FROM sw_audits')['i'];
+        $s = json_decode((string)$db->fetchOne('SELECT summary FROM sw_audits WHERE id = :i', ['i' => $id])['summary'], true); unset($s['checks'], $s['checks_version']);
+        $db->update('audits', ['summary' => json_encode($s)], ['id' => $id]);
+        $db->query("DELETE FROM sw_audit_issues WHERE audit_id = $id AND code NOT IN ('" . implode("','", SiteAudit::V1_CODES) . "')");
+    };
+    [, $b] = $seq($web, $legacy, $web);
+    eq(1, $b['by_code']['mixed_content'] ?? 0, 'still in the report'); eq(0, $b['new'], json_encode($b)); eq(0, $b['new_high']);
+    eq(SiteAudit::CHECKS_VERSION, $b['checks_version']); ok(in_array('headers', $b['checks'], true) && in_array('sitemap', $b['checks'], true), json_encode($b['checks']));
+});
+test('comparison: a phase that did not run (sitemap unreadable) makes its codes neither fixed nor, next time, new', function () use ($seq, $pg, $sm) {
+    Config::set('pagespeed.enabled', false);
+    $base = ['https://c.example/' => $pg('Home'), 'https://c.example/gone' => [404, [], 'x']];
+    $good = $base + ['https://c.example/sitemap.xml' => $sm(['/', '/gone'])];
+    $bad = $base + ['https://c.example/sitemap.xml' => new \Sitewright\Core\ResponseTooLargeException('Response too large')];
+    [$a, $b, $c] = $seq($good, $bad, $good);
+    eq(1, $a['by_code']['sitemap_error'] ?? 0); ok(in_array('sitemap', $a['checks'], true)); ok(!in_array('sitemap', $b['checks'], true), json_encode($b['checks']));
+    eq(0, $b['fixed'], json_encode($b)); eq(0, $c['new'], json_encode($c)); eq(0, $c['new_high']);
+});
+test('comparison: a Core Web Vitals finding is new but never a new-high alert', function () use ($seq, $pg, $psi, $API) {
+    Config::set('pagespeed', ['enabled' => true, 'api_key' => '', 'strategy' => 'mobile', 'watch_days' => 7]); Config::set('audit.psi_pages', 1);
+    $k = $API . '?url=' . rawurlencode('https://c.example/') . '&strategy=mobile&category=performance';
+    $web = ['https://c.example/' => $pg('Home')];
+    [, $b] = $seq($web + [$k => $psi(['lcp' => 1000])], $web + [$k => $psi(['lcp' => 5200])]);
+    eq(1, $b['by_code']['cwv_lcp'] ?? 0); eq(1, $b['new'], json_encode($b)); eq(0, $b['new_high']);
+    Config::set('pagespeed.enabled', false);
+});
+test('the 5000-issue cap drops low findings first and keeps the order within a severity', function () {
+    $i = [['title_length', '/a', 'x'], ['mixed_content', '/b', 'x'], ['redirect_chain', '/c', 'x'], ['cert_expiring', '/d', 'x', 'high'], ['heading_skip', '/e', 'x'], ['broken_link', '/f', 'x']];
+    [$kept, $cut] = SiteAudit::capIssues($i, 4);
+    ok($cut); eq(['/b', '/d', '/f', '/c'], array_column($kept, 1));
+    eq([$i, false], SiteAudit::capIssues($i, 10));
 });

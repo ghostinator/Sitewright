@@ -6,14 +6,15 @@ use Sitewright\Core\Html;
 use Sitewright\Core\SeoAnalyzer;
 
 /** codes (and details) AuditChecks::page reports for a body/head, no network */
-$pc = function (string $body, string $head = '', string $url = 'https://ex.com/p/', ?int $bytes = null): array {
-    [, $h, $b] = html($body, $head);
+$pc = function (string $body, string $head = '', string $url = 'https://ex.com/p/', ?int $bytes = null, array $headers = []): array {
+    [, $h, $b] = html($body, $head); $h += $headers;
     $res = ['final_url' => $url, 'status' => 200, 'headers' => array_change_key_case($h), 'body' => $b, 'bytes' => $bytes ?? strlen($b), 'elapsed_ms' => 50, 'redirects' => [], 'content_type' => 'text/html'];
     $a = SeoAnalyzer::analyseHtml($res);
     $out = [];
     foreach (AuditChecks::page($a, $res, Html::load($b)) as [$c, $d]) { $out[$c] = $d; }
     return $out;
 };
+const SCORE_FIXTURE = 40;
 $img = fn (int $n, string $extra = '') => str_repeat('<img src="/a.jpg" width="10" height="10" alt="x"' . $extra . '>', $n);
 
 test('heading_skip names the jump', function () use ($pc) {
@@ -29,6 +30,11 @@ test('mixed_content only on https pages and names the URL', function () use ($pc
     ok(str_contains($pc('<img src="http://x/a.jpg" width="1" height="1">')['mixed_content'] ?? '', 'http://x/a.jpg'));
     ok(!isset($pc('<img src="http://x/a.jpg">', '', 'http://ex.com/p/')['mixed_content']));
     ok(!isset($pc('<a href="http://x/">l</a><img src="https://x/a.jpg">')['mixed_content']));
+});
+test('mixed_content is not raised when the response CSP upgrades insecure requests (the browser fixes it), in any header position', function () use ($pc) {
+    ok(!isset($pc('<img src="http://x/a.jpg" width="1" height="1">', '', 'https://ex.com/p/', null, ['Content-Security-Policy' => 'upgrade-insecure-requests'])['mixed_content']));
+    ok(!isset($pc('<img src="http://x/a.jpg" width="1" height="1">', '', 'https://ex.com/p/', null, ['Content-Security-Policy' => "default-src 'self', Upgrade-Insecure-Requests"])['mixed_content']));
+    ok(isset($pc('<img src="http://x/a.jpg" width="1" height="1">', '', 'https://ex.com/p/', null, ['Content-Security-Policy' => "default-src 'self'"])['mixed_content']));
 });
 test('canonical_multiple and canonical_offsite', function () use ($pc) {
     $r = $pc('<p>x</p>', '<link rel="canonical" href="https://ex.com/a"><link rel="canonical" href="https://ex.com/b">');
@@ -84,4 +90,9 @@ test('new analyser keys are present and the score is unchanged by them', functio
     eq([1, 3], $a['headings']['order']);
     eq(['/x'], $a['links_canonical']);
     eq(0, $a['schema_errors']);
+    // the score of the fixture is pinned, and removing every key the new checks added leaves it the same
+    $score = SeoAnalyzer::calculateScore($a);
+    $old = $a; unset($old['headings']['order'], $old['links_canonical'], $old['schema_errors'], $old['social'], $old['mixed'], $old['hreflang']);
+    foreach ($old['images']['images'] as &$im) { unset($im['has_dims'], $im['lazy']); } unset($im);
+    eq(SCORE_FIXTURE, $score); eq($score, SeoAnalyzer::calculateScore($old));
 });

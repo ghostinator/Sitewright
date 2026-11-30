@@ -4,6 +4,8 @@ declare(strict_types=1);
 use Sitewright\Core\Robots;
 use Sitewright\Core\SafeHttpClient;
 use Sitewright\Core\SitemapReader;
+use Sitewright\Core\ResponseTooLargeException;
+use Sitewright\Core\FetchTimeoutException;
 
 test('Robots::parse reads * rules and sitemaps, ignores other agents', function () {
     $r = Robots::parse("User-agent: Bot\nDisallow: /bot\n\nUser-agent: *\nDisallow: /a # c\nAllow: /a/ok\nDisallow:\nSitemap: https://e.com/s.xml\n");
@@ -61,4 +63,20 @@ test('SitemapReader marks a read partial when a child fails or is gz, but not wh
     }
     fakeWeb(['https://e.com/wp-sitemap.xml' => [200, [], $a]]);   // /sitemap.xml absent is normal
     eq(false, SitemapReader::read(SafeHttpClient::default(), 'https://e.com', [], microtime(true) + 10, 100)['partial']);
+});
+
+test('SitemapReader: an oversized, timed-out or 5xx sitemap (listed or guessed) makes the read partial; a truly absent one does not', function () {
+    foreach ([new ResponseTooLargeException('Response too large'), new FetchTimeoutException('Time budget exceeded'), [503, [], 'busy']] as $bad) {
+        fakeWeb(['https://e.com/sitemap.xml' => $bad]);
+        $r = SitemapReader::read(SafeHttpClient::default(), 'https://e.com', [], microtime(true) + 10, 100);
+        eq([], $r['urls']); eq(true, $r['partial'], 'guessed /sitemap.xml');
+        fakeWeb(['https://e.com/listed.xml' => $bad]);
+        eq(true, SitemapReader::read(SafeHttpClient::default(), 'https://e.com', ['https://e.com/listed.xml'], microtime(true) + 10, 100)['partial'], 'listed');
+    }
+    fakeWeb([]);
+    eq(false, SitemapReader::read(SafeHttpClient::default(), 'https://e.com', [], microtime(true) + 10, 100)['partial']);
+});
+test('Robots::parse keeps at most 2000 rules, so a huge robots.txt cannot hold the audit', function () {
+    $r = Robots::parse("User-agent: *\n" . str_repeat("Disallow: /x\nAllow: /y\n", 3000) . "Sitemap: https://e.com/s.xml\n");
+    eq(2000, count($r['disallow']) + count($r['allow'])); eq(['https://e.com/s.xml'], $r['sitemaps']);
 });

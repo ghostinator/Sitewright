@@ -75,6 +75,7 @@ docker exec -i sw-wp sh -c 'cat > /var/www/html/wp-content/mu-plugins/e2e-helper
 add_filter('sitewright_seo_plugin_active', fn ($b) => get_option('e2e_no_seo') === '1' ? false : $b);
 add_filter('robots_txt', fn ($o) => get_option('e2e_strip_sitemap') === '1' ? preg_replace('/^Sitemap:.*$/mi', '', $o) : $o, 5);
 add_action('send_headers', function () { if (get_option('e2e_xfo') === '1') { header('X-Frame-Options: DENY'); } }, 5);
+add_filter('the_content', fn ($c) => get_option('e2e_mark_content') === '1' ? $c . ' E2EFILTERED' : $c);
 PHP
 # HSTS goes out only on https: asked as if the request were https, with the owner's tick and the fix on
 got=$($CLI wp eval 'update_option("sitewright_consent", ["site_fixes" => true], false); update_option("sitewright_fix_hsts", "1", true); update_option("sitewright_fix_nosniff", "1", true); update_option("sitewright_fix_upgrade_insecure", "1", true); $a = Sitewright_Agent::wanted_headers(); $_SERVER["HTTPS"] = "on"; $b = Sitewright_Agent::wanted_headers(); delete_option("sitewright_fix_hsts"); delete_option("sitewright_fix_nosniff"); delete_option("sitewright_fix_upgrade_insecure"); delete_option("sitewright_consent"); echo json_encode([$a, $b]);' 2>&1 | tail -1)

@@ -13,21 +13,24 @@ final class Remedies
     public static array $extra = [];
 
     private const REDIRECT = ['action' => 'redirect', 'label' => 'Create a redirect', 'needs' => 'redirect'];
+    /** The plugin version that has the /site-fixes route and the "Site fixes" box. */
+    public const FIXES_MIN_VERSION = '1.5.0';
+    public const UPDATE_PLUGIN = 'Update the Sitewright plugin on this site to version 1.5.0 or newer to use this fix.';
 
     public const CATALOG = [
         'broken_link' => ['steps' => [
             'generic' => ['Open the page named in the Page column and find the link to the address in the Detail column.', 'Change the link to a page that exists, or delete the link.', 'Or keep the link and redirect the missing address to the closest live page (use the fix button if shown).'],
-            'wordpress' => ['In WordPress open Pages (or Posts) and edit the page named in the Page column.', 'Click the link text, press the pencil icon, and paste the correct address (or press the unlink icon to remove it). Click Update.', 'If many pages link to it (a menu item), go to Appearance, Menus and fix it there once.'],
+            'wordpress' => ['In WordPress open Pages (or Posts) and edit the page named in the Page column.', 'Click the link text, press the pencil icon, and paste the correct address (or press the unlink icon to remove it). Click Update.', 'If many pages link to it (a menu item), go to Appearance, Menus (block themes: Appearance, Editor, Navigation) and fix it there once.'],
         ], 'fix' => self::REDIRECT],
         'no_https' => ['steps' => [
             'generic' => ['Install an SSL certificate for the domain (your host usually offers one free, often called "Let\'s Encrypt" or "Free SSL").', 'Make every http:// address redirect to its https:// version (your host\'s control panel usually has a "Force HTTPS" switch).', 'Update links and images that still start with http:// to https://.'],
-            'wordpress' => ['In WordPress go to Settings, General and change both WordPress Address (URL) and Site Address (URL) to start with https://. Click Save Changes.', 'Ask your host to turn on a free SSL certificate and "Force HTTPS" if the site does not load on https:// yet.', 'Fix any remaining http:// links in Appearance, Menus and in your pages.'],
+            'wordpress' => ['In WordPress go to Settings, General and change both WordPress Address (URL) and Site Address (URL) to start with https://. Click Save Changes.', 'Ask your host to turn on a free SSL certificate and "Force HTTPS" if the site does not load on https:// yet.', 'Fix any remaining http:// links in Appearance, Menus (block themes: Appearance, Editor, Navigation) and in your pages.'],
         ], 'fix' => null],
         'missing_title' => ['steps' => [
             'generic' => ['Open the page\'s HTML and add <title>Your page title</title> inside <head>.', 'Make it unique and descriptive, about 50 to 60 characters, with the main topic first.'],
-            'wordpress' => ['Edit the page in WordPress. Make sure the Title field at the top of the editor is filled in, then click Update.', 'If your theme still shows no title, check Appearance, Editor for a missing wp_head() or ask the theme author.'],
+            'wordpress' => ['Edit the page in WordPress. Make sure the Title field at the top of the editor is filled in, then click Update.', 'If the page source still has no <title>, the usual cause is a classic theme that does not declare title support: its functions.php needs add_theme_support(\'title-tag\') (ask the theme author, or add it in a child theme). Block themes include it already: there, check that no plugin removes the title.'],
             'rank_math' => ['Edit the page, open the Rank Math panel (the "RM" icon top right), click Edit Snippet, and fill in the Title field. Click Update.'],
-            'yoast' => ['Edit the page, scroll to the Yoast SEO box, click Edit snippet (or "Google preview"), and fill in the SEO title. Click Update.'],
+            'yoast' => ['Edit the page, open the Yoast SEO box below the content (or the Yoast icon in the top bar), stay on its SEO tab, and fill in the SEO title field. Click Update.'],
         ], 'fix' => null],
         'broken_external_link' => ['steps' => [
             'generic' => ['Open the page named in the Page column and find the link in the Detail column.', 'Open that address in a browser. If the page is gone, delete the link or replace it with a working page on the same topic.'],
@@ -37,7 +40,7 @@ final class Remedies
             'generic' => ['Add <meta name="description" content="A one or two sentence summary of this page"> inside <head>.', 'Keep it about 120 to 155 characters and make it different on every page.'],
             'wordpress' => ['WordPress itself has no description field. Install Rank Math or Yoast SEO (Plugins, Add New), or ask your theme author to add one.'],
             'rank_math' => ['Edit the page, then Rank Math panel, Edit Snippet, Description. Type a one or two sentence summary and click Update.'],
-            'yoast' => ['Edit the page, then in the Yoast SEO box find Meta description (under Edit snippet). Type a one or two sentence summary and click Update.'],
+            'yoast' => ['Edit the page, open the Yoast SEO box below the content (or the Yoast icon in the top bar), and on its SEO tab fill in the Meta description field with a one or two sentence summary. Click Update.'],
         ], 'fix' => null],
         'missing_h1' => ['steps' => [
             'generic' => ['Add one <h1>Main heading of the page</h1> near the top of the page content.', 'It should say what the page is about, in plain words.'],
@@ -45,10 +48,10 @@ final class Remedies
         ], 'fix' => null],
         'noindex' => ['steps' => [
             'generic' => ['If the page should be found in search, remove <meta name="robots" content="noindex"> from <head> (or the "X-Robots-Tag: noindex" header from the server).', 'If it is meant to be hidden (thank-you pages, internal pages), ignore this finding.'],
-            'wordpress' => ['In WordPress go to Settings, Reading and make sure "Discourage search engines from indexing this site" is NOT ticked, then click Save Changes.', 'Then check the page itself (see the SEO plugin steps) for a per-page noindex setting.'],
-            'rank_math' => ['Edit the page, Rank Math panel, Advanced tab, Robots Meta: tick "Index" and untick "No Index". Click Update.'],
-            'yoast' => ['Edit the page, Yoast SEO box, Advanced section, "Allow search engines to show this page in search results?" set to Yes. Click Update.'],
-        ], 'fix' => null],
+            'wordpress' => ['In WordPress go to Settings, Reading and make sure "Discourage search engines from indexing this site" is NOT ticked, then click Save Changes (the fix button, if shown, does this). When it is ticked, every page carries noindex.', 'Then check the page itself (see the SEO plugin steps) for a per-page noindex setting.'],
+            'rank_math' => ['First check Settings, Reading: "Discourage search engines from indexing this site" must NOT be ticked (it puts noindex on every page; the fix button, if shown, unticks it).', 'Then edit the page, Rank Math panel, Advanced tab, Robots Meta: tick "Index" and untick "No Index". Click Update.'],
+            'yoast' => ['First check Settings, Reading: "Discourage search engines from indexing this site" must NOT be ticked (it puts noindex on every page; the fix button, if shown, unticks it).', 'Then edit the page, Yoast SEO box, Advanced section, "Allow search engines to show this page in search results?" set to Yes. Click Update.'],
+        ], 'fix' => ['action' => 'plugin_search_visibility', 'label' => 'Allow search engines on this site', 'needs' => 'site_fixes'], 'only_platform' => 'wordpress'],
         'thin_content' => ['steps' => [
             'generic' => ['Add real, useful content: answer the questions a visitor would have about this topic (aim for at least 300 words).', 'If the page has no purpose of its own, merge it into a stronger page and redirect the old address to it.'],
         ], 'fix' => null],
@@ -73,15 +76,15 @@ final class Remedies
         ], 'fix' => null],
         'orphan_page' => ['steps' => [
             'generic' => ['Add a link to this page from a related page or from your main menu.', 'If the page is not meant to be found, unpublish it and remove it from the sitemap.'],
-            'wordpress' => ['Go to Appearance, Menus, tick the page under Pages, click Add to Menu, then Save Menu. Or edit a related page and add a link to it.', 'To hide it instead, edit the page and set Status to Draft, then click Update.'],
+            'wordpress' => ['Go to Appearance, Menus, tick the page under Pages, click Add to Menu, then Save Menu (block themes: Appearance, Editor, Navigation, then add a Page Link and Save). Or edit a related page and add a link to it.', 'To hide it instead, edit the page and set Status to Draft, then click Update.'],
         ], 'fix' => null],
         'title_length' => ['steps' => [
-            'generic' => ['Rewrite the <title> so it is between 30 and 60 characters (or the range set under Settings), main topic first.'],
+            'generic' => ['Rewrite the <title> so it is between {title_min} and {title_max} characters (the range set in Sitewright Settings, SEO scoring), main topic first.'],
             'rank_math' => ['Edit the page, Rank Math panel, Edit Snippet, Title. The counter shows the length. Click Update.'],
             'yoast' => ['Edit the page, Yoast SEO box, SEO title. The coloured bar below it shows the length. Click Update.'],
         ], 'fix' => null],
         'description_length' => ['steps' => [
-            'generic' => ['Rewrite the meta description so it is between 70 and 160 characters (or the range set under Settings).'],
+            'generic' => ['Rewrite the meta description so it is between {meta_min} and {meta_max} characters (the range set in Sitewright Settings, SEO scoring).'],
             'rank_math' => ['Edit the page, Rank Math panel, Edit Snippet, Description. The counter shows the length. Click Update.'],
             'yoast' => ['Edit the page, Yoast SEO box, Meta description. The coloured bar below it shows the length. Click Update.'],
         ], 'fix' => null],
@@ -101,8 +104,8 @@ final class Remedies
         ], 'fix' => null],
         'redirected_link' => ['steps' => [
             'generic' => ['Open the page named in the Page column and change the link to the final address shown in the Detail column.'],
-            'wordpress' => ['Edit the page, click the link, press the pencil icon and paste the final address. Menu links: Appearance, Menus, expand the item and change its URL. Click Update or Save Menu.'],
-        ], 'fix' => self::REDIRECT],
+            'wordpress' => ['Edit the page, click the link, press the pencil icon and paste the final address. Menu links: Appearance, Menus (block themes: Appearance, Editor, Navigation), select the item and change its URL. Click Update, Save Menu or Save.'],
+        ], 'fix' => null],   // a redirect rule would only replace one redirect with another: the link itself has to change
         'nap_phone_differs' => ['steps' => [
             'generic' => ['Find the page named in the Page column and change the phone number to your main number (the one in the setup guide), or delete the old number.', 'If it is a second line on purpose, ignore this finding.'],
             'rank_math' => ['Also check Rank Math, Titles & Meta, Local SEO, Phone Number: it is published to search engines.'],
@@ -239,9 +242,9 @@ final class Remedies
             'yoast' => ['Go to Yoast SEO, Settings, and check that this content type is shown in search results (which also puts it in the sitemap), then check the page\'s own Advanced settings.'],
         ], 'fix' => null],
         'robots_blocks_all' => ['steps' => [
-            'generic' => ['Open yoursite.com/robots.txt. If it has "User-agent: *" followed by "Disallow: /", delete that Disallow line (or change it to "Disallow:" with nothing after it). This usually happens when a development setting was left on.'],
-            'wordpress' => ['Go to Settings, Reading and untick "Discourage search engines from indexing this site", then click Save Changes. Also check your SEO plugin\'s robots.txt editor, and any file called robots.txt in the site\'s folder.'],
-        ], 'fix' => ['action' => 'plugin_search_visibility', 'label' => 'Allow search engines', 'needs' => 'site_fixes']],
+            'generic' => ['Open yoursite.com/robots.txt in a browser. If it has "User-agent: *" followed by "Disallow: /", delete that Disallow line (or change it to "Disallow:" with nothing after it). This usually happens when a development or staging setting was left on.', 'The file is either a real file in the site\'s main folder (change it with your host\'s file manager or FTP) or made by your site builder or SEO tool (change it in its robots.txt setting).'],
+            'wordpress' => ['Open yoursite.com/robots.txt in a browser to see the rule. WordPress itself no longer writes "Disallow: /", so it comes from one of these places.', 'A real robots.txt file in the site\'s main folder (next to wp-config.php): open your host\'s file manager or FTP, and edit or delete that file.', 'A robots.txt edited in your SEO plugin: Rank Math, General Settings, Edit robots.txt; Yoast SEO, Tools, File editor; other SEO plugins have a similar robots.txt setting. Remove the "Disallow: /" line there and save.', 'Your host\'s staging or "maintenance" feature, or a staging, coming-soon or maintenance plugin: switch it off for the live site. If you are not sure which one it is, ask your host.'],
+        ], 'fix' => null],
         'robots_missing_sitemap' => ['steps' => [
             'generic' => ['Add a line "Sitemap: https://yoursite.com/sitemap.xml" (your real sitemap address) to the end of robots.txt.'],
             'wordpress' => ['WordPress adds this line by itself unless a plugin or a real robots.txt file replaces it. Check your SEO plugin\'s robots.txt editor, or use the fix button if shown.'],
@@ -249,19 +252,19 @@ final class Remedies
         'hdr_hsts' => ['steps' => [
             'generic' => ['Make sure the whole site works on https:// first, because HSTS is hard to undo: browsers remember it for months.', 'In your host\'s control panel, or the server settings, add the header: Strict-Transport-Security: max-age=31536000', 'If your site is behind Cloudflare, open the Cloudflare dashboard, SSL/TLS, Edge Certificates, and turn on HTTP Strict Transport Security (HSTS).'],
             'wordpress' => ['Make sure every page loads on https:// first, because HSTS is hard to undo: browsers remember it for months.', 'Use the fix button if shown (it adds the header from the Sitewright plugin), or ask your host to add: Strict-Transport-Security: max-age=31536000', 'A security plugin you already use may have an HSTS option; look in its settings for "HSTS" or "Strict Transport Security".'],
-        ], 'fix' => ['action' => 'plugin_headers', 'label' => 'Add the HSTS header', 'needs' => 'site_fixes', 'confirm' => true, 'https_only' => true]],
+        ], 'fix' => ['action' => 'plugin_headers', 'label' => 'Add the Strict-Transport-Security (HSTS) header', 'needs' => 'site_fixes', 'confirm' => true, 'https_only' => true]],
         'hdr_nosniff' => ['steps' => [
             'generic' => ['Add the response header X-Content-Type-Options: nosniff in your host\'s control panel or server settings.', 'On Apache add to .htaccess: Header set X-Content-Type-Options "nosniff". On nginx add: add_header X-Content-Type-Options "nosniff" always;', 'Behind Cloudflare, add it with a Transform Rule (Rules, Transform Rules, Modify Response Header).'],
             'wordpress' => ['Use the fix button if shown, or ask your host to add the header X-Content-Type-Options: nosniff.', 'Or add this line to the .htaccess file in the site\'s main folder (Apache hosting): Header set X-Content-Type-Options "nosniff"'],
-        ], 'fix' => ['action' => 'plugin_headers', 'label' => 'Add the missing security headers', 'needs' => 'site_fixes']],
+        ], 'fix' => ['action' => 'plugin_headers', 'label' => 'Add the X-Content-Type-Options header', 'needs' => 'site_fixes']],
         'hdr_frame' => ['steps' => [
             'generic' => ['Add the response header X-Frame-Options: SAMEORIGIN in your host\'s control panel or server settings (use DENY if nothing should ever embed your pages).', 'On Apache add to .htaccess: Header always set X-Frame-Options "SAMEORIGIN". On nginx add: add_header X-Frame-Options "SAMEORIGIN" always;', 'Alternatively send Content-Security-Policy: frame-ancestors \'self\'.'],
             'wordpress' => ['Use the fix button if shown, or ask your host to add the header X-Frame-Options: SAMEORIGIN.', 'Or add to the .htaccess file in the site\'s main folder (Apache hosting): Header always set X-Frame-Options "SAMEORIGIN"'],
-        ], 'fix' => ['action' => 'plugin_headers', 'label' => 'Add the missing security headers', 'needs' => 'site_fixes']],
+        ], 'fix' => ['action' => 'plugin_headers', 'label' => 'Add the X-Frame-Options header', 'needs' => 'site_fixes']],
         'hdr_referrer' => ['steps' => [
             'generic' => ['Add the response header Referrer-Policy: strict-origin-when-cross-origin in your host\'s control panel or server settings.', 'On Apache add to .htaccess: Header set Referrer-Policy "strict-origin-when-cross-origin". On nginx add: add_header Referrer-Policy "strict-origin-when-cross-origin" always;'],
             'wordpress' => ['Use the fix button if shown, or ask your host to add the header Referrer-Policy: strict-origin-when-cross-origin.', 'Or add to the .htaccess file in the site\'s main folder (Apache hosting): Header set Referrer-Policy "strict-origin-when-cross-origin"'],
-        ], 'fix' => ['action' => 'plugin_headers', 'label' => 'Add the missing security headers', 'needs' => 'site_fixes']],
+        ], 'fix' => ['action' => 'plugin_headers', 'label' => 'Add the Referrer-Policy header', 'needs' => 'site_fixes']],
         'cert_expiring' => ['steps' => [
             'generic' => ['Log in to your hosting control panel and look for "SSL/TLS", "Let\'s Encrypt" or "Free SSL". Choose Renew (or Reissue) for this domain.', 'If your host renews automatically but the date is still close, ask their support to run the renewal now.', 'If the site is behind Cloudflare, check SSL/TLS, Edge Certificates in the Cloudflare dashboard, and check the certificate on your own server too.', 'If you bought the certificate, renew it with the company you bought it from and install the new files.'],
         ], 'fix' => null],
@@ -293,7 +296,7 @@ final class Remedies
     ];
 
     /**
-     * @param array{platform?:?string,seo_plugin?:?string,connected?:bool,features?:array<string,bool>,role?:string} $ctx
+     * @param array{platform?:?string,seo_plugin?:?string,connected?:bool,features?:array<string,bool>,role?:string,plugin_version?:?string,https?:bool} $ctx
      * @return array{steps:list<string>,fix:?array{action:string,label:string,available:bool,why_not:?string}}
      */
     public static function for(string $code, array $ctx): array
@@ -302,30 +305,41 @@ final class Remedies
         if ($e === null) { return ['steps' => [], 'fix' => null]; }
         $plugin = $ctx['seo_plugin'] ?? null;
         $platform = strtolower((string)($ctx['platform'] ?? ''));
-        $steps = $e['steps'][(string)$plugin] ?? ($platform === 'wordpress' ? ($e['steps']['wordpress'] ?? null) : null) ?? $e['steps']['generic'];
+        // the steps key is one of four known names, never a raw string from the site
+        $key = in_array($plugin, ['rank_math', 'yoast'], true) && isset($e['steps'][$plugin]) ? $plugin : ($platform === 'wordpress' && isset($e['steps']['wordpress']) ? 'wordpress' : 'generic');
+        $steps = array_map([self::class, 'fill'], $e['steps'][$key]);
         $fix = $e['fix'] ?? null;
         if ($fix !== null && isset($e['only_seo_plugin']) && $plugin !== $e['only_seo_plugin']) { $fix = null; }
+        if ($fix !== null && isset($e['only_platform']) && $platform !== '' && $platform !== $e['only_platform']) { $fix = null; }   // unknown platform: a connected plugin means WordPress
         if ($fix === null) { return ['steps' => $steps, 'fix' => null]; }
         $role = (string)($ctx['role'] ?? 'viewer');
         $why = null;
         if (empty($ctx['connected'])) { $why = 'Connect the WordPress plugin first'; }
+        elseif (($fix['needs'] ?? '') === 'site_fixes' && version_compare((string)($ctx['plugin_version'] ?? '') ?: '0', self::FIXES_MIN_VERSION, '<')) { $why = self::UPDATE_PLUGIN; }
         elseif (!empty($fix['https_only']) && ($ctx['https'] ?? true) === false) { $why = 'This site is not served over https, so this fix would break it'; }
         elseif (($fix['needs'] ?? '') === 'site_fixes' && empty($ctx['features']['site_fixes'])) { $why = "The site owner has not ticked 'Site fixes' in WordPress, Settings, Sitewright"; }
         elseif ((Accounts::ROLES[$role] ?? 0) < Accounts::ROLES['editor']) { $why = 'Your role cannot make changes'; }
         return ['steps' => $steps, 'fix' => ['action' => $fix['action'], 'label' => $fix['label'], 'available' => $why === null, 'why_not' => $why] + (empty($fix['confirm']) ? [] : ['confirm' => true])];
     }
 
-    /** The context for one site (0 or unknown: nothing known, no plugin). @return array{platform:?string,seo_plugin:?string,connected:bool,features:array<string,bool>,role:string,https:bool} */
+    /** Placeholders in step texts that come from the settings ({title_min} and so on), filled in when the steps are shown. */
+    private static function fill(string $step): string
+    {
+        return str_contains($step, '{') ? strtr($step, ['{title_min}' => (string)Config::get('seo.title_min'), '{title_max}' => (string)Config::get('seo.title_max'), '{meta_min}' => (string)Config::get('seo.meta_min'), '{meta_max}' => (string)Config::get('seo.meta_max')]) : $step;
+    }
+
+    /** The context for one site (0 or unknown: nothing known, no plugin). @return array{platform:?string,seo_plugin:?string,connected:bool,features:array<string,bool>,role:string,https:bool,plugin_version:?string} */
     public static function contextFor(int $siteId, string $role): array
     {
-        $ctx = ['platform' => null, 'seo_plugin' => null, 'connected' => false, 'features' => [], 'role' => $role, 'https' => false];   // features: the consent map from the site's last sync; unknown (never synced) counts as nothing ticked
+        $ctx = ['platform' => null, 'seo_plugin' => null, 'connected' => false, 'features' => [], 'role' => $role, 'https' => false, 'plugin_version' => null];   // features: the consent map from the site's last sync; unknown (never synced) counts as nothing ticked
         if ($siteId <= 0) { return $ctx; }
         $db = Database::getInstance();
-        $s = $db->fetchOne('SELECT sync_enabled, secret_enc, features, base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]);
+        $s = $db->fetchOne('SELECT * FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]);   // *, not a column list: before migration 036 there is no features column, which then means nothing ticked
         $ctx['connected'] = $s !== null && (int)$s['sync_enabled'] === 1 && (string)$s['secret_enc'] !== '';
         if ($s === null) { return $ctx; }
         $ctx['https'] = strtolower((string)parse_url((string)$s['base_url'], PHP_URL_SCHEME)) === 'https';
-        $f = $s['features'] === null ? null : json_decode((string)$s['features'], true);
+        $ctx['plugin_version'] = ($s['plugin_version'] ?? null) === null ? null : (string)$s['plugin_version'];
+        $f = ($s['features'] ?? null) === null ? null : json_decode((string)$s['features'], true);
         if (is_array($f)) { foreach ($f as $k => $v) { if ($v === true) { $ctx['features'][(string)$k] = true; } } }
         $p = $db->fetchOne('SELECT value, found FROM `' . $db->t('site_profile') . "` WHERE site_id = :s AND field = 'platform'", ['s' => $siteId]);
         $ctx['platform'] = $p === null ? null : ((string)($p['value'] ?? '') !== '' ? (string)$p['value'] : ((string)($p['found'] ?? '') ?: null));

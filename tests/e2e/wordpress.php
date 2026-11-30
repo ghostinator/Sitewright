@@ -221,7 +221,7 @@ $check('site fixes: an unsigned POST is refused as unsigned', $fx('POST', ['soci
 $check('site fixes: nothing was switched on by the refused calls', $optGet('sitewright_fix_nosniff') === '' && $optGet('sitewright_fix_social') === '');
 $setConsent(['site_fixes']); $opt('blog_public', '0');
 $x = $fx('GET', null); $j = $x['json'];
-$check('site fixes: the read shows everything off, the SEO plugin that is active, and whether a physical robots.txt exists', $x['status'] === 200 && $j['headers'] === ['nosniff' => false, 'frame' => false, 'referrer' => false, 'hsts' => false] && $j['upgrade_insecure'] === false && $j['social'] === false && $j['robots_sitemap'] === false && $j['search_visible'] === false && $j['seo_plugin'] === 'yoast' && $j['robots_physical_file'] === false, json_encode($j));
+$check('site fixes: the read shows everything off, the SEO plugin that is active, and whether a physical robots.txt exists', $x['status'] === 200 && $j['headers'] === ['nosniff' => false, 'frame' => false, 'referrer' => false, 'hsts' => false] && $j['upgrade_insecure'] === false && $j['social'] === false && $j['robots_sitemap'] === false && $j['search_visible'] === false && $j['seo_plugin'] === 'yoast' && $j['robots_physical_file'] === false && $j['https'] === false && is_bool($j['core_sitemaps']), json_encode($j));
 $check('site fixes: the read has no cache headers that allow storing', str_contains(strtolower(json_encode($x['headers'])), 'no-store'));
 $check('site fixes: a front-page request carries none of the headers yet', $head('/', 'x-content-type-options') === '' && $head('/', 'content-security-policy') === '');
 $x = $fx('POST', ['headers' => ['nosniff' => 'yes']]); $check('site fixes: a value that is not true/false is a 400 and nothing changes', $x['status'] === 400 && $optGet('sitewright_fix_nosniff') === '');
@@ -232,7 +232,7 @@ $check('site fixes: switching nosniff on returns the new state; unknown keys are
 $check('site fixes: a front-page request now carries X-Content-Type-Options: nosniff (and not the ones still off)', $head('/', 'x-content-type-options') === 'nosniff' && $head('/', 'x-frame-options') === '' && $head('/', 'referrer-policy') === '');
 $x = $fx('POST', ['headers' => ['frame' => true, 'referrer' => true, 'hsts' => true], 'upgrade_insecure' => true]);
 $check('site fixes: frame and referrer give their exact values, and upgrade-insecure-requests is NOT sent over plain http (it would break an http-only site)', $head('/hello/', 'x-frame-options') === 'sameorigin' && $head('/hello/', 'referrer-policy') === 'strict-origin-when-cross-origin' && $head('/hello/', 'content-security-policy') === '', $head('/hello/', 'x-frame-options') . ' ' . $head('/hello/', 'content-security-policy'));
-$check('site fixes: HSTS is on in the settings but not sent on a plain-http request', $x['json']['headers']['hsts'] === true && $head('/', 'strict-transport-security') === '');
+$check('site fixes: HSTS and upgrade-insecure are stored but not sent on plain http, and the read says so (not in force)', $optGet('sitewright_fix_hsts') === '1' && $x['json']['headers']['hsts'] === false && $x['json']['upgrade_insecure'] === false && $head('/', 'strict-transport-security') === '', json_encode($x['json']));
 $setConsent(['media']);
 $check('site fixes: the owner unticks it and every header stops at once', $head('/', 'x-content-type-options') === '' && $head('/', 'content-security-policy') === '' && $head('/', 'x-frame-options') === '');
 $setConsent(['site_fixes']);
@@ -251,6 +251,19 @@ $body = (string)$http("$WP/hello/")['body'];
 $check('site fixes: with no SEO plugin, a post gets og:title once (its title), og:url, and twitter:card', substr_count($body, 'property="og:title"') === 1 && str_contains($body, 'property="og:title" content="Hello world"') && substr_count($body, 'name="twitter:card"') === 1 && str_contains($body, 'property="og:url" content="' . $WP . '/hello/"'));
 $check('site fixes: the front page gets og:title once, with the site name; a 404 page gets none', $ogCount('/') === 1 && str_contains((string)$http("$WP/")['body'], 'property="og:title" content="E2E"') && $ogCount('/no-such-page-xyz/') === 0);
 $check('site fixes: the tags are escaped (the title Hello <em>world</em> arrives as plain text)', preg_match('/property="og:title" content="([^"]*)"/', $body, $om) === 1 && !str_contains($om[1], '<'));
+// the description is plain text from the content: shortcodes stripped, and no the_content filters run in the head (the helper's filter marks its output)
+$hello = (int)$wpdb->query("SELECT ID FROM wp_posts WHERE post_name = 'hello' AND post_type = 'post'")->fetchColumn();
+$wpdb->prepare("UPDATE wp_posts SET post_content = ? WHERE ID = ?")->execute(['Hello [gallery] there <b>bold</b> words', $hello]); $opt('e2e_mark_content', '1');
+$body = (string)$http("$WP/hello/")['body'];
+$check('site fixes: og:description is the content as plain text, shortcodes removed, without running the_content filters', str_contains($body, 'property="og:description" content="Hello there bold words"') && !preg_match('/og:description[^>]*E2EFILTERED/', $body) && str_contains($body, 'E2EFILTERED'), preg_match('/<meta property="og:description"[^>]*>/', $body, $dm) ? $dm[0] : 'no og:description');
+$wpdb->prepare("UPDATE wp_posts SET post_content = '' WHERE ID = ?")->execute([$hello]); $opt('e2e_mark_content', '0');
+// a password-protected post: never its featured image or its excerpt
+$locked = (int)$wpdb->query("SELECT ID FROM wp_posts WHERE post_name = 'locked'")->fetchColumn();
+$imgId = (int)$wpdb->query("SELECT ID FROM wp_posts WHERE post_type = 'attachment' AND post_mime_type = 'image/png' ORDER BY ID LIMIT 1")->fetchColumn();
+$wpdb->prepare("UPDATE wp_posts SET post_excerpt = 'Secret summary' WHERE ID = ?")->execute([$locked]);
+$wpdb->prepare("INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (?, '_thumbnail_id', ?)")->execute([$locked, $imgId]);
+$body = (string)$http("$WP/locked/")['body'];
+$check('site fixes: a password-protected post gets no og:image and no og:description (its title only)', $imgId > 0 && substr_count($body, 'property="og:title"') === 1 && !str_contains($body, 'property="og:image"') && !str_contains($body, 'property="og:description"') && !str_contains($body, 'Secret summary'), preg_match_all('/<meta property="og:[^>]*>/', $body, $lm) ? implode(' ', $lm[0]) : 'no og tags');
 $setConsent(['media']); $check('site fixes: unticked, the social tags stop', $ogCount('/hello/') === 0); $setConsent(['site_fixes']);
 $fx('POST', ['social' => false]); $check('site fixes: switched off, the social tags stop', $ogCount('/hello/') === 0);
 $opt('e2e_no_seo', '0');
@@ -264,6 +277,7 @@ $opt('e2e_strip_sitemap', '0');
 $check('site fixes: when robots.txt already has a Sitemap line (WordPress adds one itself) there is still exactly one', $sm() === 1);
 $fx('POST', ['robots_sitemap' => false]); $opt('blog_public', '0');
 $x = $fx('GET', null); $check('site fixes: the read says the search visibility is off', $x['json']['search_visible'] === false);
+$opt('blog_public', '1'); $check('site fixes: the read says whether WordPress\'s own sitemap is on (it is, on a public site)', $fx('GET', null)['json']['core_sitemaps'] === true); $opt('blog_public', '0');
 $x = $fx('POST', ['search_visible' => true]);
 $check('site fixes: search_visible true sets blog_public to 1 and returns it', $x['status'] === 200 && $x['json']['search_visible'] === true && $optGet('blog_public') === '1', json_encode($x['json']));
 $check('site fixes: the status feature list includes site_fixes', array_key_exists('site_fixes', $get('/sitewright/v1/status')['json']['features'] ?? []));

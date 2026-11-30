@@ -16,6 +16,8 @@ final class SiteSync
         return hash_hmac('sha256', strtoupper($method) . "\n" . $route . "\n" . $t . "\n" . $nonce . "\n" . hash('sha256', $body), $secret);
     }
 
+    public const NOT_FOUND = 'Plugin not found at that URL (is it installed and active, and is the REST API reachable?)';
+
     /** Job handler: payload {site_id, force?}. */
     public static function handleJob(array $p): array
     {
@@ -31,7 +33,8 @@ final class SiteSync
             $out['pulled'] = self::pull($site, $secret);
             $out['pushed'] = self::push($site, $secret, !empty($p['force']));
             SiteRemote::run($site, $secret, $status, !empty($p['force']));   // optional, owner-approved extras; never fails the sync
-            $db->query('UPDATE `' . $db->t('sites') . "` SET last_sync_at = NOW(), last_status = 'ok', last_error = NULL, sync_requested = 0, plugin_version = :v, features = :f WHERE id = :i", ['f' => self::featuresJson($status), 'v' => mb_substr((string)($status['plugin_version'] ?? ''), 0, 20), 'i' => $id]);
+            $db->query('UPDATE `' . $db->t('sites') . "` SET last_sync_at = NOW(), last_status = 'ok', last_error = NULL, sync_requested = 0, plugin_version = :v WHERE id = :i", ['v' => mb_substr((string)($status['plugin_version'] ?? ''), 0, 20), 'i' => $id]);
+            self::storeFeatures($id, $status);
             return ['message' => 'Synced', 'data' => $out];
         } catch (JobRetryException | JobFailedException | ConfigException $e) {
             $db->query('UPDATE `' . $db->t('sites') . "` SET last_sync_at = NOW(), last_status = 'error', last_error = :e, sync_requested = 0 WHERE id = :i", ['e' => mb_substr($e->getMessage(), 0, 250), 'i' => $id]);
@@ -102,7 +105,7 @@ final class SiteSync
         $s = (int)$res['status'];
         if ($s >= 300 && $s < 400) { throw new JobFailedException('The site redirected the API call (check the site URL: http vs https, www, trailing path)', 502); }
         if ($s === 401 || $s === 403) { self::explainDenied((string)$res['body']); }
-        if ($s === 404) { throw new JobFailedException('Plugin not found at that URL (is it installed and active, and is the REST API reachable?)', 502); }
+        if ($s === 404) { throw new JobFailedException(self::NOT_FOUND, 502); }
         if ($s >= 500 || $s === 429) { throw new JobRetryException("The site answered HTTP $s", 300); }
         if ($s !== 200) { throw new JobFailedException("The site answered HTTP $s", 502); }
         $data = json_decode((string)$res['body'], true);
@@ -111,6 +114,14 @@ final class SiteSync
     }
 
     /** The owner's consent map as the plugin reported it (booleans only), kept so the app can tell which fixes are on offer without asking the site. */
+    /** The consent map, in its own statement: a database without migration 036 (no features column) must not break the sync. */
+    private static function storeFeatures(int $id, array $status): void
+    {
+        static $warned = false;
+        try { Database::getInstance()->query('UPDATE `' . Database::getInstance()->t('sites') . '` SET features = :f WHERE id = :i', ['f' => self::featuresJson($status), 'i' => $id]); }
+        catch (DatabaseException $e) { if (!$warned) { $warned = true; Logger::warn('site_features_not_stored', ['site' => $id, 'hint' => 'run the database migrations']); } }
+    }
+
     private static function featuresJson(array $status): ?string
     {
         if (!is_array($status['features'] ?? null)) { return null; }

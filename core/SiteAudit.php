@@ -25,8 +25,8 @@ final class SiteAudit
         'duplicate_title'       => ['medium', 'Same title as another page', 'Give each page its own title so search engines can tell them apart.'],
         'duplicate_description' => ['medium', 'Same description as another page', 'Write a different meta description for each page.'],
         'orphan_page'           => ['medium', 'No page links to it', 'Link to the page from a related page or your menu, or unpublish it (and remove it from the sitemap) if it is not meant to be found.'],
-        'title_length'          => ['low',    'Title length is off', 'Aim for the title length set under Settings, so it is not cut off in results.'],
-        'description_length'    => ['low',    'Description length is off', 'Aim for the description length set under Settings.'],
+        'title_length'          => ['low',    'Title length is off', 'Aim for the title length set in Sitewright Settings, SEO scoring, so it is not cut off in results.'],
+        'description_length'    => ['low',    'Description length is off', 'Aim for the description length set in Sitewright Settings, SEO scoring.'],
         'multiple_h1'           => ['low',    'More than one H1', 'Use a single H1 and H2/H3 for the sections below it.'],
         'images_missing_alt'    => ['low',    'Images without alt text', 'Describe each meaningful image in its alt attribute.'],
         'missing_canonical'     => ['low',    'No canonical address', 'Add a canonical link so duplicate addresses do not compete.'],
@@ -74,6 +74,23 @@ final class SiteAudit
         'cwv_inp'               => ['medium', 'Page reacts slowly to clicks (INP)', 'Reduce heavy JavaScript (chat widgets, trackers, sliders) so taps and clicks respond quickly.'],
     ];
     private const SEVERITY_ORDER = ['high' => 0, 'medium' => 1, 'low' => 2];
+    /** Codes the audit had before checks version 2. Every other code was introduced with version 2, so an audit made before it never looked for them. */
+    public const V1_CODES = ['broken_link', 'no_https', 'missing_title', 'broken_external_link', 'missing_description', 'missing_h1', 'noindex', 'thin_content', 'slow_page', 'missing_viewport', 'duplicate_title',
+        'duplicate_description', 'orphan_page', 'title_length', 'description_length', 'multiple_h1', 'images_missing_alt', 'missing_canonical', 'redirected_link', 'nap_phone_differs', 'nap_address_differs', 'nap_phone_varies'];
+    public const CHECKS_VERSION = 2;
+    /**
+     * phase => the codes only that phase can find. The summary lists the phases that ran (summary.checks); when a phase did not run in this audit or in the one
+     * compared with, its codes count as neither new nor fixed (a failed sitemap read, a rate-limited PageSpeed, a skipped certificate check).
+     */
+    public const PHASE_CODES = [
+        'robots' => ['robots_blocks_all', 'robots_missing_sitemap', 'sitemap_blocked'],
+        'sitemap' => ['sitemap_missing', 'sitemap_error', 'sitemap_redirects', 'sitemap_noindex', 'sitemap_blocked', 'indexable_not_in_sitemap'],
+        'canonical_probe' => ['canonical_broken', 'canonical_redirects', 'canonical_noindex'],
+        'images' => ['image_too_large', 'og_image_broken'],
+        'psi' => ['cwv_lcp', 'cwv_cls', 'cwv_inp'],
+        'cert' => ['cert_expiring', 'cert_invalid'],
+        'headers' => ['hdr_hsts', 'hdr_nosniff', 'hdr_frame', 'hdr_referrer'],
+    ];
     private const MAX_ISSUES = 5000;
 
     /** @return array{audit_id:int,job_id:int} @throws AuditBusyException when this site already has an audit queued or running */
@@ -152,10 +169,10 @@ final class SiteAudit
         $id = (int)$a['id']; $base = (string)$a['base_url']; $project = (int)$a['project_id'];
         $max = max(1, min((int)Config::get('audit.max_pages'), (int)Config::get('limits.max_pages')));
         $budget = max(60, (int)Config::get('audit.max_seconds')); $deadline = microtime(true) + $budget;
-        set_time_limit($budget + 120);
+        set_time_limit($budget + 1200);   // the crawl, then the post-crawl phases with their own windows (retry 90, canonicals 60, images 90, PageSpeed up to 330, outside links 180) and a margin
         $thin = (int)Config::get('audit.thin_words'); $slow = (float)Config::get('seo.load_ok');
 
-        $pages = []; $issues = []; $nap = []; $startRes = null; $imgFrom = []; $ogFrom = []; $psiNote = null; $fetches = []; $linksFrom = []; $external = []; $lastTouch = 0;
+        $pages = []; $issues = []; $nap = []; $startRes = null; $imgFrom = []; $ogFrom = []; $psiNote = null; $checks = []; $fetches = []; $linksFrom = []; $external = []; $lastTouch = 0;
         $seeds = array_column($db->fetchAll('SELECT url FROM `' . $db->t('sitemaps') . '` WHERE project_id = :p ORDER BY id LIMIT 500', ['p' => $project]), 'url');
         // every published page the site's owner let the plugin list (Settings, Sitewright: "Page list"): they are crawled too, so a page that no link reaches is found, not missed
         if ($project > 0) {
@@ -172,6 +189,8 @@ final class SiteAudit
                 if ($sitemapMax > 0) { $sitemap = SitemapReader::read($client, $origin, $robots['rules']['sitemaps'], $pre, $sitemapMax); }
             } catch (\Throwable $e) { Logger::error('audit_prefetch_failed', ['audit' => $id, 'error' => $e->getMessage()]); $sitemap = ['urls' => [], 'files' => [], 'error' => null, 'skip' => true]; }
         }
+        if ($robots['status'] !== 0) { $checks[] = 'robots'; }
+        if (empty($sitemap['skip']) && empty($sitemap['partial'])) { $checks[] = 'sitemap'; }
         foreach ($sitemap['urls'] as $su) { $seeds[] = $su; }
         $out = Crawler::run($base, $max, $deadline, [
             'seeds' => $seeds,
@@ -251,28 +270,30 @@ final class SiteAudit
             foreach ($pages as $url => $f) { if (empty($inbound[$url]) && $url !== $startFinal && $url !== Url::normalize($base)) { $issues[] = ['orphan_page', $url, 'Published (in your sitemap or the site\'s page list), but no page links to it']; } }
         }
         // canonical targets the crawl never reached (nothing links to them) are asked once so a canonical pointing at a missing page is still found
-        $client = SafeHttpClient::default(); $canDeadline = microtime(true) + min(60, $budget); $asked = 0;
+        $client = SafeHttpClient::default(); $canDeadline = microtime(true) + min(60, $budget); $asked = 0; $canCut = false;
         foreach ($pages as $pu => $f) {
             $c = $f['canon'];
-            if ($c === '' || isset($fetches[$c]) || isset($pages[$c]) || Url::origin($c) !== Url::origin($pu) || $asked >= 25 || microtime(true) > $canDeadline) { continue; }
+            if ($c === '' || isset($fetches[$c]) || isset($pages[$c]) || Url::origin($c) !== Url::origin($pu)) { continue; }
+            if ($asked >= 25 || microtime(true) > $canDeadline) { $canCut = true; continue; }
             $asked++; usleep((int)Config::get('limits.crawl_delay_ms') * 1000); Jobs::touch();
             try { $res = $client->get($c, ['max_bytes' => 32768, 'timeout' => 10, 'deadline' => $canDeadline]); }
             catch (FetchException) { continue; }
             $fetches[$c] = ['status' => $res['status'], 'final' => $res['final_url'], 'redirected' => !empty($res['redirects']), 'hops' => $res['redirects'], 'loop' => false];
         }
+        if (!$canCut) { $checks[] = 'canonical_probe'; }
         try { foreach (AuditChecks::crossPage($pages, $fetches, $sitemap, $robots, $base) as $i) { if (!$siteBlocked || $i[0] === 'robots_blocks_all') { $issues[] = $i; } } }
         catch (\Throwable $e) { Logger::error('audit_crosspage_failed', ['audit' => $id, 'error' => $e->getMessage()]); }
         // ---- site-level checks: security headers (as the crawler saw them), certificate, image sizes, Core Web Vitals. Each one only omits its own findings when it fails.
         if (!$siteBlocked && $startRes !== null) {
             $startUrl = $startRes['url'];
-            try { foreach (AuditChecks::headers($startRes['headers'], $startRes['final']) as [$c, $d]) { $issues[] = [$c, $startUrl, $d]; } }
+            try { foreach (AuditChecks::headers($startRes['headers'], $startRes['final']) as [$c, $d]) { $issues[] = [$c, $startUrl, $d]; } $checks[] = 'headers'; }
             catch (\Throwable $e) { Logger::error('audit_headers_failed', ['audit' => $id, 'error' => $e->getMessage()]); }
             try {
                 if ($project > 0 && str_starts_with(strtolower($startRes['final']), 'https://')) {
                     $cert = static fn (): ?array => array_values(array_filter(SiteExpiry::view($project), static fn (array $r): bool => $r['kind'] === 'cert'))[0] ?? null;
                     $row = $cert();
                     if ($row === null || $row['state'] === 'unknown') { SiteExpiry::check($project); $row = $cert(); }
-                    if ($row !== null) { foreach (AuditChecks::certificate($row) as [$c, $d, $sv]) { $issues[] = [$c, $startUrl, $d, $sv]; } }
+                    if ($row !== null && $row['state'] !== 'unknown') { foreach (AuditChecks::certificate($row) as [$c, $d, $sv]) { $issues[] = [$c, $startUrl, $d, $sv]; } $checks[] = 'cert'; }
                 }
             } catch (\Throwable $e) { Logger::error('audit_cert_failed', ['audit' => $id, 'error' => $e->getMessage()]); }
             try {
@@ -281,19 +302,21 @@ final class SiteAudit
                 if ($imgMax > 0) { foreach (AuditChecks::imageSizes($client, array_keys($imgFrom), (int)Config::get('audit.image_max_kb'), $imgMax, $imgDeadline) as [$c, $img, $d]) { $issues[] = [$c, $imgFrom[$img] ?? $startUrl, $d]; } }
                 $og = array_keys($ogFrom); $startOg = array_values(array_filter($og, static fn (string $u): bool => $ogFrom[$u] === $startUrl));
                 foreach (AuditChecks::ogImages($client, array_values(array_unique(array_merge($startOg, $og))), 10, $imgDeadline) as [$c, $img, $d]) { $issues[] = [$c, $ogFrom[$img] ?? $startUrl, $d]; }
+                if ($imgMax > 0 && microtime(true) <= $imgDeadline) { $checks[] = 'images'; }
             } catch (\Throwable $e) { Logger::error('audit_images_failed', ['audit' => $id, 'error' => $e->getMessage()]); }
             try {
                 $psiMax = (int)Config::get('audit.psi_pages');
                 if ($psiMax > 0 && PageSpeed::enabled()) {
                     $weak = $pages; unset($weak[$startUrl]); uasort($weak, static fn (array $x, array $y): int => $x['score'] <=> $y['score']);
-                    $psiDeadline = microtime(true) + min(240, $budget);
+                    $psiDeadline = microtime(true) + min(240, $budget); $psiAll = true;
                     foreach (array_merge([$startUrl], array_slice(array_keys($weak), 0, $psiMax - 1)) as $pu) {
-                        if (microtime(true) > $psiDeadline) { break; }
+                        if (microtime(true) > $psiDeadline) { $psiAll = false; break; }
                         Jobs::touch();
                         $r = PageSpeed::run($pu, $project);
                         if ($r['status'] !== 'ok') { $psiNote ??= (string)$r['error']; if ($r['status'] === 'rate_limited') { break; } continue; }
                         foreach (AuditChecks::vitals($r) as [$c, $d, $sv]) { $issues[] = [$c, $pu, $d, $sv]; }
                     }
+                    if ($psiAll && $psiNote === null) { $checks[] = 'psi'; }
                 }
             } catch (\Throwable $e) { Logger::error('audit_psi_failed', ['audit' => $id, 'error' => $e->getMessage()]); }
         }
@@ -309,7 +332,8 @@ final class SiteAudit
         }
 
         // ---- store
-        $truncated = count($issues) > self::MAX_ISSUES; $issues = array_slice($issues, 0, self::MAX_ISSUES);
+        [$issues, $truncated] = self::capIssues($issues, self::MAX_ISSUES);
+        foreach ($issues as &$i) { $i[1] = mb_substr($i[1], 0, 500); $i[2] = mb_substr($i[2], 0, 500); } unset($i);   // as the columns store them, so the next audit's comparison sees the same strings
         $byCode = []; $bySev = ['high' => 0, 'medium' => 0, 'low' => 0]; $keys = [];
         foreach ($issues as $i) { [$code, $url, $detail] = $i; $sev = $i[3] ?? self::CATALOG[$code][0]; $byCode[$code] = ($byCode[$code] ?? 0) + 1; $bySev[$sev]++; $keys[self::issueKey($code, $url, $detail)] = $sev; }
         $db->transaction(function (Database $db) use ($id, $pages, $inbound, $issues): void {
@@ -330,22 +354,45 @@ final class SiteAudit
         });
         $fixOnce = self::fixOnce($groups, $pages, $finalOf);
         $summary = ['pages' => count($pages), 'actions_skipped' => (int)($out['actions_skipped'] ?? 0), 'fix_once' => $fixOnce, 'fetched' => $out['fetched'], 'stopped_early' => $out['stopped_early'], 'issues_truncated' => $truncated, 'by_severity' => $bySev, 'by_code' => $byCode,
-            'avg_score' => $pages ? (int)round(array_sum(array_column($pages, 'score')) / count($pages)) : 0, 'psi_note' => $psiNote, 'robots_blocked' => $siteBlocked, 'note' => $siteBlocked ? 'robots.txt blocked the whole site, so no page could be read.' : null, 'previous_audit_id' => null, 'new' => null, 'fixed' => null, 'new_high' => 0];
+            'avg_score' => $pages ? (int)round(array_sum(array_column($pages, 'score')) / count($pages)) : 0, 'psi_note' => $psiNote, 'robots_blocked' => $siteBlocked, 'checks' => $checks, 'checks_version' => self::CHECKS_VERSION, 'note' => $siteBlocked ? 'robots.txt blocked the whole site, so no page could be read.' : null, 'previous_audit_id' => null, 'new' => null, 'fixed' => null, 'new_high' => 0];
 
         // ---- compare with the previous audit of the same site and alert about NEW high-priority problems
-        $prev = $db->fetchOne('SELECT id FROM `' . $db->t('audits') . "` WHERE project_id = :p AND status = 'done' AND id < :i AND base_url = :b ORDER BY id DESC LIMIT 1", ['p' => $project, 'i' => $id, 'b' => $base]);
+        // a 0-page audit (robots.txt blocked everything) read no page, so it is never the one compared with
+        $prev = $db->fetchOne('SELECT id, summary FROM `' . $db->t('audits') . "` WHERE project_id = :p AND status = 'done' AND pages > 0 AND id < :i AND base_url = :b ORDER BY id DESC LIMIT 1", ['p' => $project, 'i' => $id, 'b' => $base]);
         if ($prev) {
+            $ps = json_decode((string)$prev['summary'], true) ?: [];
+            $baseline = (int)($ps['checks_version'] ?? 0) < self::CHECKS_VERSION;   // made before these checks existed: what they find now is not new
+            $skip = [];
+            foreach (self::PHASE_CODES as $phase => $codes) {
+                if (!in_array($phase, $checks, true) || (!$baseline && !in_array($phase, (array)($ps['checks'] ?? []), true))) { foreach ($codes as $c) { $skip[$c] = true; } }
+            }
+            $codeOf = static fn (string $k): string => strstr($k, '|', true) ?: $k;
             $old = [];
-            foreach ($db->fetchAll('SELECT code, url, detail FROM `' . $db->t('audit_issues') . '` WHERE audit_id = :a', ['a' => (int)$prev['id']]) as $r) { $old[self::issueKey($r['code'], $r['url'], $r['detail'])] = true; }
-            $new = array_diff_key($keys, $old);
-            $summary['previous_audit_id'] = (int)$prev['id']; $summary['new'] = count($new); $summary['fixed'] = count(array_diff_key($old, $keys));
-            $summary['new_high'] = count(array_filter($new, static fn (string $sev, string $k): bool => $sev === 'high' && !str_starts_with($k, 'cert_'), ARRAY_FILTER_USE_BOTH));   // certificate expiry already alerts through SiteExpiry
+            foreach ($db->fetchAll('SELECT code, url, detail FROM `' . $db->t('audit_issues') . '` WHERE audit_id = :a', ['a' => (int)$prev['id']]) as $r) { if (!isset($skip[$r['code']])) { $old[self::issueKey($r['code'], $r['url'], $r['detail'])] = true; } }
+            $cur = array_filter($keys, static fn (string $k): bool => !isset($skip[$codeOf($k)]), ARRAY_FILTER_USE_KEY);
+            $new = array_diff_key($cur, $old);
+            if ($baseline) { $new = array_filter($new, static fn (string $k): bool => in_array($codeOf($k), self::V1_CODES, true), ARRAY_FILTER_USE_KEY); }
+            $summary['previous_audit_id'] = (int)$prev['id']; $summary['new'] = count($new); $summary['fixed'] = count(array_diff_key($old, $cur));
+            // certificate expiry already alerts through SiteExpiry; Core Web Vitals vary with every measurement and with the pages measured
+            $summary['new_high'] = count(array_filter($new, static fn (string $sev, string $k): bool => $sev === 'high' && !str_starts_with($k, 'cert_') && !str_starts_with($k, 'cwv_'), ARRAY_FILTER_USE_BOTH));
         }
         $db->update('audits', ['status' => 'done', 'pages' => count($pages), 'stopped_early' => (int)$out['stopped_early'], 'summary' => json_encode($summary), 'finished_at' => gmdate('Y-m-d H:i:s')], ['id' => $id]);
         if ($summary['new_high'] > 0) {
-            Alerts::notify('audit_new_issues', 'Audit of ' . $base . ' found ' . $summary['new_high'] . ' new high-priority issue(s) (' . $summary['fixed'] . ' fixed since the last audit). Open Site Audit in Sitewright to see them.', 'warning', 'a' . $project . ':' . $base, $project);
+            Alerts::notify('audit_new_issues', 'Audit of ' . $base . ' found ' . $summary['new_high'] . ' new high-priority issue(s)' . ($siteBlocked ? '' : ' (' . $summary['fixed'] . ' fixed since the last audit)') . '. Open Site Audit in Sitewright to see them.', 'warning', 'a' . $project . ':' . $base, $project);
         }
         return ['pages' => count($pages), 'issues' => count($issues)];
+    }
+
+    /**
+     * Keep at most $max issues, dropping low findings first (then medium); the order within a severity is kept (usort is stable).
+     * @param list<array> $issues @return array{0:list<array>,1:bool} the issues kept, and whether any were dropped
+     */
+    public static function capIssues(array $issues, int $max): array
+    {
+        if (count($issues) <= $max) { return [$issues, false]; }
+        $rank = static fn (array $i): int => self::SEVERITY_ORDER[$i[3] ?? self::CATALOG[$i[0]][0]] ?? 2;
+        usort($issues, static fn (array $a, array $b): int => $rank($a) <=> $rank($b));
+        return [array_slice($issues, 0, $max), true];
     }
 
     /** Key used to compare two audits. Figures that change every run (days left, measured ms/CLS) are left out for those codes only. */

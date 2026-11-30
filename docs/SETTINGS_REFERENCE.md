@@ -212,7 +212,7 @@ How often watched pages are checked, and when a change or an outage becomes an a
 | Keep top pages and referrers for | `traffic.keep_days` | 400 | 30 to 3650 days |  | Daily totals are kept for ever (they are tiny); the day-by-day lists of top pages and referrers older than this are deleted. |
 | Site audits at once | `audit.max_concurrent` | 5 | 1 to 20 |  | At most this many site audits run at the same time; the rest wait their turn in the order they were started, and the audit page shows each one's place in line. Running that many needs that many workers (see the Administrator guide: extra workers); with one worker, audits run one after another regardless. |
 | Pages per site audit | `audit.max_pages` | 200 | 1 to 500 |  | An audit stops after this many pages (and never exceeds the crawl page limit). |
-| Longest site audit | `audit.max_seconds` | 600 | 60 to 1800 seconds |  | An audit stops after this long and reports what it found. |
+| Longest site audit | `audit.max_seconds` | 600 | 60 to 1800 seconds |  | The crawl of the pages stops after this long and reports what it found. The checks that follow it (pages asked again, canonical targets, images, PageSpeed, outside links) can add up to about 13 more minutes. |
 | Thin page below | `audit.thin_words` | 200 | 20 to 2000 words |  | Pages with fewer words than this are reported as thin content. |
 | External links to check | `audit.external_links_max` | 50 | 0 to 500 |  | How many different outside links an audit tests for 404/410 (one request each). 0 turns the check off. |
 | Sitemap URLs to check | `audit.sitemap_urls_max` | 2000 | 0 to 50000 |  | How many addresses from the site's XML sitemap an audit reads and compares with the pages it crawled. 0 turns the sitemap check off. |

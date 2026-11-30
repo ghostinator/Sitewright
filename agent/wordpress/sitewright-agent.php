@@ -630,10 +630,13 @@ final class Sitewright_Agent
     const FIX_HEADERS = ['nosniff', 'frame', 'referrer', 'hsts'];
     const FIX_FLAGS = ['upgrade_insecure', 'social', 'robots_sitemap'];
 
-    /** A fix is active only when its option is on AND the owner still has "Site fixes" ticked (read from the database, so unticking stops everything at once). */
+    /** A fix is active only when its option is on AND the owner still has "Site fixes" ticked (read from the database, so unticking stops everything on the next request). */
     private static function fix_on(string $k): bool
     {
-        return get_option('sitewright_fix_' . $k) === '1' && self::consent()['site_fixes'];
+        static $ticked = null;   // read once per request: each fix asks, and every read is a database query
+        if (get_option('sitewright_fix_' . $k) !== '1') { return false; }
+        $ticked ??= self::consent()['site_fixes'];
+        return $ticked;
     }
 
     /**
@@ -684,9 +687,12 @@ final class Sitewright_Agent
         if (get_option('sitewright_fix_social') !== '1' || !self::public_request() || is_feed() || is_404() || is_search() || (!is_singular() && !is_front_page() && !is_home())) { return; }
         if (!self::fix_on('social') || self::seo_plugin() !== 'none') { return; }
         $singular = is_singular();
+        $post = $singular ? get_post() : null;
+        // a password-protected post never gives away its image or text, not even after a visitor entered the password (a page cache could keep that copy)
+        $locked = $post instanceof WP_Post && $post->post_password !== '';
         $title = $singular ? get_the_title() : get_bloginfo('name');
-        $desc = $singular ? (post_password_required() ? '' : get_the_excerpt()) : get_bloginfo('description');
-        $img = $singular ? (string)get_the_post_thumbnail_url(null, 'large') : '';
+        $desc = $singular ? ($post instanceof WP_Post && !$locked ? self::summary($post) : '') : get_bloginfo('description');
+        $img = $singular && !$locked ? (string)get_the_post_thumbnail_url($post, 'large') : '';
         if ($img === '') { $img = (string)get_site_icon_url(512); }
         $url = $singular ? get_permalink() : home_url('/');
         $title = self::text($title, 200); $desc = self::text($desc, 300);
@@ -696,6 +702,13 @@ final class Sitewright_Agent
         if ($img !== '') { echo '<meta property="og:image" content="' . esc_url($img) . '">' . "\n"; }
         if ($url) { echo '<meta property="og:url" content="' . esc_url($url) . '">' . "\n"; }
         echo '<meta name="twitter:card" content="' . ($img !== '' ? 'summary_large_image' : 'summary') . '">' . "\n";
+    }
+
+    /** The manual excerpt, else the start of the content as plain text. No the_content filters: they run page builders and counters, and this is the <head>. */
+    private static function summary(WP_Post $post): string
+    {
+        $raw = $post->post_excerpt !== '' ? $post->post_excerpt : $post->post_content;
+        return wp_trim_words(wp_strip_all_tags(strip_shortcodes($raw)), 40, '…');
     }
 
     /** Adds "Sitemap: <core sitemap>" when robots.txt has no Sitemap line. A physical robots.txt file never reaches WordPress (see robots_physical_file). */
@@ -708,12 +721,16 @@ final class Sitewright_Agent
         return rtrim((string)$output, "\n") . "\nSitemap: " . esc_url_raw($server->index->get_index_url()) . "\n";
     }
 
+    /** What is in force now: HSTS and upgrade-insecure count only when WordPress sees the request as https (they are never sent otherwise). */
     private static function fixes_state(): array
     {
         $on = static fn (string $k): bool => get_option('sitewright_fix_' . $k) === '1';
-        $headers = []; foreach (self::FIX_HEADERS as $k) { $headers[$k] = $on($k); }
-        return ['headers' => $headers, 'upgrade_insecure' => $on('upgrade_insecure'), 'social' => $on('social'), 'robots_sitemap' => $on('robots_sitemap'),
-            'search_visible' => (string)get_option('blog_public') === '1', 'seo_plugin' => self::seo_plugin(), 'robots_physical_file' => file_exists(ABSPATH . 'robots.txt')];
+        $ssl = is_ssl();
+        $headers = []; foreach (self::FIX_HEADERS as $k) { $headers[$k] = $on($k) && ($k !== 'hsts' || $ssl); }
+        $server = function_exists('wp_sitemaps_get_server') ? wp_sitemaps_get_server() : null;
+        return ['headers' => $headers, 'upgrade_insecure' => $on('upgrade_insecure') && $ssl, 'social' => $on('social'), 'robots_sitemap' => $on('robots_sitemap'),
+            'search_visible' => (string)get_option('blog_public') === '1', 'seo_plugin' => self::seo_plugin(), 'robots_physical_file' => file_exists(ABSPATH . 'robots.txt'),
+            'https' => $ssl, 'core_sitemaps' => $server !== null && (bool)$server->sitemaps_enabled()];
     }
 
     /** GET /site-fixes: the current state. POST /site-fixes {headers:{nosniff,frame,referrer,hsts}, upgrade_insecure, social, robots_sitemap, search_visible:true}: switches fixes (booleans only; unknown keys ignored). */
