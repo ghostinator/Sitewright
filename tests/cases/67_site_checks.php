@@ -196,6 +196,14 @@ test('comparison: a phase that did not run (sitemap unreadable) makes its codes 
     eq(1, $a['by_code']['sitemap_error'] ?? 0); ok(in_array('sitemap', $a['checks'], true)); ok(!in_array('sitemap', $b['checks'], true), json_encode($b['checks']));
     eq(0, $b['fixed'], json_encode($b)); eq(0, $c['new'], json_encode($c)); eq(0, $c['new_high']);
 });
+test('comparison: on a site whose sitemap hit audit.sitemap_urls_max a new sitemap_error still raises the new-high alert', function () use ($seq, $pg, $sm) {
+    Config::set('pagespeed.enabled', false); $was = Config::get('audit.sitemap_urls_max'); Config::set('audit.sitemap_urls_max', 2);
+    $base = ['https://c.example/' => $pg('Home'), 'https://c.example/ok' => $pg('Ok'), 'https://c.example/gone' => [404, [], 'x']];
+    [$a, $b] = $seq($base + ['https://c.example/sitemap.xml' => $sm(['/', '/ok'])], $base + ['https://c.example/sitemap.xml' => $sm(['/', '/gone'])]);
+    Config::set('audit.sitemap_urls_max', $was);
+    ok(!in_array('sitemap', $b['checks'], true) && in_array('sitemap', $b['checks_partial'], true), json_encode($b));
+    eq(1, $b['by_code']['sitemap_error'] ?? 0); eq(1, $b['new_high'], json_encode($b));
+});
 test('comparison: a Core Web Vitals finding is new but never a new-high alert', function () use ($seq, $pg, $psi, $API) {
     Config::set('pagespeed', ['enabled' => true, 'api_key' => '', 'strategy' => 'mobile', 'watch_days' => 7]); Config::set('audit.psi_pages', 1);
     $k = $API . '?url=' . rawurlencode('https://c.example/') . '&strategy=mobile&category=performance';

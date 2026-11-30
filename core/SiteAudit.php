@@ -172,7 +172,7 @@ final class SiteAudit
         set_time_limit($budget + 1200);   // the crawl, then the post-crawl phases with their own windows (retry 90, canonicals 60, images 90, PageSpeed up to 330, outside links 180) and a margin
         $thin = (int)Config::get('audit.thin_words'); $slow = (float)Config::get('seo.load_ok');
 
-        $pages = []; $issues = []; $nap = []; $startRes = null; $imgFrom = []; $ogFrom = []; $psiNote = null; $checks = []; $fetches = []; $linksFrom = []; $external = []; $lastTouch = 0;
+        $pages = []; $issues = []; $nap = []; $startRes = null; $imgFrom = []; $ogFrom = []; $psiNote = null; $checks = []; $partial = []; $fetches = []; $linksFrom = []; $external = []; $lastTouch = 0;
         $seeds = array_column($db->fetchAll('SELECT url FROM `' . $db->t('sitemaps') . '` WHERE project_id = :p ORDER BY id LIMIT 500', ['p' => $project]), 'url');
         // every published page the site's owner let the plugin list (Settings, Sitewright: "Page list"): they are crawled too, so a page that no link reaches is found, not missed
         if ($project > 0) {
@@ -190,7 +190,7 @@ final class SiteAudit
             } catch (\Throwable $e) { Logger::error('audit_prefetch_failed', ['audit' => $id, 'error' => $e->getMessage()]); $sitemap = ['urls' => [], 'files' => [], 'error' => null, 'skip' => true]; }
         }
         if (in_array($robots['status'], [200, 404, 410], true)) { $checks[] = 'robots'; }   // a 5xx or no answer says nothing about the rules
-        if (empty($sitemap['skip']) && empty($sitemap['partial'])) { $checks[] = 'sitemap'; }
+        if (empty($sitemap['skip']) && empty($sitemap['partial'])) { $checks[] = 'sitemap'; } elseif (empty($sitemap['skip']) && $sitemap['urls']) { $partial[] = 'sitemap'; }   // cut short: what it did find is real, so it still counts for the comparison and the alert
         foreach ($sitemap['urls'] as $su) { $seeds[] = $su; }
         $out = Crawler::run($base, $max, $deadline, [
             'seeds' => $seeds,
@@ -280,7 +280,7 @@ final class SiteAudit
             catch (FetchException) { continue; }
             $fetches[$c] = ['status' => $res['status'], 'final' => $res['final_url'], 'redirected' => !empty($res['redirects']), 'hops' => $res['redirects'], 'loop' => false];
         }
-        if (!$canCut) { $checks[] = 'canonical_probe'; }
+        if (!$canCut) { $checks[] = 'canonical_probe'; } else { $partial[] = 'canonical_probe'; }
         try { foreach (AuditChecks::crossPage($pages, $fetches, $sitemap, $robots, $base) as $i) { if (!$siteBlocked || $i[0] === 'robots_blocks_all') { $issues[] = $i; } } }
         catch (\Throwable $e) { Logger::error('audit_crosspage_failed', ['audit' => $id, 'error' => $e->getMessage()]); }
         // ---- site-level checks: security headers (as the crawler saw them), certificate, image sizes, Core Web Vitals. Each one only omits its own findings when it fails.
@@ -354,7 +354,7 @@ final class SiteAudit
         });
         $fixOnce = self::fixOnce($groups, $pages, $finalOf);
         $summary = ['pages' => count($pages), 'actions_skipped' => (int)($out['actions_skipped'] ?? 0), 'fix_once' => $fixOnce, 'fetched' => $out['fetched'], 'stopped_early' => $out['stopped_early'], 'issues_truncated' => $truncated, 'by_severity' => $bySev, 'by_code' => $byCode,
-            'avg_score' => $pages ? (int)round(array_sum(array_column($pages, 'score')) / count($pages)) : 0, 'psi_note' => $psiNote, 'robots_blocked' => $siteBlocked, 'checks' => $checks, 'checks_version' => self::CHECKS_VERSION, 'note' => $siteBlocked ? 'robots.txt blocked the whole site, so no page could be read.' : null, 'previous_audit_id' => null, 'new' => null, 'fixed' => null, 'new_high' => 0];
+            'avg_score' => $pages ? (int)round(array_sum(array_column($pages, 'score')) / count($pages)) : 0, 'psi_note' => $psiNote, 'robots_blocked' => $siteBlocked, 'checks' => $checks, 'checks_partial' => $partial, 'checks_version' => self::CHECKS_VERSION, 'note' => $siteBlocked ? 'robots.txt blocked the whole site, so no page could be read.' : null, 'previous_audit_id' => null, 'new' => null, 'fixed' => null, 'new_high' => 0];
 
         // ---- compare with the previous audit of the same site and alert about NEW high-priority problems
         // a 0-page audit (robots.txt blocked everything) read no page, so it is never the one compared with
@@ -364,7 +364,8 @@ final class SiteAudit
             $baseline = (int)($ps['checks_version'] ?? 0) < self::CHECKS_VERSION;   // made before these checks existed: what they find now is not new
             $skip = [];
             foreach (self::PHASE_CODES as $phase => $codes) {
-                if (!in_array($phase, $checks, true) || (!$baseline && !in_array($phase, (array)($ps['checks'] ?? []), true))) { foreach ($codes as $c) { $skip[$c] = true; } }
+                $ran = static fn (array $c, array $p): bool => in_array($phase, $c, true) || in_array($phase, $p, true);
+                if (!$ran($checks, $partial) || (!$baseline && !$ran((array)($ps['checks'] ?? []), (array)($ps['checks_partial'] ?? [])))) { foreach ($codes as $c) { $skip[$c] = true; } }
             }
             $codeOf = static fn (string $k): string => strstr($k, '|', true) ?: $k;
             $old = [];
