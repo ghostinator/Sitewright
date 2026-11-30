@@ -55,7 +55,10 @@ final class AuditFix
         $summary = json_decode((string)$audit['summary'], true) ?: [];
         $suggest = [];
         foreach ((array)($summary['fix_once'] ?? []) as $f) { if (($f['code'] ?? '') === 'broken_link' && isset($f['target'], $f['suggestion']['target'])) { $suggest[$f['target']] = (string)$f['suggestion']['target']; } }
-        $rules = []; $skipped = 0;   // source path => target
+        $rules = []; $skipped = 0; $loops = 0;   // source path => target
+        $norm = static fn (string $p): string => rtrim(strtolower($p), '/');
+        $active = [];
+        foreach ($db->fetchAll('SELECT source_url FROM `' . $db->t('redirections') . "` WHERE project_id = :p AND status = 'active'", ['p' => (int)$site['id']]) as $r) { $active[$norm((string)$r['source_url'])] = true; }
         foreach ($urls as $u) {
             $rows = $db->fetchAll('SELECT code, url, detail FROM `' . $db->t('audit_issues') . "` WHERE audit_id = ? AND url = ? AND code IN ('redirect_chain', 'broken_link', 'redirected_link')", [(int)$audit['id'], $u]);
             if (!$rows) { $skipped++; continue; }
@@ -67,6 +70,8 @@ final class AuditFix
                 $path = self::sourcePath((string)$src, (string)$site['base_url']);
                 $dst = (string)$dst;
                 if ($path === null || !self::sameSiteTarget($dst, (string)$site['base_url'])) { $skipped++; continue; }
+                $tp = $norm(RedirectSuggester::pathOf($dst));
+                if ($tp === $norm($path) || isset($active[$tp])) { $skipped++; $loops++; continue; }   // a page to itself, or A to B while B already goes to A
                 $rules[$path] ??= $dst;
             }
         }
@@ -80,7 +85,7 @@ final class AuditFix
             catch (DatabaseException $e) { if (Database::isDuplicate($e)) { $skipped++; } else { throw $e; } }
         }
         if ($done > 0) { SiteSync::markDirty(); }
-        return ['done' => $done, 'skipped' => $skipped, 'message' => $done . ' redirect' . ($done === 1 ? '' : 's') . ' created' . ($skipped ? ', ' . $skipped . ' skipped (already have a rule, or cannot be redirected)' : '') . '. They reach the site at its next sync.'];
+        return ['done' => $done, 'skipped' => $skipped, 'message' => $done . ' redirect' . ($done === 1 ? '' : 's') . ' created' . ($skipped ? ', ' . $skipped . ' skipped (already have a rule, or cannot be redirected' . ($loops ? '; ' . $loops . ' would redirect a page to itself or in a circle' : '') . ')' : '') . '. They reach the site at its next sync.'];
     }
 
     /** The path of a same-site address without a query, else null (never the home page). */
@@ -95,6 +100,7 @@ final class AuditFix
 
     private static function sameSiteTarget(string $dst, string $base): bool
     {
+        if (str_starts_with($dst, '//') || str_starts_with($dst, '/\\') || str_contains($dst, '\\')) { return false; }
         if ($dst !== '' && $dst[0] === '/') { return true; }
         $h = parse_url($dst, PHP_URL_HOST);
         return is_string($h) && self::sameHost($h, $base);

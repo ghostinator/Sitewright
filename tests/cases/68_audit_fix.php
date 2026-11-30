@@ -116,3 +116,21 @@ test('a sync stores the consent map the plugin reports; contextFor reads it; unk
     foreach (['mixed_content', 'hdr_hsts'] as $code) { $f = Remedies::for($code, $c)['fix']; ok(!$f['available'] && $f['why_not'] === 'This site is not served over https, so this fix would break it', "$code: " . json_encode($f)); }
     ok(Remedies::for('hdr_nosniff', $c)['fix']['available'], 'the plain headers are fine on http');
 });
+
+test('redirect safety: other audit/site findings, protocol-relative and backslash targets, self and opposing redirects make no rule; a normal chain still does', function () use ($reset, $issue, $rulesOf, $db, $ed) {
+    [$id, $a] = $reset();
+    $other = (int)$db->insert('audits', ['project_id' => $id, 'base_url' => 'https://p.example', 'status' => 'done', 'summary' => '{}']);
+    $issue($other, 'redirect_chain', 'https://p.example/elsewhere', 'https://p.example/elsewhere → https://p.example/m → https://p.example/n');
+    $r = AuditFix::run($a, 'redirect', ['urls' => ['https://p.example/elsewhere']], $ed); eq([$r['done'], $r['skipped']], [0, 1], 'a finding of another audit');
+    $issue($a, 'redirect_chain', 'https://p.example/e1', 'https://p.example/e1 → https://p.example/m → //evil.example/x');
+    $issue($a, 'redirect_chain', 'https://p.example/e2', 'https://p.example/e2 → https://p.example/m → /\\evil.example/x');
+    $issue($a, 'redirect_chain', 'https://p.example/e3', 'https://p.example/e3 → https://p.example/m → /ok\\bad');
+    $r = AuditFix::run($a, 'redirect', ['urls' => ['https://p.example/e1', 'https://p.example/e2', 'https://p.example/e3']], $ed); eq([$r['done'], $r['skipped']], [0, 3]); eq($rulesOf(), []);
+    $issue($a, 'redirect_chain', 'http://www.p.example/a', 'http://www.p.example/a → https://www.p.example/a → https://p.example/a');
+    $r = AuditFix::run($a, 'redirect', ['urls' => ['http://www.p.example/a']], $ed); eq([$r['done'], $r['skipped']], [0, 1]); ok(str_contains($r['message'], 'itself'), $r['message']); eq($rulesOf(), []);
+    $db->insert('redirections', ['project_id' => $id, 'source_url' => '/b', 'target_url' => '/a', 'redirect_type' => '301', 'status' => 'active']);
+    $issue($a, 'redirect_chain', 'https://p.example/a', 'https://p.example/a → https://p.example/x → https://p.example/B/');
+    $r = AuditFix::run($a, 'redirect', ['urls' => ['https://p.example/a']], $ed); eq([$r['done'], $r['skipped']], [0, 1], 'B already goes to A'); eq(count($rulesOf()), 1);
+    $issue($a, 'redirect_chain', 'https://p.example/ok', 'https://p.example/ok → https://p.example/m → https://p.example/fine');
+    $r = AuditFix::run($a, 'redirect', ['urls' => ['https://p.example/ok']], $ed); eq([$r['done'], $r['skipped']], [1, 0]);
+});
