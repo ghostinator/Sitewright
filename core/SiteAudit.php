@@ -163,6 +163,14 @@ final class SiteAudit
     }
 
     /** @return array{pages:int,issues:int}|array{error:string} */
+    private const STEPS = 7;
+
+    /** Says what a running audit is doing (shown in the history). Never lets a failed write stop the audit. */
+    private static function step(int $id, int $n, string $label): void
+    {
+        try { Database::getInstance()->update('audits', ['progress' => 'Step ' . $n . ' of ' . self::STEPS . ': ' . $label], ['id' => $id]); } catch (\Throwable) { }
+    }
+
     private static function crawl(array $a): array
     {
         $db = Database::getInstance();
@@ -181,6 +189,7 @@ final class SiteAudit
         // robots.txt and the sitemap are read once, before the crawl: the sitemap addresses are crawled too, and a failure here only omits their findings
         $robots = ['rules' => Robots::EMPTY, 'status' => 0]; $sitemap = ['urls' => [], 'files' => [], 'error' => null, 'skip' => true];
         $origin = Url::origin(Url::normalize($base) ?? $base); $sitemapMax = (int)Config::get('audit.sitemap_urls_max');
+        self::step($id, 1, 'Reading robots.txt and the sitemap');
         if ($origin !== null) {
             $pre = min($deadline, microtime(true) + 90);
             try {
@@ -192,9 +201,10 @@ final class SiteAudit
         if (in_array($robots['status'], [200, 404, 410], true)) { $checks[] = 'robots'; }   // a 5xx or no answer says nothing about the rules
         if (empty($sitemap['skip']) && empty($sitemap['partial'])) { $checks[] = 'sitemap'; } elseif (empty($sitemap['skip']) && $sitemap['urls']) { $partial[] = 'sitemap'; }   // cut short: what it did find is real, so it still counts for the comparison and the alert
         foreach ($sitemap['urls'] as $su) { $seeds[] = $su; }
+        self::step($id, 2, 'Crawling pages');
         $out = Crawler::run($base, $max, $deadline, [
             'seeds' => $seeds,
-            'on_tick' => static function () use (&$lastTouch): void { if (time() - $lastTouch >= 5) { $lastTouch = time(); Jobs::touch(); } },
+            'on_tick' => static function () use (&$lastTouch, &$fetches, $id, $max): void { if (time() - $lastTouch >= 5) { $lastTouch = time(); Jobs::touch(); self::step($id, 2, 'Crawling pages (' . count($fetches) . ' so far, up to ' . $max . ')'); } },
             'on_fetch' => static function (string $url, ?array $res, ?string $err) use (&$fetches): void {
                 $fetches[$url] = ['status' => $res['status'] ?? 0, 'final' => $res['final_url'] ?? null, 'redirected' => !empty($res['redirects']), 'hops' => $res['redirects'] ?? [], 'loop' => $err === 'Too many redirects'];
             },
@@ -242,6 +252,7 @@ final class SiteAudit
             foreach ($groups as $urls) { if (count($urls) > 1) { foreach ($urls as $u) { $issues[] = [$code, $u, 'Shared with ' . (count($urls) - 1) . ' other page(s)']; } } }
         }
         foreach (Nap::issues($nap, $project > 0 ? SiteProfile::values($project) : []) as $i) { $issues[] = $i; }
+        self::step($id, 3, 'Re-checking pages that did not answer, and canonical addresses');
         // a page that did not load while the crawl was busy is looked at once more before it is called broken (a slow answer is not a broken link)
         $retry = array_keys(array_filter($fetches, static fn (array $f): bool => $f['status'] === 0 || $f['status'] === 429 || $f['status'] >= 500));
         if ($retry !== []) {
@@ -285,6 +296,7 @@ final class SiteAudit
         catch (\Throwable $e) { Logger::error('audit_crosspage_failed', ['audit' => $id, 'error' => $e->getMessage()]); }
         // ---- site-level checks: security headers (as the crawler saw them), certificate, image sizes, Core Web Vitals. Each one only omits its own findings when it fails.
         if (!$siteBlocked && $startRes !== null) {
+            self::step($id, 4, 'Security headers, certificate and images');
             $startUrl = $startRes['url'];
             try { foreach (AuditChecks::headers($startRes['headers'], $startRes['final']) as [$c, $d]) { $issues[] = [$c, $startUrl, $d]; } $checks[] = 'headers'; }
             catch (\Throwable $e) { Logger::error('audit_headers_failed', ['audit' => $id, 'error' => $e->getMessage()]); }
@@ -307,6 +319,7 @@ final class SiteAudit
             try {
                 $psiMax = (int)Config::get('audit.psi_pages');
                 if ($psiMax > 0 && PageSpeed::enabled()) {
+                    self::step($id, 5, 'PageSpeed (about 10 seconds a page)');
                     $weak = $pages; unset($weak[$startUrl]); uasort($weak, static fn (array $x, array $y): int => $x['score'] <=> $y['score']);
                     $psiDeadline = microtime(true) + min(240, $budget); $psiAll = true;
                     foreach (array_merge([$startUrl], array_slice(array_keys($weak), 0, $psiMax - 1)) as $pu) {
@@ -322,6 +335,7 @@ final class SiteAudit
         }
         $cap = (int)Config::get('audit.external_links_max');
         if ($cap > 0 && $external !== []) {
+            self::step($id, 6, 'Checking links to other sites');
             $client = SafeHttpClient::default(); $delay = (int)Config::get('limits.crawl_delay_ms') * 1000; $extDeadline = microtime(true) + min(180, $budget);
             foreach (array_slice(array_keys($external), 0, $cap) as $ext) {
                 if (microtime(true) > $extDeadline) { break; }
@@ -331,6 +345,7 @@ final class SiteAudit
             }
         }
 
+        self::step($id, 7, 'Saving the results');
         // ---- store
         [$issues, $truncated] = self::capIssues($issues, self::MAX_ISSUES);
         foreach ($issues as &$i) { $i[1] = mb_substr($i[1], 0, 500); $i[2] = mb_substr($i[2], 0, 500); } unset($i);   // as the columns store them, so the next audit's comparison sees the same strings

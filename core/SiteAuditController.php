@@ -33,7 +33,7 @@ final class SiteAuditController
     {
         $db = Database::getInstance();
         $project = Request::queryInt('project_id', 0, 0, PHP_INT_MAX);
-        $rows = $db->fetchAll('SELECT a.id, a.project_id, s.name AS site, a.base_url, a.status, a.pages, a.error, a.summary, a.created_at, a.finished_at FROM `' . $db->t('audits') . '` a LEFT JOIN `' . $db->t('sites')
+        $rows = $db->fetchAll('SELECT a.id, a.project_id, s.name AS site, a.base_url, a.status, a.pages, a.error, a.summary, a.progress, a.created_at, a.finished_at FROM `' . $db->t('audits') . '` a LEFT JOIN `' . $db->t('sites')
             . '` s ON s.id = a.project_id' . ($project > 0 ? ' WHERE a.project_id = :p' : '') . ' ORDER BY a.id DESC LIMIT 50', $project > 0 ? ['p' => $project] : []);
         foreach ($rows as &$r) {
             $s = json_decode((string)$r['summary'], true) ?: [];

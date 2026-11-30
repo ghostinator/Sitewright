@@ -25,11 +25,12 @@ final class OverviewController
         $watch = self::byProject("SELECT project_id, COUNT(*) n, SUM(last_status = 'down') d FROM `{$db->t('watch_items')}` WHERE enabled = 1 AND project_id > 0 GROUP BY project_id");
         $upd = self::updates();
         $cf = array_column(Traffic::overview(), null, 'id'); $remote = self::remote(); $own = Visits::weeks();
+        $pwgPaired = array_flip(array_map('intval', array_column($db->fetchAll('SELECT site_id FROM `' . $db->t('site_piwigo_plugin') . '`'), 'site_id')));
         $out = [];
         foreach ($sites as $s) {
             $id = (int)$s['id']; $ga = GoogleAnalytics::weekPair($id);
             $out[] = [
-                'id' => $id, 'name' => $s['name'], 'base_url' => $s['base_url'], 'plugin' => (bool)(int)$s['sync_enabled'],
+                'id' => $id, 'name' => $s['name'], 'base_url' => $s['base_url'], 'plugin' => (bool)(int)$s['sync_enabled'] || isset($pwgPaired[(int)$s['id']]),
                 'last_score' => isset($score[$id]) ? (int)$score[$id]['v'] : null, 'last_analyzed_at' => $score[$id]['at'] ?? null,
                 'impressions' => isset($search[$id]) ? (int)$search[$id]['imp'] : null, 'clicks' => isset($search[$id]) ? (int)$search[$id]['clk'] : null,
                 'not_found' => (int)($nf[$id]['n'] ?? 0), 'watched' => (int)($watch[$id]['n'] ?? 0), 'down' => (int)($watch[$id]['d'] ?? 0),

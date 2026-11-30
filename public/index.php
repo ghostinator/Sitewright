@@ -207,7 +207,7 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                     <p class="text-muted">Every audit, newest first, with its place in line while it waits. Choose <strong>View</strong> to open one; its details appear in the next section.</p>
                     <div id="audit-runs" class="list-area"></div>
                 </div>
-                <div class="card" id="audit-details-card">
+                <div class="card card-wide" id="audit-details-card">
                     <h3>Audit details</h3>
                     <div id="audit-report" class="list-area"></div>
                 </div></div>

@@ -15,7 +15,9 @@ final class SiteController
         $has = static fn (string $t): array => array_flip(array_map('intval', array_column($db->fetchAll('SELECT site_id FROM `' . $db->t($t) . '`'), 'site_id')));
         $disc = $has('site_discourse'); $pwg = $has('site_piwigo'); $clarSite = $has('site_clarity');
         $clar = array_flip(array_map('intval', array_column($db->fetchAll('SELECT site_id FROM `' . $db->t('site_profile') . "` WHERE field = 'clarity' AND found IS NOT NULL"), 'site_id')));   // the page loads Clarity's tag
+        $pp = array_column($db->fetchAll('SELECT site_id, plugin_version, last_status FROM `' . $db->t('site_piwigo_plugin') . '`'), null, 'site_id');   // the Piwigo plugin counts as a plugin too
         foreach ($rows as &$r) {
+            $r['piwigo_plugin'] = isset($pp[$r['id']]) ? ['version' => $pp[$r['id']]['plugin_version'], 'status' => $pp[$r['id']]['last_status']] : null;
             $b = (string)($built[$r['id']] ?? '');
             $r['platform'] = $b !== '' ? $b : null;
             $r['discourse'] = stripos($b, 'Discourse') !== false || isset($disc[(int)$r['id']]);

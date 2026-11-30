@@ -246,8 +246,8 @@
     function renderSites(container, sites) {
         if (!sites.length) return setContent(container, muted('No sites connected yet.'));
         setContent(container, bulkBar(), ...sites.map(s => listItem([
-            el('input', { class: 'site-pick', attrs: { type: 'checkbox', value: String(s.id), 'aria-label': 'Select ' + s.name } }), ' ', el('strong', { text: s.name }), ' ', el('span', { class: 'badge', text: Number(s.sync_enabled) === 0 ? 'no plugin' : s.last_status }), el('br'),
-            el('small', { class: 'text-muted break-all', text: Number(s.sync_enabled) === 0 ? s.base_url + ' | analysed and monitored from here, no plugin' + (s.platform ? ' | built with ' + s.platform : '')
+            el('input', { class: 'site-pick', attrs: { type: 'checkbox', value: String(s.id), 'aria-label': 'Select ' + s.name } }), ' ', el('strong', { text: s.name }), ' ', el('span', { class: 'badge', text: Number(s.sync_enabled) === 0 ? (s.piwigo_plugin ? 'Piwigo plugin: ' + (s.piwigo_plugin.status === 'ok' ? 'working' : s.piwigo_plugin.status || 'waiting') : 'no plugin') : s.last_status }), el('br'),
+            el('small', { class: 'text-muted break-all', text: Number(s.sync_enabled) === 0 ? s.base_url + (s.piwigo_plugin ? ' | Sitewright plugin for Piwigo' + (s.piwigo_plugin.version ? ' ' + s.piwigo_plugin.version : '') : ' | analysed and monitored from here, no plugin') + (s.platform ? ' | built with ' + s.platform : '')
                 : s.base_url + ' | last sync: ' + (s.last_sync_at || 'never') + (s.plugin_version ? ' | plugin ' + s.plugin_version : '') }),
             s.last_error ? el('div', { class: 'alert alert-error', text: s.last_error }) : null],
             [smallButton('Setup guide', 'site-profile', s.id, 'btn-primary')].concat(Number(s.sync_enabled) === 0 ? [].concat(s.discourse ? [smallButton('Discourse', 'discourse-open', s.id)] : [], s.piwigo ? [smallButton('Piwigo', 'piwigo-open', s.id)] : [], /WordPress/i.test(s.platform || '') ? [smallButton('Connect plugin', 'site-enable-plugin', s.id)] : []) : [smallButton('Sync now', 'site-sync', s.id), smallButton('New secret', 'site-rotate', s.id)]).concat([smallButton('Clarity', 'clarity-open', s.id)]).concat([deleteButton('delete-site', s.id)]))));
@@ -715,7 +715,7 @@
             const state = a.status === 'done' ? (sev && (sev.high + sev.medium + sev.low) === 0 ? [el('span', { class: 'badge badge-ok', text: 'No issues' })]
                     : sev ? [el('span', { class: 'badge badge-bad', text: sev.high + ' high' }), ' ', el('span', { class: 'badge', text: sev.medium + ' medium' }), ' ', el('span', { class: 'badge', text: sev.low + ' low' })] : [])
                 : a.status === 'failed' ? [el('span', { class: 'badge badge-bad', text: 'Failed' }), el('div', { class: 'text-muted', text: a.error || '' })]
-                : [el('span', { class: 'badge', text: a.status === 'queued' ? (a.position ? 'Waiting: number ' + a.position + ' in line' : 'Waiting for a worker') : 'Running…' })];
+                : [el('span', { class: 'badge', text: a.status === 'queued' ? (a.position ? 'Waiting: number ' + a.position + ' in line' : 'Waiting for a worker') : 'Running…' }), a.status === 'running' && a.progress ? el('div', { class: 'text-muted', text: a.progress }) : null];
             const change = a.status === 'done' && a.new !== null && a.new !== undefined ? el('div', { class: 'text-muted', text: a.new + ' new, ' + a.fixed + ' fixed since the previous audit' }) : null;
             const actions = [];
             if (a.status === 'done') actions.push(Number(selected) === Number(a.id) ? el('span', { class: 'badge badge-ok', text: 'Viewing' }) : smallButton('View', 'audit-view', a.id));

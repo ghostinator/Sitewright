@@ -102,3 +102,19 @@ test('the audit reads the sitemap the plugin publishes (when paired and its site
     $db->query('UPDATE sw_site_piwigo_plugin SET features = :f', ['f' => json_encode(['read' => true, 'sitemap' => false, 'seo_tags' => false])]); $db->query('TRUNCATE sw_audits');
     ok(($run()['by_code']['sitemap_missing'] ?? 0) === 1, 'sitemap switch off: not used');
 });
+
+test('a paired Piwigo site is listed with its plugin status (not "no plugin"); the overview counts it as having a plugin', function () use ($db, $reset) {
+    $id = $reset(); $db->query("UPDATE sw_site_piwigo_plugin SET plugin_version = '1.0.0', last_status = 'ok'");
+    $d = resp(fn () => (new Sitewright\Core\SiteController())->list([]));
+    $row = array_values(array_filter($d['json']['data']['sites'], fn ($s) => (int)$s['id'] === $id))[0]; eq($row['piwigo_plugin'], ['version' => '1.0.0', 'status' => 'ok']);
+    $db->query('TRUNCATE sw_site_piwigo_plugin'); $d = resp(fn () => (new Sitewright\Core\SiteController())->list([]));
+    eq(array_values(array_filter($d['json']['data']['sites'], fn ($s) => (int)$s['id'] === $id))[0]['piwigo_plugin'], null);
+});
+test('a finished audit ends on its last step, and the history lists the progress text', function () use ($db, $G) {
+    Config::set('pagespeed.enabled', false); Config::set('sites.rdap_enabled', false);
+    $id = $db->fetchOne('SELECT id FROM sw_sites LIMIT 1')['id'] ?? 0; $db->query('TRUNCATE sw_audits');
+    fakeWeb([$G . '/' => html('<h1>Home</h1><p>' . str_repeat('word ', 80) . '</p>', '<title>Home of the gallery site</title>'), $G . '/robots.txt' => [200, ['Content-Type' => 'text/plain'], "User-agent: *\nAllow: /\n"]]);
+    SiteAudit::start((int)$id, $G . '/', null); while (Jobs::runNext()) {}
+    eq((string)$db->fetchOne('SELECT progress FROM sw_audits ORDER BY id DESC LIMIT 1')['progress'], 'Step 7 of 7: Saving the results');
+    $d = resp(fn () => (new Sitewright\Core\SiteAuditController())->list([])); ok(array_key_exists('progress', $d['json']['data']['audits'][0]));
+});
