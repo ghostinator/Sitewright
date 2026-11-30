@@ -69,6 +69,17 @@ got=$($CLI wp eval '$r = [["tag_name"=>"plugin-v1.4.2","assets"=>[["name"=>"site
 [ "$got" = '["1.10.0",0,0]' ] || { echo "FAIL plugin update check: $got"; exit 1; }
 $CLI wp option delete sitewright_updates >/dev/null 2>&1
 echo "plugin update check (newest by version, github.com only, off by default, never for a must-use copy): ok"
+# test helper (mu-plugin): lets the e2e force "no SEO plugin", strip core's Sitemap line, or pre-send X-Frame-Options, each switched by an option
+docker exec -i sw-wp sh -c 'cat > /var/www/html/wp-content/mu-plugins/e2e-helper.php' <<'PHP'
+<?php
+add_filter('sitewright_seo_plugin_active', fn ($b) => get_option('e2e_no_seo') === '1' ? false : $b);
+add_filter('robots_txt', fn ($o) => get_option('e2e_strip_sitemap') === '1' ? preg_replace('/^Sitemap:.*$/mi', '', $o) : $o, 5);
+add_action('send_headers', function () { if (get_option('e2e_xfo') === '1') { header('X-Frame-Options: DENY'); } }, 5);
+PHP
+# HSTS goes out only on https: asked as if the request were https, with the owner's tick and the fix on
+got=$($CLI wp eval 'update_option("sitewright_consent", ["site_fixes" => true], false); update_option("sitewright_fix_hsts", "1", true); update_option("sitewright_fix_nosniff", "1", true); $a = Sitewright_Agent::wanted_headers(); $_SERVER["HTTPS"] = "on"; $b = Sitewright_Agent::wanted_headers(); delete_option("sitewright_fix_hsts"); delete_option("sitewright_fix_nosniff"); delete_option("sitewright_consent"); echo json_encode([$a, $b]);' 2>&1 | tail -1)
+[ "$got" = '[{"X-Content-Type-Options":"nosniff"},{"X-Content-Type-Options":"nosniff","Strict-Transport-Security":"max-age=31536000"}]' ] || { echo "FAIL site fixes HSTS only on https: $got"; exit 1; }
+echo "site fixes: HSTS only on https: ok"
 docker run --rm --network $NET -v "$PWD":/app -w /app -e WP_URL=http://sw-wp -e WP_SECRET=$SECRET -e WP_DB_HOST=sw-wp-db -e WP_IMAGE_URL="$IMG_URL" \
   -e SW_TEST_DB_HOST=sw-db-mariadb-10-11 -e SW_TEST_DB_USER=root -e SW_TEST_DB_PASS=test-root-pw sw-php:8.3 php tests/e2e/wordpress.php
 rc=$?

@@ -58,7 +58,7 @@ $check('static-file 404 also captured', (bool)$db->fetchOne("SELECT 1 x FROM sw_
 $http("$WP/does-not-exist-1/");
 SiteSync::handleJob(['site_id' => $id]);
 $check('later hits update the same row (absolute count)', (int)$db->fetchOne("SELECT hits FROM sw_404_monitor WHERE uri = '/does-not-exist-1/'")['hits'] === 3);
-$check('cursor advanced and status ok', (int)$site()['cursor_seq'] > 0 && $site()['last_status'] === 'ok' && $site()['plugin_version'] === '1.4.1');
+$check('cursor advanced and status ok', (int)$site()['cursor_seq'] > 0 && $site()['last_status'] === 'ok' && $site()['plugin_version'] === '1.5.0');
 
 // ---- redirects pushed and enforced -------------------------------------------------------------------------------------------
 $ins = fn (string $s, string $t, string $ty) => $db->query("INSERT INTO sw_redirections (project_id, source_url, target_url, redirect_type, status) VALUES (:p, :s, :t, :ty, 'active')", ['p' => $id, 's' => $s, 't' => $t, 'ty' => $ty]);
@@ -94,12 +94,12 @@ $get = fn (string $route, array $q = []) => (function () use ($WP, $SECRET, $rou
 })();
 $wpdb = new PDO('mysql:host=' . getenv('WP_DB_HOST') . ';dbname=wp;charset=utf8mb4', 'wp', 'wp', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $setConsent = function (array $on) use ($wpdb): void {
-    $types = ['site', 'content', 'seo', 'redirects', 'store', 'media', 'versions', 'visits', 'media_write', 'media_list'];
+    $types = ['site', 'content', 'seo', 'redirects', 'store', 'media', 'versions', 'visits', 'media_write', 'media_list', 'site_fixes'];
     $val = serialize(array_combine($types, array_map(fn ($t) => in_array($t, $on, true), $types)));
     $wpdb->prepare("INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('sitewright_consent', ?, 'no') ON DUPLICATE KEY UPDATE option_value = VALUES(option_value)")->execute([$val]);
 };
 $st = $get('/sitewright/v1/status');
-$check('fresh install: the status lists every data type and all are off', $st['status'] === 200 && array_keys($st['json']['features'] ?? []) === ['site', 'content', 'seo', 'redirects', 'store', 'media', 'versions', 'visits', 'media_list', 'media_write'] && !in_array(true, $st['json']['features'], true), json_encode($st['json']['features'] ?? null));
+$check('fresh install: the status lists every data type and all are off', $st['status'] === 200 && array_keys($st['json']['features'] ?? []) === ['site', 'content', 'seo', 'redirects', 'store', 'media', 'versions', 'visits', 'media_list', 'media_write', 'site_fixes'] && !in_array(true, $st['json']['features'], true), json_encode($st['json']['features'] ?? null));
 $check('the base status answer carries no WordPress or PHP version (that is the owner\'s "versions" choice)', !array_key_exists('wp_version', $st['json']) && !array_key_exists('php_version', $st['json']), json_encode(array_keys($st['json'])));
 $denied = [];
 foreach (['site', 'content', 'seo', 'existing-redirects', 'store', 'media', 'versions'] as $r) { $x = $get("/sitewright/v1/$r"); if ($x['status'] !== 403 || ($x['json']['code'] ?? '') !== 'sitewright_not_approved') { $denied[] = $r . ':' . $x['status']; } }
@@ -202,6 +202,72 @@ $check('the owner unticks it while the page flag is still on: the choice in the 
 SiteSync::handleJob(['site_id' => $id, 'force' => true]);
 $check('...and Sitewright deletes what it had kept', (int)$db->fetchOne('SELECT COUNT(*) n FROM sw_site_visits')['n'] === 0 && $states()['visits'] === 'not_allowed');
 $setVisits(false, false); $setConsent(['site', 'content', 'seo', 'redirects', 'store', 'media', 'versions']);
+
+// ---- site fixes (plugin 1.5): the owner ticks it, then a signed POST switches each fix on; a read or sync never changes anything --------------------
+$fx = function (string $method, ?array $body, bool $signed = true) use ($WP, $SECRET): array {
+    $route = '/sitewright/v1/site-fixes'; $json = $body === null ? '' : json_encode($body, JSON_FORCE_OBJECT | JSON_UNESCAPED_SLASHES); $t = time(); $n = bin2hex(random_bytes(12));
+    if ($body !== null && array_is_list($body)) { $json = json_encode($body); }
+    $h = ['Content-Type: application/json']; if ($signed) { $h[] = 'X-Sitewright-Signature: t=' . $t . ',n=' . $n . ',s=' . SiteSync::sign($SECRET, $method, $route, $t, $n, $json); }
+    $r = SafeHttpClient::default()->request($method, "$WP/?rest_route=$route", ['headers' => $h, 'body' => $json, 'follow' => false]);
+    return ['status' => (int)$r['status'], 'json' => json_decode((string)$r['body'], true) ?: [], 'headers' => $r['headers']];
+};
+$opt = fn (string $k, string $v) => $wpdb->prepare("INSERT INTO wp_options (option_name, option_value, autoload) VALUES (?, ?, 'yes') ON DUPLICATE KEY UPDATE option_value = VALUES(option_value)")->execute([$k, $v]);
+$optGet = fn (string $k) => (string)$wpdb->query("SELECT option_value FROM wp_options WHERE option_name = '$k'")->fetchColumn();
+$head = fn (string $path, string $h) => strtolower((string)(is_array($v = $http("$WP$path")['headers'][$h] ?? '') ? implode(',', $v) : $v));
+$setConsent(['media']);
+$x = $fx('POST', ['headers' => ['nosniff' => true]]); $check('site fixes: a POST is refused until the owner ticks exactly that', $x['status'] === 403 && ($x['json']['code'] ?? '') === 'sitewright_not_approved', json_encode($x['json']));
+$x = $fx('GET', null); $check('site fixes: the read is refused too', $x['status'] === 403 && ($x['json']['code'] ?? '') === 'sitewright_not_approved');
+$check('site fixes: an unsigned POST is refused as unsigned', $fx('POST', ['social' => true], false)['status'] === 401);
+$check('site fixes: nothing was switched on by the refused calls', $optGet('sitewright_fix_nosniff') === '' && $optGet('sitewright_fix_social') === '');
+$setConsent(['site_fixes']); $opt('blog_public', '0');
+$x = $fx('GET', null); $j = $x['json'];
+$check('site fixes: the read shows everything off, the SEO plugin that is active, and whether a physical robots.txt exists', $x['status'] === 200 && $j['headers'] === ['nosniff' => false, 'frame' => false, 'referrer' => false, 'hsts' => false] && $j['upgrade_insecure'] === false && $j['social'] === false && $j['robots_sitemap'] === false && $j['search_visible'] === false && $j['seo_plugin'] === 'yoast' && $j['robots_physical_file'] === false, json_encode($j));
+$check('site fixes: the read has no cache headers that allow storing', str_contains(strtolower(json_encode($x['headers'])), 'no-store'));
+$check('site fixes: a front-page request carries none of the headers yet', $head('/', 'x-content-type-options') === '' && $head('/', 'content-security-policy') === '');
+$x = $fx('POST', ['headers' => ['nosniff' => 'yes']]); $check('site fixes: a value that is not true/false is a 400 and nothing changes', $x['status'] === 400 && $optGet('sitewright_fix_nosniff') === '');
+$x = $fx('POST', ['search_visible' => false]); $check('site fixes: search_visible can only be turned ON (false is a 400, the site is never hidden)', $x['status'] === 400 && $optGet('blog_public') === '0', json_encode($x['json']));
+$check('site fixes: a body that is not an object, and headers that is not an object, are a 400', $fx('POST', ['a', 'b'])['status'] === 400 && $fx('POST', ['headers' => 'x'])['status'] === 400);
+$x = $fx('POST', ['headers' => ['nosniff' => true, 'bogus' => 'x'], 'whatever' => 1]);
+$check('site fixes: switching nosniff on returns the new state; unknown keys are ignored', $x['status'] === 200 && $x['json']['headers']['nosniff'] === true && $x['json']['headers']['frame'] === false && !array_key_exists('bogus', $x['json']['headers']), json_encode($x['json']));
+$check('site fixes: a front-page request now carries X-Content-Type-Options: nosniff (and not the ones still off)', $head('/', 'x-content-type-options') === 'nosniff' && $head('/', 'x-frame-options') === '' && $head('/', 'referrer-policy') === '');
+$x = $fx('POST', ['headers' => ['frame' => true, 'referrer' => true, 'hsts' => true], 'upgrade_insecure' => true]);
+$check('site fixes: frame, referrer and upgrade-insecure-requests give their exact values', $head('/hello/', 'x-frame-options') === 'sameorigin' && $head('/hello/', 'referrer-policy') === 'strict-origin-when-cross-origin' && $head('/hello/', 'content-security-policy') === 'upgrade-insecure-requests', $head('/hello/', 'x-frame-options') . ' ' . $head('/hello/', 'content-security-policy'));
+$check('site fixes: HSTS is on in the settings but not sent on a plain-http request', $x['json']['headers']['hsts'] === true && $head('/', 'strict-transport-security') === '');
+$setConsent(['media']);
+$check('site fixes: the owner unticks it and every header stops at once', $head('/', 'x-content-type-options') === '' && $head('/', 'content-security-policy') === '' && $head('/', 'x-frame-options') === '');
+$setConsent(['site_fixes']);
+$opt('e2e_xfo', '1');
+$check('site fixes: a header another plugin already sent is not overwritten', $head('/', 'x-frame-options') === 'deny', $head('/', 'x-frame-options'));
+$opt('e2e_xfo', '0');
+$fx('POST', ['headers' => ['nosniff' => false, 'frame' => false, 'referrer' => false, 'hsts' => false], 'upgrade_insecure' => false]);
+$check('site fixes: switching them off again removes the headers', $head('/', 'x-content-type-options') === '' && $head('/', 'content-security-policy') === '');
+
+$ogCount = fn (string $path) => substr_count((string)$http("$WP$path")['body'], 'property="og:title"');
+$fx('POST', ['social' => true]);
+$check('site fixes: social tags stand down while an SEO plugin is active (Yoast is emulated here)', $ogCount('/') === 0 && $ogCount('/hello/') === 0);
+$opt('e2e_no_seo', '1');
+$x = $fx('GET', null); $check('site fixes: the read reports no SEO plugin once the filter says none', $x['json']['seo_plugin'] === 'none');
+$body = (string)$http("$WP/hello/")['body'];
+$check('site fixes: with no SEO plugin, a post gets og:title once (its title), og:url, and twitter:card', substr_count($body, 'property="og:title"') === 1 && str_contains($body, 'property="og:title" content="Hello world"') && substr_count($body, 'name="twitter:card"') === 1 && str_contains($body, 'property="og:url" content="' . $WP . '/hello/"'));
+$check('site fixes: the front page gets og:title once, with the site name; a 404 page gets none', $ogCount('/') === 1 && str_contains((string)$http("$WP/")['body'], 'property="og:title" content="E2E"') && $ogCount('/no-such-page-xyz/') === 0);
+$check('site fixes: the tags are escaped (the title Hello <em>world</em> arrives as plain text)', preg_match('/property="og:title" content="([^"]*)"/', $body, $om) === 1 && !str_contains($om[1], '<'));
+$setConsent(['media']); $check('site fixes: unticked, the social tags stop', $ogCount('/hello/') === 0); $setConsent(['site_fixes']);
+$fx('POST', ['social' => false]); $check('site fixes: switched off, the social tags stop', $ogCount('/hello/') === 0);
+$opt('e2e_no_seo', '0');
+
+$sm = fn () => substr_count((string)$http("$WP/robots.txt")['body'], 'Sitemap:');
+$opt('blog_public', '1'); $opt('e2e_strip_sitemap', '1');
+$check('site fixes: with the sitemap line removed by another filter and the fix off, robots.txt has none', $sm() === 0, (string)$sm());
+$fx('POST', ['robots_sitemap' => true]);
+$check('site fixes: robots_sitemap adds exactly one Sitemap line, and a repeat request does not add a second', $sm() === 1 && $sm() === 1 && str_contains((string)$http("$WP/robots.txt")['body'], "Sitemap: $WP/wp-sitemap.xml"), (string)$http("$WP/robots.txt")['body']);
+$opt('e2e_strip_sitemap', '0');
+$check('site fixes: when robots.txt already has a Sitemap line (WordPress adds one itself) there is still exactly one', $sm() === 1);
+$fx('POST', ['robots_sitemap' => false]); $opt('blog_public', '0');
+$x = $fx('GET', null); $check('site fixes: the read says the search visibility is off', $x['json']['search_visible'] === false);
+$x = $fx('POST', ['search_visible' => true]);
+$check('site fixes: search_visible true sets blog_public to 1 and returns it', $x['status'] === 200 && $x['json']['search_visible'] === true && $optGet('blog_public') === '1', json_encode($x['json']));
+$check('site fixes: the status feature list includes site_fixes', array_key_exists('site_fixes', $get('/sitewright/v1/status')['json']['features'] ?? []));
+$setConsent(['site', 'media']);
 
 // ---- failure modes ----------------------------------------------------------------------------------------------------------
 $db->update('sites', ['secret_enc' => Crypto::encrypt(str_repeat('b', 64), "site:$id")], ['id' => $id]);

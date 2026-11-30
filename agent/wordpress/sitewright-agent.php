@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Sitewright Agent
  * Description: Lets a Sitewright server (which calls this site; this site never calls out) read the 404 log, push redirect rules that this plugin enforces locally, and read only the extra details the site owner approves under Settings > Sitewright.
- * Version: 1.4.1
+ * Version: 1.5.0
  * Requires PHP: 7.4
  * License: MIT
  *
@@ -15,6 +15,9 @@
  * Updates: OFF until the owner ticks "Check GitHub for plugin updates" under Settings > Sitewright. Then WordPress looks (at most every 12 hours) at this plugin's public GitHub releases and shows
  * the usual "update available" notice. Only the request itself leaves this site (no site name, address, user or visitor data). A normal plugin only; the update itself is WordPress's own.
  * Image text can only be CHANGED (alt text and title of images in the media library, nothing else) when the owner ticks "Change image text".
+ * Site fixes: OFF until the owner ticks "Site fixes". Even then nothing changes until Sitewright sends a signed request to switch a fix on (a sync or a read never changes anything).
+ * The fixes: standard security headers on public pages, upgrade-insecure-requests, social-sharing tags (only when no SEO plugin is active), a Sitemap line in robots.txt (only when it has none),
+ * and making the site visible to search engines (it can only turn visibility ON, never hide a site). Filter 'sitewright_seo_plugin_active' (bool) lets a site or test override SEO plugin detection.
  * Extra details (site info, page list, search titles, existing redirects, store address, media counts, version counts) are OFF until the owner ticks
  * each one under Settings > Sitewright. Never offered: users, e-mail addresses, customers, orders, page text, comments, plugin names.
  */
@@ -22,7 +25,7 @@ if (!defined('ABSPATH')) { exit; }
 
 final class Sitewright_Agent
 {
-    const VERSION = '1.4.1';
+    const VERSION = '1.5.0';
     const MAX_SKEW = 300;          // seconds a signature stays valid
     const MAX_RULES = 5000;
     const MAX_404_ROWS = 5000;
@@ -44,7 +47,8 @@ final class Sitewright_Agent
         'versions' => ['Version and update counts', 'WordPress and PHP versions, how many updates are waiting, and the folder names of the plugins that have an update waiting (so a stuck one can be ignored). No theme names, no plugin settings.'],
         'visits' => ['Visit counts', 'Counts page views on this site: for each day and page, how many times it was opened. A small script on your public pages reports each view to this site only. No IP addresses, cookies, user agents or visitor ids are stored; visitors who send Do Not Track or Global Privacy Control, signed-in users and known bots are not counted. Sitewright reads the daily totals and the most viewed pages.'],
         'media_list' => ['Image list (images without alt text)', 'For images that have no alt text: the address, the title, and the title and address of the page or product each image belongs to, so Sitewright can suggest alt text. Nothing about images that already have alt text, and no files are copied.'],
-        'media_write' => ['Change image text', 'Lets Sitewright SET the alt text and title of images that are already in your media library, only when someone presses Apply in Sitewright (up to 50 at a time). It cannot upload, delete or change anything else, and every change can be undone from Sitewright. This is the only choice here that lets Sitewright change your site.'],
+        'media_write' => ['Change image text', 'Lets Sitewright SET the alt text and title of images that are already in your media library, only when someone presses Apply in Sitewright (up to 50 at a time). It cannot upload, delete or change anything else, and every change can be undone from Sitewright.'],
+        'site_fixes' => ['Site fixes', 'Lets Sitewright SWITCH ON small fixes on your site, only when someone presses Apply in Sitewright; nothing changes until then. The fixes are: (1) send security headers on public pages (X-Content-Type-Options: nosniff, X-Frame-Options: SAMEORIGIN, Referrer-Policy: strict-origin-when-cross-origin, and on https pages Strict-Transport-Security for one year); (2) ask browsers to load a page\'s http links over https (Content-Security-Policy: upgrade-insecure-requests); (3) add social sharing tags (og:title, og:description, og:image, twitter:card) to the page head, only when no SEO plugin is active; (4) add a Sitemap line to robots.txt when it has none; (5) set "Discourage search engines" to off, so search engines may index the site (it can never hide your site). It changes no content, no files and no other settings. Together with "Change image text", this is the only choice that lets Sitewright change your site.'],
     ];
 
     public static function boot(): void
@@ -53,6 +57,9 @@ final class Sitewright_Agent
         add_action('template_redirect', [self::class, 'log_404'], 99);
         add_action('rest_api_init', [self::class, 'register_routes']);
         add_action('wp_footer', [self::class, 'beacon'], 99);
+        add_action('send_headers', [self::class, 'send_fix_headers']);
+        add_action('wp_head', [self::class, 'social_tags'], 1);
+        add_filter('robots_txt', [self::class, 'robots_sitemap_line'], 10, 2);
         add_filter('pre_set_site_transient_update_plugins', [self::class, 'inject_update']);
         add_filter('rest_post_dispatch', [self::class, 'no_cache'], 10, 3);
         add_action('admin_menu', [self::class, 'admin_menu']);
@@ -329,6 +336,7 @@ final class Sitewright_Agent
         register_rest_route('sitewright/v1', '/redirects', ['methods' => 'POST', 'callback' => [self::class, 'route_redirects'], 'permission_callback' => $perm]);
         foreach (array_keys(self::CONSENT) as $type) {
             if ($type === 'media_list') { register_rest_route('sitewright/v1', '/media-list', ['methods' => 'GET', 'callback' => [self::class, 'route_media_list'], 'permission_callback' => $perm]); continue; }
+            if ($type === 'site_fixes') { register_rest_route('sitewright/v1', '/site-fixes', ['methods' => ['GET', 'POST'], 'callback' => [self::class, 'route_site_fixes'], 'permission_callback' => $perm]); continue; }
             if ($type === 'media_write') {   // the only choice that lets Sitewright change something: a POST, nothing else
                 register_rest_route('sitewright/v1', '/media-text', ['methods' => 'POST', 'callback' => [self::class, 'route_media_text'], 'permission_callback' => $perm]);
                 continue;
@@ -615,6 +623,119 @@ final class Sitewright_Agent
             $out[] = ['url' => mb_substr($url, 0, 300), 'ok' => true, 'id' => $id, 'previous' => $prev];
         }
         return ['results' => $out];
+    }
+
+    // ------------------------------------------------------------------ site fixes (owner ticks "Site fixes", then Sitewright switches each fix on with a signed POST)
+
+    const FIX_HEADERS = ['nosniff', 'frame', 'referrer', 'hsts'];
+    const FIX_FLAGS = ['upgrade_insecure', 'social', 'robots_sitemap'];
+
+    /** A fix is active only when its option is on AND the owner still has "Site fixes" ticked (read from the database, so unticking stops everything at once). */
+    private static function fix_on(string $k): bool
+    {
+        return get_option('sitewright_fix_' . $k) === '1' && self::consent()['site_fixes'];
+    }
+
+    /**
+     * 'rank_math'|'yoast'|'aioseo'|'seopress'|'none'. The one place that detects SEO plugins.
+     * Filter 'sitewright_seo_plugin_active' (bool, default true when one was found): return false to treat the site as having none (tests, or a plugin that prints no meta).
+     */
+    private static function seo_plugin(): string
+    {
+        $found = 'none';
+        if (defined('RANK_MATH_VERSION') || class_exists('RankMath')) { $found = 'rank_math'; }
+        elseif (defined('WPSEO_VERSION')) { $found = 'yoast'; }
+        elseif (defined('AIOSEO_VERSION') || function_exists('aioseo')) { $found = 'aioseo'; }
+        elseif (defined('SEOPRESS_VERSION')) { $found = 'seopress'; }
+        return apply_filters('sitewright_seo_plugin_active', $found !== 'none') ? $found : 'none';
+    }
+
+    private static function public_request(): bool
+    {
+        return !is_admin() && !defined('REST_REQUEST') && !defined('DOING_CRON') && !defined('DOING_AJAX') && !defined('XMLRPC_REQUEST');
+    }
+
+    /** @return array<string,string> the headers the switched-on fixes want to send now */
+    public static function wanted_headers(): array
+    {
+        $h = [];
+        if (self::fix_on('nosniff')) { $h['X-Content-Type-Options'] = 'nosniff'; }
+        if (self::fix_on('frame')) { $h['X-Frame-Options'] = 'SAMEORIGIN'; }
+        if (self::fix_on('referrer')) { $h['Referrer-Policy'] = 'strict-origin-when-cross-origin'; }
+        if (is_ssl() && self::fix_on('hsts')) { $h['Strict-Transport-Security'] = 'max-age=31536000'; }
+        if (self::fix_on('upgrade_insecure')) { $h['Content-Security-Policy'] = 'upgrade-insecure-requests'; }
+        return $h;
+    }
+
+    public static function send_fix_headers(): void
+    {
+        if (!self::public_request() || headers_sent()) { return; }
+        // cheap exit for the common case (nothing switched on) before the consent lookup
+        $any = false; foreach (array_merge(self::FIX_HEADERS, ['upgrade_insecure']) as $k) { if (get_option('sitewright_fix_' . $k) === '1') { $any = true; break; } }
+        if (!$any) { return; }
+        $sent = array_map(static fn ($l) => strtolower(trim(strtok((string)$l, ':'))), headers_list());
+        foreach (self::wanted_headers() as $name => $value) {
+            if (!in_array(strtolower($name), $sent, true)) { header($name . ': ' . $value); }   // never overwrite a header another plugin or the server already sent
+        }
+    }
+
+    public static function social_tags(): void
+    {
+        if (get_option('sitewright_fix_social') !== '1' || !self::public_request() || is_feed() || is_404() || is_search() || (!is_singular() && !is_front_page() && !is_home())) { return; }
+        if (!self::fix_on('social') || self::seo_plugin() !== 'none') { return; }
+        $singular = is_singular();
+        $title = $singular ? get_the_title() : get_bloginfo('name');
+        $desc = $singular ? (post_password_required() ? '' : get_the_excerpt()) : get_bloginfo('description');
+        $img = $singular ? (string)get_the_post_thumbnail_url(null, 'large') : '';
+        if ($img === '') { $img = (string)get_site_icon_url(512); }
+        $url = $singular ? get_permalink() : home_url('/');
+        $title = self::text($title, 200); $desc = self::text($desc, 300);
+        if ($title === '') { return; }
+        echo "\n" . '<meta property="og:title" content="' . esc_attr($title) . '">' . "\n";
+        if ($desc !== '') { echo '<meta property="og:description" content="' . esc_attr($desc) . '">' . "\n"; }
+        if ($img !== '') { echo '<meta property="og:image" content="' . esc_url($img) . '">' . "\n"; }
+        if ($url) { echo '<meta property="og:url" content="' . esc_url($url) . '">' . "\n"; }
+        echo '<meta name="twitter:card" content="' . ($img !== '' ? 'summary_large_image' : 'summary') . '">' . "\n";
+    }
+
+    /** Adds "Sitemap: <core sitemap>" when robots.txt has no Sitemap line. A physical robots.txt file never reaches WordPress (see robots_physical_file). */
+    public static function robots_sitemap_line($output, $public)
+    {
+        if (!$public || get_option('sitewright_fix_robots_sitemap') !== '1' || !self::fix_on('robots_sitemap')) { return $output; }
+        if (preg_match('/^\s*Sitemap:/mi', (string)$output) || !function_exists('wp_sitemaps_get_server')) { return $output; }
+        $server = wp_sitemaps_get_server();   // when core sitemaps are off nothing is added: an SEO plugin's sitemap address cannot be known for certain
+        if (!$server || !$server->sitemaps_enabled()) { return $output; }
+        return rtrim((string)$output, "\n") . "\nSitemap: " . esc_url_raw($server->index->get_index_url()) . "\n";
+    }
+
+    private static function fixes_state(): array
+    {
+        $on = static fn (string $k): bool => get_option('sitewright_fix_' . $k) === '1';
+        $headers = []; foreach (self::FIX_HEADERS as $k) { $headers[$k] = $on($k); }
+        return ['headers' => $headers, 'upgrade_insecure' => $on('upgrade_insecure'), 'social' => $on('social'), 'robots_sitemap' => $on('robots_sitemap'),
+            'search_visible' => (string)get_option('blog_public') === '1', 'seo_plugin' => self::seo_plugin(), 'robots_physical_file' => file_exists(ABSPATH . 'robots.txt')];
+    }
+
+    /** GET /site-fixes: the current state. POST /site-fixes {headers:{nosniff,frame,referrer,hsts}, upgrade_insecure, social, robots_sitemap, search_visible:true}: switches fixes (booleans only; unknown keys ignored). */
+    public static function route_site_fixes(WP_REST_Request $req)
+    {
+        if ($e = self::gate('site_fixes')) { return $e; }
+        if ($req->get_method() !== 'POST') { return self::fixes_state(); }
+        $p = json_decode((string)$req->get_body(), true);
+        if (!is_array($p) || ($p !== [] && array_keys($p) === range(0, count($p) - 1))) { return new WP_Error('sitewright_bad_fixes', 'The body must be a JSON object', ['status' => 400]); }
+        $set = [];
+        $h = $p['headers'] ?? [];
+        if (!is_array($h)) { return new WP_Error('sitewright_bad_fixes', 'headers must be an object', ['status' => 400]); }
+        foreach (self::FIX_HEADERS as $k) { if (array_key_exists($k, $h)) { if (!is_bool($h[$k])) { return new WP_Error('sitewright_bad_fixes', "headers.$k must be true or false", ['status' => 400]); } $set[$k] = $h[$k]; } }
+        foreach (self::FIX_FLAGS as $k) { if (array_key_exists($k, $p)) { if (!is_bool($p[$k])) { return new WP_Error('sitewright_bad_fixes', "$k must be true or false", ['status' => 400]); } $set[$k] = $p[$k]; } }
+        $visible = false;
+        if (array_key_exists('search_visible', $p)) {
+            if ($p['search_visible'] !== true) { return new WP_Error('sitewright_bad_fixes', 'search_visible can only be set to true: this plugin never hides a site', ['status' => 400]); }
+            $visible = true;
+        }
+        foreach ($set as $k => $v) { update_option('sitewright_fix_' . $k, $v ? '1' : '0', true); }
+        if ($visible) { update_option('blog_public', '1'); }
+        return self::fixes_state();
     }
 
     public static function route_versions(WP_REST_Request $req)
