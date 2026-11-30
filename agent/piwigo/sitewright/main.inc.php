@@ -1,7 +1,7 @@
 <?php
 /*
 Plugin Name: Sitewright
-Version: 1.1.0
+Version: 1.2.0
 Description: Needs PHP 8.0 or newer. Lets Sitewright (your SEO and site monitoring tool) read this gallery's 404s and counts, publish an image sitemap and add Open Graph and structured data to photo and album pages. Everything is off until you turn it on in the plugin settings.
 Plugin URI: https://github.com/ghostinator/Sitewright
 Author: Sitewright
@@ -11,9 +11,9 @@ defined('PHPWG_ROOT_PATH') or die('Hacking attempt!');
 // Piwigo 16 runs on PHP 7.4, this plugin needs 8.0: on an older PHP it does nothing at all (no hooks, api.php and sitemap.php answer 404) rather than breaking every page
 if (PHP_VERSION_ID < 80000) { return; }
 
-define('SITEWRIGHT_PIWIGO_VERSION', '1.1.0');
+define('SITEWRIGHT_PIWIGO_VERSION', '1.2.0');
 define('SITEWRIGHT_PIWIGO_DIR', dirname(__FILE__) . '/');
-foreach (array('Signature', 'Consents', 'NotFoundLog', 'Api', 'Visibility', 'Sitemap', 'Tags', 'Redirects') as $c) { require_once SITEWRIGHT_PIWIGO_DIR . 'include/' . $c . '.php'; }
+foreach (array('Signature', 'Consents', 'NotFoundLog', 'Api', 'Visibility', 'Sitemap', 'Tags', 'Redirects', 'PhotoWrite') as $c) { require_once SITEWRIGHT_PIWIGO_DIR . 'include/' . $c . '.php'; }
 
 /** @return array<string,bool> what the administrator allowed (all false until ticked) */
 function sitewright_consents()

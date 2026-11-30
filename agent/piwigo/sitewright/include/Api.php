@@ -8,14 +8,14 @@ final class Api
 {
     /**
      * @param array{method:string,route:string,signature:string,body:string,now:int,query:array} $req
-     * @param array<string,mixed> $d secret, consents, seen(callable), host, storeRedirects(callable), version, piwigo_version, sitemap_url, notFounds(callable), inventory(callable)
+     * @param array<string,mixed> $d secret, consents, seen(callable), host, storeRedirects(callable), writePhotos(callable), undoPhotos(callable), version, piwigo_version, sitemap_url, notFounds(callable), inventory(callable)
      * @return array{status:int,body:array}
      */
     public static function handle(array $req, array $d): array
     {
         $err = Signature::verify((string)$d['secret'], $req['method'], $req['route'], $req['signature'], $req['body'], $req['now'], $d['seen']);
         if ($err !== null) { return ['status' => 401, 'body' => ['code' => 'sitewright_denied', 'message' => $err]]; }
-        $post = $req['route'] === '/sitewright/v1/redirects';
+        $post = in_array($req['route'], ['/sitewright/v1/redirects', '/sitewright/v1/photos', '/sitewright/v1/photos/undo'], true);
         if ($req['method'] !== ($post ? 'POST' : 'GET')) { return ['status' => 405, 'body' => ['code' => 'sitewright_method', 'message' => $post ? 'POST only' : 'GET only']]; }
         $c = $d['consents'];
         try {
@@ -34,6 +34,18 @@ final class Api
                     $kept = Redirects::clean($in['rules'], (string)$d['host']);
                     ($d['storeRedirects'])($kept);
                     return ['status' => 200, 'body' => ['accepted' => count($kept), 'received' => count($in['rules']), 'version' => is_string($in['version'] ?? null) ? substr($in['version'], 0, 64) : '']];
+                case '/sitewright/v1/photos':
+                case '/sitewright/v1/photos/undo':
+                    if (($no = Consents::require($c, 'media_write')) !== null) { return ['status' => 403, 'body' => $no]; }
+                    if (strlen($req['body']) > 400000) { return ['status' => 413, 'body' => ['code' => 'sitewright_too_big', 'message' => 'Too many photos']]; }
+                    $in = json_decode($req['body'], true);
+                    if (!is_array($in) || !PhotoWrite::batchOk($in['batch'] ?? null)) { return ['status' => 400, 'body' => ['code' => 'sitewright_bad_batch', 'message' => 'A batch id (16 to 32 hex characters) is needed']]; }
+                    if ($req['route'] === '/sitewright/v1/photos') {
+                        $items = PhotoWrite::clean($in['items'] ?? null);
+                        return ['status' => 200, 'body' => ['batch' => $in['batch'], 'results' => $items ? ($d['writePhotos'])($items, $in['batch']) : []]];
+                    }
+                    $ids = array_values(array_filter(is_array($in['ids'] ?? null) ? $in['ids'] : [], 'is_int'));
+                    return ['status' => 200, 'body' => ['batch' => $in['batch'], 'results' => ($d['undoPhotos'])($in['batch'], array_slice($ids, 0, PhotoWrite::MAX_ITEMS))]];
                 case '/sitewright/v1/inventory':
                     if (($no = Consents::require($c, 'read')) !== null) { return ['status' => 403, 'body' => $no]; }
                     return ['status' => 200, 'body' => ($d['inventory'])()];

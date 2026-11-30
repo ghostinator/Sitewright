@@ -27,6 +27,47 @@ if (!defined('SITEWRIGHT_PIWIGO_VERSION')) { http_response_code(404); echo '{"co
                 pwg_query('INSERT IGNORE INTO `' . $p . 'sitewright_redirect` (key_hash, source, target, type) VALUES ' . implode(',', $v));
             }
         },
+        'writePhotos' => function ($items, $batch) use ($p) {
+            $e = 'pwg_db_real_escape_string'; $out = array();
+            foreach ($items as $it) {
+                $r = query2array('SELECT id, name, comment FROM `' . $p . 'images` WHERE id = ' . (int)$it['id']);
+                if (!$r) { $out[] = array('id' => $it['id'], 'set' => array(), 'error' => 'No such photo'); continue; }
+                $row = $r[0]; $set = array(); $ch = array(); $upd = array();
+                if ($it['title'] !== null && (string)$row['name'] === (string)$it['expect_name']) { $upd[] = '`name` = \'' . $e($it['title']) . '\''; $ch['name'] = array((string)$row['name'], $it['title']); $set[] = 'title'; }
+                if ($it['description'] !== null && trim(strip_tags((string)$row['comment'])) === '') { $upd[] = '`comment` = \'' . $e($it['description']) . '\''; $ch['comment'] = array((string)$row['comment'], $it['description']); $set[] = 'description'; }
+                if ($it['tags']) {
+                    $have = query2array('SELECT COUNT(*) n FROM `' . $p . 'image_tag` WHERE image_id = ' . (int)$it['id']);
+                    if ((int)$have[0]['n'] === 0) {
+                        include_once(PHPWG_ROOT_PATH . 'admin/include/functions.php');
+                        $ids = get_tag_ids(implode(',', $it['tags']), true);
+                        if ($ids) { add_tags($ids, array((int)$it['id'])); $ch['tags'] = array_map('intval', $ids); $set[] = 'tags'; }
+                    }
+                }
+                if (!$set) { $out[] = array('id' => $it['id'], 'set' => array(), 'error' => null, 'skipped' => 'The photo already has what was suggested'); continue; }
+                if ($upd) { pwg_query('UPDATE `' . $p . 'images` SET ' . implode(', ', $upd) . ', `lastmodified` = NOW() WHERE id = ' . (int)$it['id']); }
+                pwg_query('INSERT INTO `' . $p . 'sitewright_undo` (batch, image_id, changes, created) VALUES (\'' . $e($batch) . '\', ' . (int)$it['id'] . ', \'' . $e(json_encode($ch, JSON_UNESCAPED_UNICODE)) . '\', NOW())');
+                $out[] = array('id' => $it['id'], 'set' => $set, 'error' => null);
+            }
+            pwg_query('DELETE FROM `' . $p . 'sitewright_undo` WHERE id <= (SELECT id FROM (SELECT id FROM `' . $p . 'sitewright_undo` ORDER BY id DESC LIMIT 1 OFFSET ' . \SitewrightPiwigo\PhotoWrite::MAX_UNDO_ROWS . ') x)');
+            return $out;
+        },
+        'undoPhotos' => function ($batch, $ids) use ($p) {
+            $e = 'pwg_db_real_escape_string'; $out = array();
+            $rows = query2array('SELECT id, image_id, changes FROM `' . $p . 'sitewright_undo` WHERE batch = \'' . $e($batch) . '\'' . ($ids ? ' AND image_id IN (' . implode(',', array_map('intval', $ids)) . ')' : '') . ' ORDER BY id DESC');
+            foreach ($rows as $row) {
+                $ch = json_decode($row['changes'], true); if (!is_array($ch)) { continue; }
+                $img = query2array('SELECT name, comment FROM `' . $p . 'images` WHERE id = ' . (int)$row['image_id']); $done = array(); $kept = array(); $upd = array();
+                foreach (array('name' => 'title', 'comment' => 'description') as $col => $label) {
+                    if (!isset($ch[$col])) { continue; }
+                    if ($img && (string)$img[0][$col] === (string)$ch[$col][1]) { $upd[] = '`' . $col . '` = \'' . $e((string)$ch[$col][0]) . '\''; $done[] = $label; } else { $kept[] = $label; }
+                }
+                if ($upd) { pwg_query('UPDATE `' . $p . 'images` SET ' . implode(', ', $upd) . ', `lastmodified` = NOW() WHERE id = ' . (int)$row['image_id']); }
+                if (isset($ch['tags']) && is_array($ch['tags']) && $ch['tags']) { pwg_query('DELETE FROM `' . $p . 'image_tag` WHERE image_id = ' . (int)$row['image_id'] . ' AND tag_id IN (' . implode(',', array_map('intval', $ch['tags'])) . ')'); $done[] = 'tags'; }
+                pwg_query('DELETE FROM `' . $p . 'sitewright_undo` WHERE id = ' . (int)$row['id']);
+                $out[] = array('id' => (int)$row['image_id'], 'undone' => $done, 'kept' => $kept);
+            }
+            return $out;
+        },
         'version' => SITEWRIGHT_PIWIGO_VERSION, 'piwigo_version' => PHPWG_VERSION, 'sitemap_url' => sitewright_sitemap_url(),
         'notFounds' => function ($since, $limit) use ($p) {
             $rows = query2array('SELECT seq, uri, referer, hits, last_seen FROM `' . $p . 'sitewright_404` WHERE seq > ' . (int)$since . ' ORDER BY seq ASC LIMIT ' . (int)$limit);

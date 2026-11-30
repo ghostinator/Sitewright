@@ -85,6 +85,7 @@ final class Config
             ],
             'azure' => ['endpoint' => '', 'deployment' => '', 'api_key' => '', 'api_version' => 'v1'],
             'cloudflare' => ['write_token' => ''],
+            'piwigo' => ['batch_size' => 25, 'batch_minutes' => 10],
             'piwigo_ai' => ['voice' => 'Describe plainly what the photo shows: the subject, the setting and the light. Be factual and neutral, in the third person. No jokes, opinions, drama or commentary, and no first person.', 'batch' => 20],
             'session' => [
                 'name' => 'sw_session', 'idle_timeout' => 1800, 'absolute_timeout' => 28800, 'secure' => null, 'remember_days' => 30,
@@ -260,6 +261,8 @@ final class Config
         if (($v = $env('SW_GEMINI_MODEL')) !== null) { $cfg['gemini']['model'] = $v; }
         foreach (['endpoint' => 'SW_AZURE_ENDPOINT', 'deployment' => 'SW_AZURE_DEPLOYMENT', 'api_key' => 'SW_AZURE_API_KEY', 'api_version' => 'SW_AZURE_API_VERSION'] as $k => $e) { if (($v = $env($e)) !== null) { $cfg['azure'][$k] = $v; } }
         if (($v = $env('SW_CLOUDFLARE_WRITE_TOKEN')) !== null) { $cfg['cloudflare']['write_token'] = $v; }
+        if (($v = $env('SW_PIWIGO_BATCH_SIZE')) !== null) { $cfg['piwigo']['batch_size'] = max(5, min(50, (int)$v)); }
+        if (($v = $env('SW_PIWIGO_BATCH_MINUTES')) !== null) { $cfg['piwigo']['batch_minutes'] = max(1, min(1440, (int)$v)); }
         if (($v = $env('SW_BASE_URL')) !== null) { $cfg['base_url'] = rtrim($v, '/'); }
         if (($v = $env('SW_ALLOWED_HOSTS')) !== null) { $cfg['allowed_hosts'] = $list($v); }
         if (($v = $env('SW_CONTACT')) !== null) { $cfg['contact'] = $v; }

@@ -81,6 +81,22 @@ final class PiwigoController
         Response::success('Applied', ['results' => $r]);
     }
 
+    /** Approve waiting suggestions (the chosen ones, or all) to be written on a schedule, a few per run. */
+    public function approve(array $params): never
+    {
+        $id = $this->site($params); $in = Request::json();
+        $n = PiwigoSuggest::approve($id, ($in['all'] ?? false) === true ? [] : (is_array($in['ids'] ?? null) ? $in['ids'] : [0]));
+        Audit::log('piwigo_suggestions_approved', null, '', 'site #' . $id . ', ' . $n . ' photos');
+        Response::success($n . ' approved. They are written to the gallery in batches.', ['approved' => $n]);
+    }
+
+    public function unapprove(array $params): never
+    {
+        $id = $this->site($params); $n = PiwigoSuggest::unapprove($id);
+        Audit::log('piwigo_suggestions_unapproved', null, '', 'site #' . $id . ', ' . $n . ' photos');
+        Response::success($n . ' back to waiting.', ['unapproved' => $n]);
+    }
+
     public function dismiss(array $params): never
     {
         $id = $this->site($params); $in = Request::json();
@@ -97,7 +113,7 @@ final class PiwigoController
     public function undo(array $params): never
     {
         $id = $this->site($params); $in = Request::json();
-        try { PiwigoSuggest::undo($id, (int)($in['id'] ?? 0)); } catch (JobFailedException $e) { Response::error($e->getMessage(), $e->httpStatus >= 400 && $e->httpStatus < 600 ? $e->httpStatus : 502); }
+        try { PiwigoSuggest::undo($id, (int)($in['id'] ?? 0)); } catch (JobRetryException $e) { Response::error('The gallery could not be reached just now: ' . $e->getMessage(), 502); } catch (JobFailedException $e) { Response::error($e->getMessage(), $e->httpStatus >= 400 && $e->httpStatus < 600 ? $e->httpStatus : 502); }
         Audit::log('piwigo_suggestion_undone', null, '', 'site #' . $id);
         Response::success('Put back');
     }

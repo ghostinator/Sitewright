@@ -16,7 +16,7 @@ $reset = function () use ($db, $SECRET) {
 
 test('pair: the secret is kept encrypted, status never shows it, a secret that is not 64 hex characters is refused, unpair removes everything', function () use ($db, $SECRET, $reset) {
     $id = $reset(); $s = PiwigoPlugin::status($id);
-    eq([$s['paired'], $s['version'], $s['features']], [true, null, ['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false]]); ok(!str_contains(json_encode($s), $SECRET));
+    eq([$s['paired'], $s['version'], $s['features']], [true, null, ['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false]]); ok(!str_contains(json_encode($s), $SECRET));
     $raw = (string)$db->fetchOne('SELECT secret_enc FROM sw_site_piwigo_plugin WHERE site_id = :s', ['s' => $id])['secret_enc']; ok(!str_contains($raw, $SECRET)); eq(Crypto::decrypt($raw, 'piwigo_plugin:' . $id), $SECRET);
     foreach ([substr($SECRET, 1), $SECRET . 'a', str_repeat('g', 64), ''] as $bad) { throws(ResponseException::class, fn () => PiwigoPlugin::pair($id, $bad)); }
     PiwigoPlugin::unpair($id); eq(PiwigoPlugin::status($id)['paired'], false); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_site_piwigo_plugin')['n'], 0);
@@ -25,7 +25,7 @@ test('sync: signs the request the way the plugin checks it, keeps version and on
     $id = $reset(); $seen = null;
     fakeWeb([$url('/status') => function ($r) use (&$seen, $status, $G) { $seen = $r; return $status(['features' => ['read' => false, 'sitemap' => true, 'seo_tags' => 'yes', 'other' => true], 'sitemap_url' => "$G/plugins/sitewright/sitemap.php"]); }]);
     PiwigoPlugin::handleJob(['site_id' => $id]); $s = PiwigoPlugin::status($id);
-    eq([$s['version'], $s['features'], $s['sitemap_url'], $s['last_status']], ['1.0.0', ['read' => false, 'sitemap' => true, 'seo_tags' => false, 'redirects' => false], "$G/plugins/sitewright/sitemap.php", 'ok']);
+    eq([$s['version'], $s['features'], $s['sitemap_url'], $s['last_status']], ['1.0.0', ['read' => false, 'sitemap' => true, 'seo_tags' => false, 'redirects' => false, 'media_write' => false], "$G/plugins/sitewright/sitemap.php", 'ok']);
     $h = implode(' ', $seen['headers']); ok(preg_match('/X-Sitewright-Signature: t=(\d+),n=([a-f0-9]{24}),s=([a-f0-9]{64})/', $h, $m) === 1, $h);
     eq($m[3], \Sitewright\Core\SiteSync::sign($SECRET, 'GET', '/sitewright/v1/status', (int)$m[1], $m[2], ''), 'the signature covers method, route, time, nonce and body'); ok(!str_contains($seen['url'], $SECRET));
     fakeWeb([$url('/status') => $status(['sitemap_url' => 'https://evil.example/sitemap.xml'])]); PiwigoPlugin::handleJob(['site_id' => $id]); eq(PiwigoPlugin::status($id)['sitemap_url'], null, 'another host is dropped');
@@ -40,7 +40,7 @@ test('sync: a plugin older than 1.0.0 is told to update and nothing else is aske
 });
 test('sync with read on: 404s go to the 404 monitor for this site (ignored paths skipped), the cursor moves, the inventory is kept as clamped numbers; with read off neither is asked', function () use ($db, $url, $status, $json, $reset) {
     $id = $reset(); Config::set('monitor.ignore_patterns', ['/favicon.ico']);
-    fakeWeb([$url('/status') => $status(['features' => ['read' => true, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false]]),
+    fakeWeb([$url('/status') => $status(['features' => ['read' => true, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false]]),
         $url('/404s', '&since_seq=0&limit=500') => $json(['items' => [['seq' => 4, 'uri' => '/picture.php?/9/gone', 'referer' => 'https://x.example/a', 'hits' => 3, 'last_seen' => '2026-11-30 10:00:00'], ['seq' => 5, 'uri' => 'no-slash', 'hits' => 1], ['seq' => 6, 'uri' => '/favicon.ico', 'hits' => 1]], 'max_seq' => 6]),
         $url('/inventory') => $json(['albums' => 5, 'photos' => 4000, 'photos_public' => 3900, 'photos_private' => 100, 'photos_without_comment' => 99999999999, 'junk' => 1])]);
     PiwigoPlugin::handleJob(['site_id' => $id]); $s = PiwigoPlugin::status($id);
@@ -51,7 +51,7 @@ test('sync with read on: 404s go to the 404 monitor for this site (ignored paths
 });
 test('sync: a 403 sitewright_consent on an optional route is not an error; scheduleDue queues one job for a paired site that is due and not twice', function () use ($db, $url, $status, $json, $reset) {
     $id = $reset();
-    fakeWeb([$url('/status') => $status(['features' => ['read' => true, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false]]), $url('/404s', '&since_seq=0&limit=500') => $json(['code' => 'sitewright_consent', 'message' => 'off'], 403), $url('/inventory') => $json(['code' => 'sitewright_consent', 'message' => 'off'], 403)]);
+    fakeWeb([$url('/status') => $status(['features' => ['read' => true, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false]]), $url('/404s', '&since_seq=0&limit=500') => $json(['code' => 'sitewright_consent', 'message' => 'off'], 403), $url('/inventory') => $json(['code' => 'sitewright_consent', 'message' => 'off'], 403)]);
     PiwigoPlugin::handleJob(['site_id' => $id]); eq(PiwigoPlugin::status($id)['last_status'], 'ok');
     $db->query('UPDATE sw_site_piwigo_plugin SET fetched_at = NULL'); eq(PiwigoPlugin::scheduleDue(), 1); eq(PiwigoPlugin::scheduleDue(), 0);
     $db->query('TRUNCATE sw_jobs'); $db->query('UPDATE sw_site_piwigo_plugin SET fetched_at = UTC_TIMESTAMP()'); eq(PiwigoPlugin::scheduleDue(), 0, 'just checked: not due');
@@ -144,4 +144,44 @@ test('redirects push: with the redirects switch on (plugin 1.1.0+) the active 30
     PiwigoPlugin::markDirty(); eq($db->fetchOne('SELECT fetched_at FROM sw_site_piwigo_plugin')['fetched_at'], null); ok(PiwigoPlugin::scheduleDue() >= 1, 'a rule change makes the next scheduler pass look');
     fakeWeb([$url('/status') => $status(['plugin_version' => '1.0.1', 'features' => ['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => true]])]); $db->query('UPDATE sw_site_piwigo_plugin SET rules_hash = NULL'); PiwigoPlugin::handleJob(['site_id' => $id]); eq(count($posts), 2, 'a plugin older than 1.1.0 is not sent rules');
     fakeWeb([$url('/status') => $status()]); PiwigoPlugin::handleJob(['site_id' => $id]); eq(count($posts), 2, 'switch off: nothing sent');
+});
+
+$wr = function () use ($db, $G, $url, $status, $json, $reset) {   // a paired gallery whose plugin (1.2.0) has media_write on, with three scanned photos and three suggestions
+    $id = $reset(); foreach (['piwigo_photos', 'piwigo_suggestions'] as $t) { $db->query("TRUNCATE sw_$t"); }
+    $db->query('UPDATE sw_site_piwigo_plugin SET plugin_version = :v, features = :f', ['v' => '1.2.0', 'f' => json_encode(['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => true])]);
+    foreach ([[1, 'IMG_0001', 'IMG_0001.jpg', 0, 0], [2, 'A real title', 'b.jpg', 0, 0], [3, 'IMG_0003', 'IMG_0003.jpg', 1, 2]] as [$p, $n, $f, $c, $t]) {
+        $db->query('INSERT INTO sw_piwigo_photos (site_id, photo_id, name, file, has_comment, tag_count, issues, scanned_at) VALUES (:s, :p, :n, :f, :c, :t, :i, NOW())', ['s' => $id, 'p' => $p, 'n' => $n, 'f' => $f, 'c' => $c, 't' => $t, 'i' => 'title']);
+        $db->query("INSERT INTO sw_piwigo_suggestions (site_id, photo_id, state, title, description, tags, created_at) VALUES (:s, :p, 'pending', :t, :d, :g, NOW())", ['s' => $id, 'p' => $p, 't' => "Title $p", 'd' => "Description $p", 'g' => json_encode(['tag' . $p])]);
+    }
+    return $id;
+};
+test('photo text through the plugin: one signed POST; the title only where it is still a file name, the description only where there is none, tags only where there are none; the undo batch is kept; undo goes through the plugin too', function () use ($db, $G, $SECRET, $url, $json, $wr) {
+    $id = $wr(); $posts = [];
+    fakeWeb([$url('/photos') => function ($r) use (&$posts, $json) { $b = json_decode($r['body'], true); $posts[] = $b; return $json(['batch' => $b['batch'], 'results' => array_map(fn ($i) => ['id' => $i['id'], 'set' => array_values(array_filter([isset($i['title']) ? 'title' : null, isset($i['description']) ? 'description' : null, isset($i['tags']) ? 'tags' : null])), 'error' => null], $b['items'])]); },
+        $url('/photos/undo') => function ($r) use (&$posts, $json) { $b = json_decode($r['body'], true); $posts[] = $b; return $json(['batch' => $b['batch'], 'results' => [['id' => $b['ids'][0], 'undone' => ['title'], 'kept' => []]]]); }]);
+    $ids = array_map('intval', array_column($db->fetchAll('SELECT id FROM sw_piwigo_suggestions ORDER BY photo_id'), 'id'));
+    $res = Sitewright\Core\PiwigoSuggest::apply($id, $ids); eq(count($posts), 1, 'one call for the whole batch'); $items = $posts[0]['items']; eq(count($items), 3);
+    eq([isset($items[0]['title']), isset($items[0]['description']), isset($items[0]['tags'])], [true, true, true], 'photo 1 lacks everything'); eq([isset($items[1]['title']), isset($items[1]['description'])], [false, true], 'photo 2 already has a real title'); eq([isset($items[2]['title']), isset($items[2]['description']), isset($items[2]['tags'])], [true, false, false], 'photo 3 has a text and tags');
+    eq($items[0]['expect_name'], 'IMG_0001'); eq(array_column($res, 'ok'), [true, true, true]);
+    $a = $db->fetchOne("SELECT state, previous FROM sw_piwigo_suggestions WHERE photo_id = 1"); eq($a['state'], 'applied'); $prev = json_decode($a['previous'], true); eq([$prev['plugin'], $prev['set']], [true, ['title', 'description', 'tags']]);
+    Sitewright\Core\PiwigoSuggest::undo($id, $ids[0]); eq($posts[1]['batch'], $prev['batch']); eq($posts[1]['ids'], [1]); eq($db->fetchOne("SELECT state FROM sw_piwigo_suggestions WHERE photo_id = 1")['state'], 'pending');
+});
+test('photo text through the plugin: a plugin without media_write, or older than 1.2.0, is not used; a gallery that cannot be reached or refuses is a message per photo and nothing is marked applied', function () use ($db, $url, $json, $wr) {
+    $id = $wr(); ok(Sitewright\Core\PiwigoPlugin::canWrite($id));
+    $db->query("UPDATE sw_site_piwigo_plugin SET features = :f", ['f' => json_encode(['media_write' => false])]); ok(!Sitewright\Core\PiwigoPlugin::canWrite($id));
+    $db->query("UPDATE sw_site_piwigo_plugin SET features = :f, plugin_version = '1.1.0'", ['f' => json_encode(['media_write' => true])]); ok(!Sitewright\Core\PiwigoPlugin::canWrite($id));
+    $db->query("UPDATE sw_site_piwigo_plugin SET plugin_version = '1.2.0'"); $ids = array_map('intval', array_column($db->fetchAll('SELECT id FROM sw_piwigo_suggestions ORDER BY photo_id'), 'id'));
+    fakeWeb([$url('/photos') => $json(['code' => 'sitewright_consent', 'message' => 'x'], 403)]); $res = Sitewright\Core\PiwigoSuggest::apply($id, $ids);
+    eq(array_unique(array_column($res, 'ok')), [false]); ok(str_contains($res[0]['error'], 'media_write')); eq((int)$db->fetchOne("SELECT COUNT(*) n FROM sw_piwigo_suggestions WHERE state = 'applied'")['n'], 0);
+    fakeWeb([$url('/photos') => [503, [], 'down']]); $res = Sitewright\Core\PiwigoSuggest::apply($id, $ids); eq(array_unique(array_column($res, 'ok')), [false]); eq((int)$db->fetchOne("SELECT COUNT(*) n FROM sw_piwigo_suggestions WHERE state = 'applied'")['n'], 0);
+});
+test('scheduled batches: approve moves waiting suggestions to approved, a run writes only batch_size of them, one run per gallery per batch_minutes, stopping returns them to waiting; a refused photo is marked failed, not retried for ever', function () use ($db, $url, $json, $wr) {
+    $id = $wr(); Config::set('piwigo.batch_size', 5); Config::set('piwigo.batch_minutes', 10); $db->query('TRUNCATE sw_jobs');
+    for ($p = 10; $p < 18; $p++) { $db->query("INSERT INTO sw_piwigo_suggestions (site_id, photo_id, state, title, description, tags, created_at) VALUES (:s, :p, 'pending', :t, 'd', NULL, NOW())", ['s' => $id, 'p' => $p, 't' => "T$p"]); $db->query('INSERT INTO sw_piwigo_photos (site_id, photo_id, name, file, has_comment, tag_count, issues, scanned_at) VALUES (:s, :p, :n, :f, 0, 0, :i, NOW())', ['s' => $id, 'p' => $p, 'n' => "IMG_$p", 'f' => "IMG_$p.jpg", 'i' => 'title']); }
+    eq(Sitewright\Core\PiwigoSuggest::approve($id, []), 11); eq(Sitewright\Core\PiwigoSuggest::scheduleDue(), 1); eq(Sitewright\Core\PiwigoSuggest::scheduleDue(), 0, 'one open job per gallery');
+    $calls = 0; fakeWeb([$url('/photos') => function ($r) use (&$calls, $json) { $calls++; $b = json_decode($r['body'], true); return $json(['batch' => $b['batch'], 'results' => array_map(fn ($i) => $i['id'] === 11 ? ['id' => 11, 'set' => [], 'error' => 'No such photo'] : ['id' => $i['id'], 'set' => ['title'], 'error' => null], $b['items'])]); }]);
+    $r = Sitewright\Core\PiwigoSuggest::handleApplyJob(['site_id' => $id]); eq($calls, 1); eq((int)$db->fetchOne("SELECT COUNT(*) n FROM sw_piwigo_suggestions WHERE state = 'applied'")['n'], 4); eq((int)$db->fetchOne("SELECT COUNT(*) n FROM sw_piwigo_suggestions WHERE state = 'approved'")['n'], 6);
+    eq((int)$db->fetchOne("SELECT COUNT(*) n FROM sw_piwigo_suggestions WHERE state = 'failed'")['n'], 1); ok(str_contains($r['message'], '4'));
+    eq(Sitewright\Core\PiwigoSuggest::unapprove($id), 6); eq((int)$db->fetchOne("SELECT COUNT(*) n FROM sw_piwigo_suggestions WHERE state = 'approved'")['n'], 0); eq(Sitewright\Core\PiwigoSuggest::handleApplyJob(['site_id' => $id])['data']['applied'], 0);
+    $routes = require __DIR__ . '/../../config/routes.php'; $mine = array_values(array_filter($routes, fn ($x) => str_contains($x[1], 'suggestions/approve') || str_contains($x[1], 'suggestions/unapprove'))); eq(count($mine), 2); foreach ($mine as $x) { eq($x[3]['role'], 'admin'); }
 });

@@ -151,16 +151,17 @@ final class PiwigoSuggest
      * tags only if it still has none (added, never replacing). What was there is kept for Undo.
      * @return list<array{id:int,ok:bool,error:?string,set:list<string>}>
      */
-    public static function apply(int $siteId, array $ids): array
+    public static function apply(int $siteId, array $ids, array $states = ['pending']): array
     {
         $ids = array_values(array_filter(array_map('intval', $ids), static fn (int $i): bool => $i > 0)); $ids = array_slice($ids, 0, 25);
+        if (PiwigoPlugin::canWrite($siteId)) { return self::applyViaPlugin($siteId, $ids, $states); }   // the gallery's plugin writes the batch in one signed call and keeps one undo record
         $db = Database::getInstance(); $sg = $db->t('piwigo_suggestions');
         $site = $db->fetchOne('SELECT base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]); $key = Piwigo::keyFor($siteId);
         if (!$site || $key === null) { throw new JobFailedException('No Piwigo key is stored for this site', 409); }
         $base = rtrim((string)$site['base_url'], '/'); $deadline = microtime(true) + 120; $out = [];
         $status = Piwigo::get($base, $key, 'pwg.session.getStatus', $deadline); $token = is_array($status) && is_string($status['pwg_token'] ?? null) ? $status['pwg_token'] : '';
         foreach ($ids as $id) {
-            $s = $db->fetchOne("SELECT * FROM `$sg` WHERE id = :i AND site_id = :s AND state = 'pending'", ['i' => $id, 's' => $siteId]);
+            $s = $db->fetchOne("SELECT * FROM `$sg` WHERE id = :i AND site_id = :s AND state IN ('" . implode("','", $states) . "')", ['i' => $id, 's' => $siteId]);
             if (!$s) { $out[] = ['id' => $id, 'ok' => false, 'error' => 'No longer waiting', 'set' => []]; continue; }
             try {
                 $info = Piwigo::get($base, $key, 'pwg.images.getInfo&image_id=' . (int)$s['photo_id'], $deadline); $info = is_array($info) ? $info : [];
@@ -180,6 +181,42 @@ final class PiwigoSuggest
         return $out;
     }
 
+    /**
+     * The same fill-only-what-is-missing rule, through the plugin: one POST for up to 25 photos. The title is sent only for a photo whose title is still a file name as the last scan saw it
+     * (the plugin replaces it only while it still has that title), the description only where there was none, tags only where there were none. Previous values live in the plugin's undo record.
+     * @return list<array{id:int,ok:bool,error:?string,set:list<string>}>
+     */
+    private static function applyViaPlugin(int $siteId, array $ids, array $states): array
+    {
+        $db = Database::getInstance(); $sg = $db->t('piwigo_suggestions'); $ph = $db->t('piwigo_photos'); $out = []; $items = []; $byPhoto = [];
+        foreach ($ids as $id) {
+            $s = $db->fetchOne("SELECT * FROM `$sg` WHERE id = :i AND site_id = :s AND state IN ('" . implode("','", $states) . "')", ['i' => $id, 's' => $siteId]);
+            if (!$s) { $out[] = ['id' => $id, 'ok' => false, 'error' => 'No longer waiting', 'set' => []]; continue; }
+            $p = $db->fetchOne("SELECT name, file, has_comment, tag_count FROM `$ph` WHERE site_id = :s AND photo_id = :p", ['s' => $siteId, 'p' => (int)$s['photo_id']]);
+            if (!$p) { $out[] = ['id' => $id, 'ok' => false, 'error' => 'The photo is not in the last scan; read the photos again', 'set' => []]; continue; }
+            $it = ['id' => (int)$s['photo_id'], 'expect_name' => (string)$p['name']];
+            if ((string)$s['title'] !== '' && Piwigo::titleIsFileName((string)$p['name'], (string)$p['file'])) { $it['title'] = (string)$s['title']; }
+            if ((string)$s['description'] !== '' && (int)$p['has_comment'] === 0) { $it['description'] = (string)$s['description']; }
+            $tags = (array)json_decode((string)$s['tags'], true); if ($tags && ($p['tag_count'] === null || (int)$p['tag_count'] === 0)) { $it['tags'] = array_values(array_map('strval', $tags)); }
+            if (count($it) === 2) { $db->query("UPDATE `$sg` SET state = 'dismissed', error = 'Already has a title, description and tags' WHERE id = :i", ['i' => $id]); $out[] = ['id' => $id, 'ok' => false, 'error' => 'The photo already has what was suggested; nothing was changed', 'set' => []]; continue; }
+            $items[] = $it; $byPhoto[(int)$s['photo_id']] = (int)$id;
+        }
+        if (!$items) { return $out; }
+        $batch = bin2hex(random_bytes(12));
+        try { $r = PiwigoPlugin::post($siteId, '/photos', ['batch' => $batch, 'items' => $items]); }
+        catch (JobFailedException | JobRetryException $e) { foreach ($byPhoto as $id) { $out[] = ['id' => $id, 'ok' => false, 'error' => $e->getMessage(), 'set' => []]; } return $out; }
+        $seen = [];
+        foreach ((array)($r['results'] ?? []) as $x) {
+            $pid = (int)($x['id'] ?? 0); if (!isset($byPhoto[$pid])) { continue; } $id = $byPhoto[$pid]; $seen[$pid] = true; $set = array_values(array_filter((array)($x['set'] ?? []), 'is_string'));
+            if (is_string($x['error'] ?? null) && $x['error'] !== '') { $out[] = ['id' => $id, 'ok' => false, 'error' => mb_substr($x['error'], 0, 200), 'set' => []]; continue; }
+            if (!$set) { $db->query("UPDATE `$sg` SET state = 'dismissed', error = 'Already has a title, description and tags' WHERE id = :i", ['i' => $id]); $out[] = ['id' => $id, 'ok' => false, 'error' => 'The photo changed since the last scan and already has what was suggested; nothing was changed', 'set' => []]; continue; }
+            $db->query("UPDATE `$sg` SET state = 'applied', applied_at = :a, previous = :p, error = NULL WHERE id = :i", ['a' => gmdate('Y-m-d H:i:s'), 'p' => json_encode(['plugin' => true, 'batch' => $batch, 'set' => $set]), 'i' => $id]);
+            self::refreshPhoto($siteId, $pid, $set); $out[] = ['id' => $id, 'ok' => true, 'error' => null, 'set' => $set];
+        }
+        foreach ($byPhoto as $pid => $id) { if (!isset($seen[$pid])) { $out[] = ['id' => $id, 'ok' => false, 'error' => 'The plugin did not answer for this photo', 'set' => []]; } }
+        return $out;
+    }
+
     /** After a write, the photo no longer has the issues it was fixed for. */
     private static function refreshPhoto(int $siteId, int $photoId, array $set): void
     {
@@ -189,11 +226,63 @@ final class PiwigoSuggest
         $db->query("UPDATE `$t` SET issues = :i" . (in_array('description', $set, true) ? ', has_comment = 1' : '') . (in_array('tags', $set, true) ? ', tag_count = 1' : '') . ' WHERE site_id = :s AND photo_id = :p', ['i' => implode(',', $left), 's' => $siteId, 'p' => $photoId]);
     }
 
+    // ------------------------------------------------------------------ scheduled batches
+
+    /** Approve waiting suggestions to be written on a schedule (a few per run), instead of one press per page. @param list<int> $ids chosen ones, or all waiting ones when empty. @return int approved */
+    public static function approve(int $siteId, array $ids): int
+    {
+        $db = Database::getInstance(); $sg = $db->t('piwigo_suggestions'); $ids = array_values(array_filter(array_map('intval', $ids), static fn (int $i): bool => $i > 0));
+        $sql = "UPDATE `$sg` SET state = 'approved', error = NULL WHERE site_id = :s AND state = 'pending' AND (title IS NOT NULL OR description IS NOT NULL OR tags IS NOT NULL)" . ($ids ? ' AND id IN (' . implode(',', array_slice($ids, 0, 2000)) . ')' : '');
+        return $db->query($sql, ['s' => $siteId])->rowCount();
+    }
+
+    /** Stop the scheduled batches for a gallery: what is approved goes back to waiting. @return int */
+    public static function unapprove(int $siteId): int
+    {
+        $db = Database::getInstance();
+        return $db->query('UPDATE `' . $db->t('piwigo_suggestions') . "` SET state = 'pending' WHERE site_id = :s AND state = 'approved'", ['s' => $siteId])->rowCount();
+    }
+
+    /** Job: payload {site_id}. One run: writes the next few approved suggestions. Something that cannot be written is marked failed and left for a person. */
+    public static function handleApplyJob(array $p): array
+    {
+        $siteId = (int)($p['site_id'] ?? 0); $db = Database::getInstance(); $sg = $db->t('piwigo_suggestions');
+        $size = max(5, min(25, (int)Config::get('piwigo.batch_size')));
+        $ids = array_map('intval', array_column($db->fetchAll("SELECT id FROM `$sg` WHERE site_id = :s AND state = 'approved' ORDER BY id LIMIT $size", ['s' => $siteId]), 'id'));
+        if (!$ids) { return ['message' => 'Nothing approved', 'data' => ['applied' => 0]]; }
+        $res = self::apply($siteId, $ids, ['approved']); $applied = 0; $failed = 0;
+        foreach ($res as $r) {
+            if ($r['ok']) { $applied++; continue; }
+            if ($r['error'] !== null && !str_starts_with((string)$r['error'], 'The photo already') && !str_starts_with((string)$r['error'], 'The photo changed') && $r['error'] !== 'No longer waiting') {   // left approved would be tried again for ever
+                $db->query("UPDATE `$sg` SET state = 'failed', error = :e WHERE id = :i AND state = 'approved'", ['e' => mb_substr((string)$r['error'], 0, 240), 'i' => $r['id']]); $failed++;
+            }
+        }
+        return ['message' => "Wrote $applied photo" . ($applied === 1 ? '' : 's') . ($failed ? ", $failed failed" : ''), 'data' => ['applied' => $applied, 'failed' => $failed]];
+    }
+
+    /** Queue a run for each gallery that has approved suggestions and has not had one in batch_minutes. */
+    public static function scheduleDue(): int
+    {
+        $db = Database::getInstance(); $sg = $db->t('piwigo_suggestions'); $j = $db->t('jobs'); $every = max(1, (int)Config::get('piwigo.batch_minutes')); $n = 0;
+        foreach ($db->fetchAll("SELECT DISTINCT site_id FROM `$sg` WHERE state = 'approved'") as $r) {
+            $payload = (string)json_encode(['site_id' => (int)$r['site_id']]);
+            $recent = $db->fetchOne("SELECT 1 x FROM `$j` WHERE type = 'piwigo_apply' AND payload = :p AND (status IN ('queued','running') OR finished_at > UTC_TIMESTAMP() - INTERVAL $every MINUTE)", ['p' => $payload]);
+            if (!$recent) { Jobs::enqueue('piwigo_apply', ['site_id' => (int)$r['site_id']], null, 0, 1); $n++; }
+        }
+        return $n;
+    }
+
     /** Puts back what an applied suggestion replaced (the title and description as they were; tags as they were). */
     public static function undo(int $siteId, int $id): void
     {
         $db = Database::getInstance(); $sg = $db->t('piwigo_suggestions');
         $s = $db->fetchOne("SELECT photo_id, previous FROM `$sg` WHERE id = :i AND site_id = :s AND state = 'applied'", ['i' => $id, 's' => $siteId]); $prev = $s ? json_decode((string)$s['previous'], true) : null;
+        if ($s && is_array($prev) && ($prev['plugin'] ?? false) === true && is_string($prev['batch'] ?? null)) {   // written through the plugin: it holds the old values
+            $r = PiwigoPlugin::post($siteId, '/photos/undo', ['batch' => $prev['batch'], 'ids' => [(int)$s['photo_id']]]);
+            if (!(array)($r['results'] ?? [])) { throw new JobFailedException('The gallery no longer has the undo record for this photo', 409); }
+            $db->query("UPDATE `$sg` SET state = 'pending', applied_at = NULL WHERE id = :i", ['i' => $id]);
+            return;
+        }
         $site = $db->fetchOne('SELECT base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]); $key = Piwigo::keyFor($siteId);
         if (!$s || !is_array($prev) || !$site || $key === null) { throw new JobFailedException('Nothing to undo for this suggestion', 409); }
         $base = rtrim((string)$site['base_url'], '/'); $deadline = microtime(true) + 60;

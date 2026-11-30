@@ -14,10 +14,11 @@ final class PiwigoPlugin
 {
     public const MIN_VERSION = '1.0.0';
     public const REDIRECTS_MIN_VERSION = '1.1.0';
+    public const WRITE_MIN_VERSION = '1.2.0';
     /** A rule source in Piwigo's own form (a script, then the page in the query: /index.php?/category/old). Only this form may carry a query. */
     public const QUERY_RULE = '~^/[^?#\s]*\?/[^?#\s]*$~';
     public const ROUTE = '/sitewright/v1';
-    private const FEATURES = ['read', 'sitemap', 'seo_tags', 'redirects'];
+    private const FEATURES = ['read', 'sitemap', 'seo_tags', 'redirects', 'media_write'];
     private const COUNTS = ['albums', 'photos', 'photos_public', 'photos_private', 'photos_without_comment'];
 
     /** @throws ResponseException */
@@ -43,6 +44,28 @@ final class PiwigoPlugin
     {
         try { $db = Database::getInstance(); $db->query('UPDATE `' . $db->t('site_piwigo_plugin') . '` SET fetched_at = NULL'); }
         catch (\Throwable) { }   // an older schema must never break rule editing
+    }
+
+    /** The gallery's plugin can write photo text for us: paired, new enough, and its administrator turned `media_write` on (as last read). */
+    public static function canWrite(int $siteId): bool
+    {
+        $st = self::status($siteId);
+        return $st['paired'] && ($st['features']['media_write'] ?? false) === true && version_compare((string)($st['version'] ?: '0'), self::WRITE_MIN_VERSION, '>=');
+    }
+
+    /** One signed POST to a plugin route that writes (photos, photos/undo). @return array<string,mixed> the plugin's answer @throws JobFailedException @throws JobRetryException */
+    public static function post(int $siteId, string $route, array $body): array
+    {
+        $db = Database::getInstance();
+        $site = $db->fetchOne('SELECT id, name, base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]);
+        $row = $db->fetchOne('SELECT secret_enc FROM `' . $db->t('site_piwigo_plugin') . '` WHERE site_id = :i', ['i' => $siteId]);
+        if (!$site || !$row) { throw new JobFailedException('This site has no Sitewright plugin for Piwigo paired', 404); }
+        try { $secret = Crypto::decrypt((string)$row['secret_enc'], 'piwigo_plugin:' . $siteId); }
+        catch (ConfigException) { throw new JobFailedException('The stored plugin secret cannot be read (app_key changed?): pair the plugin again.', 409); }
+        $r = self::request($site, $secret, $route, [], 'POST', $body);
+        if ($r['status'] === 403 && ($r['data']['code'] ?? '') === 'sitewright_consent') { throw new JobFailedException('The gallery administrator has not turned on "media_write" in the Sitewright plugin settings.', 403); }
+        if ($r['status'] !== 200) { self::fail($r['status'], $site); }
+        return $r['data'];
     }
 
     public static function unpair(int $siteId): void

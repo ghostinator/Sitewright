@@ -326,11 +326,11 @@
      * plugins:[{name,version,state}], counts:{}, first_date}. The key is never shown; the form only ever sends it.
      */
     const PLUGIN_COUNTS = [['photos', 'Photos'], ['photos_public', 'Public photos'], ['photos_private', 'Not public'], ['albums', 'Albums'], ['photos_without_comment', 'Photos without a description']];
-    const PLUGIN_CONSENTS = { read: 'read 404s and counts', sitemap: 'publish the image sitemap', seo_tags: 'add Open Graph and structured data', redirects: 'redirect old addresses to pages on the gallery' };
+    const PLUGIN_CONSENTS = { read: 'read 404s and counts', sitemap: 'publish the image sitemap', seo_tags: 'add Open Graph and structured data', redirects: 'redirect old addresses to pages on the gallery', media_write: 'write approved photo titles, descriptions and tags' };
     /** The Sitewright plugin installed in a gallery: pairing, what it reports, and which switches the gallery's administrator turned on (Sitewright never turns them on). p = PiwigoPlugin::status. */
     function piwigoPluginNodes(site, p) {
         const nodes = [el('h5', { text: 'Sitewright plugin for Piwigo' })];
-        nodes.push(el('p', {}, el('a', { class: 'btn', text: 'Download the plugin (zip)', attrs: { href: 'https://github.com/ghostinator/Sitewright/releases/download/piwigo-plugin-v1.1.0/sitewright-piwigo-plugin.zip', target: '_blank', rel: 'noopener noreferrer' } }), ' ', muted('Unzip it and copy the sitewright folder into the gallery\'s plugins folder (needs PHP 8.0 or newer).')));
+        nodes.push(el('p', {}, el('a', { class: 'btn', text: 'Download the plugin (zip)', attrs: { href: 'https://github.com/ghostinator/Sitewright/releases/download/piwigo-plugin-v1.2.0/sitewright-piwigo-plugin.zip', target: '_blank', rel: 'noopener noreferrer' } }), ' ', muted('Unzip it and copy the sitewright folder into the gallery\'s plugins folder (needs PHP 8.0 or newer).')));
         if (!p.paired) nodes.push(muted('Optional. Install the Sitewright plugin in the gallery (Piwigo, Administration, Plugins) to let Sitewright see which pages visitors do not find, publish an image sitemap and add sharing tags and structured data. Everything is off until the gallery administrator turns it on in the plugin settings. In Piwigo, press Generate secret on that page and paste the secret here.'));
         else {
             if (p.last_status === 'error' && p.last_error) nodes.push(el('div', { class: 'alert alert-error', text: p.last_error }));
@@ -425,7 +425,7 @@
             el('p', {}, state.offset > 0 ? smallButton('Previous ' + state.limit, 'piwigo-photos-prev', site.id) : null, ' ', more ? smallButton('Next ' + state.limit, 'piwigo-photos-next', site.id) : null));
     }
 
-    const SUGGEST_STATES = [['pending', 'Waiting for you'], ['applied', 'Applied'], ['dismissed', 'Skipped'], ['failed', 'No suggestion']];
+    const SUGGEST_STATES = [['pending', 'Waiting for you'], ['approved', 'Approved, written in batches'], ['applied', 'Applied'], ['dismissed', 'Skipped'], ['failed', 'No suggestion']];
     /**
      * Suggested titles, descriptions and tags for a gallery's photos (Azure writes them; nothing reaches the gallery until Apply).
      * d = {azure, counts:{pending,applied,dismissed,failed}, left, state, items:[{id,photo_id,name,file,issues,title,description,tags,state,error}]}; editing = suggestion id shown as a form.
@@ -460,7 +460,9 @@
                     (i.tags || []).length ? el('p', {}, el('strong', { text: 'Tags: ' }), i.tags.join(', ')) : null),
                 acts.length ? el('div', { class: 'mini-badges' }, ...acts) : null);
         });
-        const all = d.state === 'pending' && items.length > 1 ? el('p', {}, smallButton('Apply all ' + items.length + ' shown', 'piwigo-sg-apply-all', site.id, 'btn-primary')) : null;
+        const waiting = Number(d.counts && d.counts.pending) || 0, approved = Number(d.counts && d.counts.approved) || 0;
+        const all = d.state === 'pending' && items.length > 1 ? el('p', {}, smallButton('Apply all ' + items.length + ' shown', 'piwigo-sg-apply-all', site.id, 'btn-primary'), ' ', waiting > 0 ? smallButton('Approve all ' + fmtInt(waiting) + ' to be written in batches', 'piwigo-sg-approve-all', site.id) : null)
+            : d.state === 'approved' && approved > 0 ? el('p', {}, muted(fmtInt(approved) + ' approved. A few photos are written to the gallery every few minutes (Settings, Integrations) and each can be undone.'), smallButton('Stop the batches', 'piwigo-sg-unapprove', site.id)) : null;
         const more = items.length === 25;
         setContent(container, ...head, all, rows.length ? el('div', { class: 'scroll-box scroll-tall' }, ...rows) : muted(Number(d.counts && d.counts[d.state]) === 0 ? 'Nothing here.' : 'Nothing to show.'),
             muted('Apply fills in only what is still missing: a title that is still a file name, an empty description, tags on a photo that has none. It never replaces text you wrote, and Undo puts back what was there.'),
@@ -2178,6 +2180,12 @@
             if (!ids.length || !confirm('Apply ' + ids.length + ' suggestions to the gallery? Each fills in only what is missing, and Undo puts it back.')) return;
             await applySuggestions(ids);
         },
+        'piwigo-sg-approve-all': async t => {
+            if (!confirm('Approve every waiting suggestion? A few photos at a time are then written to the gallery on their own, each filling in only what is missing; you can stop the batches and undo any photo.')) return;
+            try { const r = await sgPost('approve', { all: true }); showToast(r.message || 'Approved.'); } catch (e) { showToast(e.message, 'error'); }
+            loadPiwigoSuggest(); loadPiwigoPhotos();
+        },
+        'piwigo-sg-unapprove': async () => { try { const r = await sgPost('unapprove', {}); showToast(r.message || 'Stopped.'); } catch (e) { showToast(e.message, 'error'); } loadPiwigoSuggest(); },
         'piwigo-sg-skip': async t => { try { await sgPost('dismiss', { ids: [Number(t.dataset.id)] }); } catch (e) { showToast(e.message, 'error'); } loadPiwigoSuggest(); loadPiwigoPhotos(); },
         'piwigo-sg-edit': t => { piwigoSuggest.editing = Number(t.dataset.id); loadPiwigoSuggest(); },
         'piwigo-sg-cancel': () => { piwigoSuggest.editing = null; loadPiwigoSuggest(); },

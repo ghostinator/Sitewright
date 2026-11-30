@@ -58,7 +58,7 @@ if ($phase === 'fault') {
 $guest = (string)$page('/admin.php?page=plugin-sitewright')['body'];
 $check('a guest cannot see the plugin settings page', !str_contains($guest, 'Generate secret') && !str_contains($guest, 'Sitewright</h2>'));
 [$ab, $t] = $admin();
-$check('the administrator sees the settings page with every consent unticked', str_contains($ab, 'Generate secret') && substr_count($ab, 'type="checkbox"') === 4 && !str_contains($ab, ' checked'), substr($ab, 0, 200));
+$check('the administrator sees the settings page with every consent unticked', str_contains($ab, 'Generate secret') && substr_count($ab, 'type="checkbox"') === 5 && !str_contains($ab, ' checked'), substr($ab, 0, 200));
 $req('POST', '/admin.php?page=plugin-sitewright', true, ['pwg_token' => $t, 'generate' => '1']);
 [$ab] = $admin(); preg_match('/<code[^>]*>([a-f0-9]{64})<\/code>/', $ab, $m); $SECRET = $m[1] ?? '';
 $check('Generate secret makes a 64-character secret', strlen($SECRET) === 64);
@@ -76,7 +76,7 @@ $check('the same signature twice: first 200, second refused (replay)', $first ==
 $check('no signature at all is 401', (int)$page('/plugins/sitewright/api.php?route=' . rawurlencode('/sitewright/v1/status'))['status'] === 401);
 
 PiwigoPlugin::pair($id, $SECRET); PiwigoPlugin::handleJob(['site_id' => $id]); $s = PiwigoPlugin::status($id);
-$check('Sitewright pairs and reads the plugin: version 1.1.0, all consents off, no inventory', $s['last_status'] === 'ok' && $s['version'] === '1.1.0' && $s['features'] === ['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false] && $s['inventory'] === null && $s['sitemap_url'] === null, json_encode($s));
+$check('Sitewright pairs and reads the plugin: version 1.2.0, all consents off, no inventory', $s['last_status'] === 'ok' && $s['version'] === '1.2.0' && $s['features'] === ['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false] && $s['inventory'] === null && $s['sitemap_url'] === null, json_encode($s));
 
 // ---- read -----------------------------------------------------------------------------------------------------------------------
 $consents(['read']);
@@ -103,9 +103,10 @@ $check('photo page: exactly one og:title with the photo name, one og:image, twit
 preg_match('#<script type="application/ld\+json">(.*?)</script>#s', $p, $jm); $j = json_decode($jm[1] ?? '', true);
 $check('the JSON-LD is valid with the photo name, a clean description and an absolute image address', ($j['name'] ?? '') === 'Fish market' && ($j['description'] ?? '') === 'Early morning light' && str_starts_with((string)($j['contentUrl'] ?? ''), $PW . '/'), json_encode($j));
 $check('Piwigo\'s own description and canonical are still printed once each, not by us', $count('name="description"', $p) === $count('name="description"', $baseline) && $count('rel="canonical"', $p) === $count('rel="canonical"', $baseline), '');
+$medBase = fn (int $pid): string => basename((string)parse_url((string)(($ws('pwg.images.getInfo', ['image_id' => $pid])['result']['derivatives']['medium']['url'] ?? '')), PHP_URL_PATH));   // the file name of a photo's medium picture
 $al = (string)$page('/index.php?/category/' . $OPEN)['body'];
 $check('album page: one og:title "Open" and one CollectionPage', $count('property="og:title"', $al) === 1 && str_contains($al, 'content="Open"') && $count('"@type":"CollectionPage"', $al) === 1, substr($al, 0, 200));
-$check('album page: has og:description (a sentence), og:image of a PUBLIC photo only (the first photo, not the level-1 one), twitter:image', str_contains($al, 'property="og:description"') && str_contains($al, 'content="Photos from the album Open') && $count('property="og:image"', $al) === 1 && $count('name="twitter:image"', $al) === 1 && !str_contains($al, "$P2-") && !str_contains($al, "$P3-"), substr($al, 0, 300));
+$check('album page: has og:description (a sentence), og:image of a PUBLIC photo only (the first photo, not the level-1 one), twitter:image', str_contains($al, 'property="og:description"') && str_contains($al, 'content="Photos from the album Open') && $count('property="og:image"', $al) === 1 && $count('name="twitter:image"', $al) === 1 && str_contains($al, $medBase($P1)) && !str_contains($al, $medBase($P2)) && !str_contains($al, $medBase($P3)), implode(' | ', (array)(preg_match_all('#<meta[^>]+(?:og:|twitter:)[^>]*>#', $al, $mm) ? $mm[0] : [])));
 $check('the home page gets none', !str_contains((string)$page('/index.php')['body'], 'og:title'));
 $check('a logged-in administrator viewing the level-1 photo and the private-album photo gets no tags (never advertised)', !str_contains((string)$page($photoUrl($P2), true)['body'], 'og:title') && !str_contains((string)$page($photoUrl($P3), true)['body'], 'og:title'));
 $check('an admin page is never touched', !str_contains((string)$page('/admin.php', true)['body'], 'og:title'));
@@ -126,6 +127,32 @@ $check('the other pages and the web service are untouched', $page('/index.php?/c
 $consents(['read', 'sitemap', 'seo_tags']);
 $r = $page('/index.php?/category/999999'); $check('redirects switched off again: the old address is a 404 again (no redirect)', $r['status'] === 404, (string)$r['status']);
 $consents(['read', 'sitemap', 'seo_tags']);
+
+// ---- media_write ----------------------------------------------------------------------------------------------------------------
+$info = fn (int $pid) => (array)($ws('pwg.images.getInfo', ['image_id' => $pid])['result'] ?? []);
+$tagNames = fn (array $i) => array_values(array_map(fn ($t) => $t['name'], (array)($i['tags'] ?? [])));
+$consents(['read', 'sitemap', 'seo_tags', 'redirects']);
+try { PiwigoPlugin::post($id, '/photos', ['batch' => str_repeat('a', 24), 'items' => [['id' => $P1, 'title' => 'x']]]); $refused = false; } catch (JobFailedException $e) { $refused = str_contains($e->getMessage(), 'media_write'); }
+$check('media_write off: the plugin refuses a write (403, nothing changes)', $refused && ($info($P1)['name'] ?? '') === 'Fish market');
+$consents(['read', 'sitemap', 'seo_tags', 'redirects', 'media_write']);
+$b = bin2hex(random_bytes(12)); $before1 = $info($P1); $before2 = $info($P2);
+$r = PiwigoPlugin::post($id, '/photos', ['batch' => $b, 'items' => [['id' => $P1, 'title' => 'The fish market', 'description' => 'Not written: it has one', 'expect_name' => 'Fish market'], ['id' => $P2, 'title' => 'Never written', 'description' => 'A family at the market', 'tags' => ['market', 'family'], 'expect_name' => 'not the current name'], ['id' => 999999, 'title' => 'x']]]);
+$res = array_column($r['results'], null, 'id');
+$check('a photo whose title still matches gets the new title; its description is NOT replaced because it already has one', ($res[$P1]['set'] ?? []) === ['title'], json_encode($res[$P1] ?? null));
+$check('a photo whose title changed since the scan keeps its title; the empty description and the missing tags are written', ($res[$P2]['set'] ?? []) === ['description', 'tags'], json_encode($res[$P2] ?? null));
+$check('a photo that does not exist is reported, not an error for the batch', ($res[999999]['error'] ?? '') === 'No such photo', json_encode($res[999999] ?? null));
+$i1 = $info($P1); $i2 = $info($P2); $t2 = $tagNames($i2); sort($t2);
+$check('Piwigo shows the new title and the untouched comment, the other title untouched, the description and the tags', ($i1['name'] ?? '') === 'The fish market' && ($i1['comment'] ?? '') === ($before1['comment'] ?? '?') && ($i2['name'] ?? '') === ($before2['name'] ?? '?') && ($i2['comment'] ?? '') === 'A family at the market' && $t2 === ['family', 'market'], json_encode([$i1['name'] ?? null, $i1['comment'] ?? null, $i2['comment'] ?? null, $t2]));
+$u = PiwigoPlugin::post($id, '/photos/undo', ['batch' => $b]); $i1 = $info($P1); $i2 = $info($P2);
+$check('undo puts the old title back and removes the description and tags it added', ($i1['name'] ?? '') === ($before1['name'] ?? '?') && ($i2['comment'] ?? 'x') === (string)($before2['comment'] ?? '') && $tagNames($i2) === [], json_encode([$i1['name'] ?? null, $i2['comment'] ?? null, $tagNames($i2), $u]));
+$u2 = PiwigoPlugin::post($id, '/photos/undo', ['batch' => $b]); $check('a second undo of the same batch does nothing', ($u2['results'] ?? null) === []);
+$b2 = bin2hex(random_bytes(12)); PiwigoPlugin::post($id, '/photos', ['batch' => $b2, 'items' => [['id' => $P1, 'title' => 'Second try', 'expect_name' => 'Fish market']]]);
+$ws('pwg.images.setInfo', ['image_id' => $P1, 'name' => 'Edited by a person', 'single_value_mode' => 'replace']);   // someone edits the title after Sitewright wrote it
+$u3 = PiwigoPlugin::post($id, '/photos/undo', ['batch' => $b2]);
+$check('undo leaves a title a person changed since (reports it as kept)', ($info($P1)['name'] ?? '') === 'Edited by a person' && ($u3['results'][0]['kept'] ?? []) === ['title'], json_encode($u3['results'] ?? null));
+$ws('pwg.images.setInfo', ['image_id' => $P1, 'name' => (string)($before1['name'] ?? 'Fish market'), 'single_value_mode' => 'replace']);
+$check('the gallery is back to how it was before these checks', ($info($P1)['name'] ?? '') === ($before1['name'] ?? '?') && ($info($P1)['comment'] ?? '') === ($before1['comment'] ?? '?'));
+$consents(['read', 'sitemap', 'seo_tags', 'redirects']);
 
 // ---- another plugin that already prints Open Graph and an ImageObject ------------------------------------------------------------
 foreach (['install', 'activate'] as $act) { $r = $ws('pwg.plugins.performAction', ['action' => $act, 'plugin' => 'fakeog']); }

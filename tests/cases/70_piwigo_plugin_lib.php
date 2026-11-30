@@ -1,6 +1,6 @@
 <?php
 use Sitewright\Core\SiteSync;
-use SitewrightPiwigo\{Api, Consents, NotFoundLog, Redirects, Signature, Sitemap, Tags, Visibility};
+use SitewrightPiwigo\{Api, Consents, NotFoundLog, PhotoWrite, Redirects, Signature, Sitemap, Tags, Visibility};
 
 // The Piwigo plugin's own classes (agent/piwigo/sitewright/include) are plain PHP with no Piwigo calls, so they run here; the parts that need a real Piwigo run in tests/docker/piwigo-e2e.sh.
 foreach (glob(__DIR__ . '/../../agent/piwigo/sitewright/include/*.php') ?: [] as $f) { require_once $f; }
@@ -35,19 +35,19 @@ test('plugin signature: the same signature twice is a replay; two different nonc
     eq(null, Signature::verify($SECRET, 'GET', '/r', $sig('GET', '/r', '', null, 'bbbbbbbbbbbbbbbb'), '', $now, $seen));
 });
 test('plugin consents: all four are off unless stored as a real boolean true; unknown keys are dropped; require() answers a 403 body for an off consent', function () {
-    eq(['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false], Consents::normalize(null));
-    eq(['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false], Consents::normalize('{bad json'));
-    eq(['read' => false, 'sitemap' => true, 'seo_tags' => false, 'redirects' => false], Consents::normalize(['read' => 1, 'sitemap' => true, 'x' => true]));
-    eq(['read' => true, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false], Consents::normalize('{"read":true}'));
-    eq(null, Consents::require(['read' => true, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false], 'read'));
-    $e = Consents::require(['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false], 'sitemap');
+    eq(['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false], Consents::normalize(null));
+    eq(['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false], Consents::normalize('{bad json'));
+    eq(['read' => false, 'sitemap' => true, 'seo_tags' => false, 'redirects' => false, 'media_write' => false], Consents::normalize(['read' => 1, 'sitemap' => true, 'x' => true]));
+    eq(['read' => true, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false], Consents::normalize('{"read":true}'));
+    eq(null, Consents::require(['read' => true, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false], 'read'));
+    $e = Consents::require(['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false], 'sitemap');
     eq('sitewright_consent', $e['code']); ok(str_contains($e['message'], 'sitemap'));
 });
 
 test('plugin consents from the settings form: only boxes that are ticked turn on; nothing posted means all off', function () {
-    eq(['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false], Consents::fromPost([]));
-    eq(['read' => true, 'sitemap' => false, 'seo_tags' => true, 'redirects' => false], Consents::fromPost(['consent' => ['read' => '1', 'seo_tags' => 'on', 'bogus' => '1']]));
-    eq(['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false], Consents::fromPost(['consent' => 'read']));
+    eq(['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false], Consents::fromPost([]));
+    eq(['read' => true, 'sitemap' => false, 'seo_tags' => true, 'redirects' => false, 'media_write' => false], Consents::fromPost(['consent' => ['read' => '1', 'seo_tags' => 'on', 'bogus' => '1']]));
+    eq(['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false], Consents::fromPost(['consent' => 'read']));
 });
 test('plugin 404 log: only a 404 on a public page is logged; the plugin, the web service and the admin are not; a long query is cut, never refused', function () {
     ok(NotFoundLog::shouldLog(404, '/picture.php?/12/category/3')); ok(NotFoundLog::shouldLog(404, '/gallery/index.php?/category/9999'));
@@ -60,13 +60,13 @@ $apiReq = function (string $route, string $method = 'GET', ?string $header = nul
     return ['method' => $method, 'route' => $route, 'signature' => $h, 'body' => $body, 'now' => $now, 'query' => []];
 };
 $apiDeps = function (array $consents = []) {
-    return ['secret' => str_repeat('ab', 32), 'consents' => Consents::normalize($consents), 'seen' => fn (string $k): bool => false, 'host' => 'g.example', 'storeRedirects' => function (array $r) { $GLOBALS['__stored'] = $r; }, 'version' => '1.0.0', 'piwigo_version' => '16.5.0', 'sitemap_url' => 'https://g.example/plugins/sitewright/sitemap.php',
+    return ['secret' => str_repeat('ab', 32), 'consents' => Consents::normalize($consents), 'seen' => fn (string $k): bool => false, 'host' => 'g.example', 'storeRedirects' => function (array $r) { $GLOBALS['__stored'] = $r; }, 'writePhotos' => function (array $items, string $b) { $GLOBALS['__wrote'] = [$items, $b]; return array_map(fn ($i) => ['id' => $i['id'], 'set' => ['title'], 'error' => null], $items); }, 'undoPhotos' => function (string $b, array $ids) { $GLOBALS['__undid'] = [$b, $ids]; return []; }, 'version' => '1.0.0', 'piwigo_version' => '16.5.0', 'sitemap_url' => 'https://g.example/plugins/sitewright/sitemap.php',
         'notFounds' => fn (int $since, int $limit): array => ['items' => [['seq' => 7, 'uri' => '/x', 'referer' => '', 'hits' => 2, 'last_seen' => '2026-11-30 10:00:00']], 'max_seq' => 7],
         'inventory' => fn (): array => ['albums' => 2, 'photos' => 10, 'photos_public' => 8, 'photos_private' => 2, 'photos_without_comment' => 4]];
 };
 test('plugin api: a bad signature is 401 with only "Bad signature"; status needs no consent and shows consents and (only when sitemap is on) the sitemap address; other methods are 405', function () use ($apiReq, $apiDeps) {
     $r = Api::handle($apiReq('/sitewright/v1/status', 'GET', 'nonsense'), $apiDeps()); eq([$r['status'], $r['body']['message']], [401, 'Bad signature']); ok(!isset($r['body']['plugin_version']));
-    $r = Api::handle($apiReq('/sitewright/v1/status'), $apiDeps()); eq($r['status'], 200); eq($r['body']['features'], ['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false]); eq([$r['body']['plugin_version'], $r['body']['sitemap_url']], ['1.0.0', null]);
+    $r = Api::handle($apiReq('/sitewright/v1/status'), $apiDeps()); eq($r['status'], 200); eq($r['body']['features'], ['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false]); eq([$r['body']['plugin_version'], $r['body']['sitemap_url']], ['1.0.0', null]);
     $r = Api::handle($apiReq('/sitewright/v1/status'), $apiDeps(['sitemap' => true])); eq($r['body']['sitemap_url'], 'https://g.example/plugins/sitewright/sitemap.php');
     $r = Api::handle($apiReq('/sitewright/v1/status', 'POST', null, '{}'), $apiDeps()); eq($r['status'], 405);
     $r = Api::handle($apiReq('/sitewright/v1/nothing'), $apiDeps()); eq($r['status'], 404);
@@ -152,4 +152,19 @@ test('plugin api: redirects need the redirects consent (403), POST only (405 on 
     $r = Api::handle($apiReq('/sitewright/v1/redirects', 'POST', null, '{"rules":"x"}'), $apiDeps(['redirects' => true])); eq($r['status'], 400);
     $GLOBALS['__stored'] = null; $r = Api::handle($apiReq('/sitewright/v1/redirects', 'POST', null, $body), $apiDeps(['redirects' => true]));
     eq([$r['status'], $r['body']['accepted'], $r['body']['received'], $r['body']['version']], [200, 1, 2, 'v1']); eq(array_column($GLOBALS['__stored'], 'source'), ['/a']);
+});
+
+test('photo writes: items are cleaned (ids, plain text, lengths, at most 10 tags without commas, 50 items, empty ones dropped) and a batch id must be 16 to 32 hex characters', function () {
+    $in = [['id' => 5, 'title' => "A <b>fish</b>\nmarket", 'description' => '<script>x</script>Early light', 'tags' => ['fish, market', '', str_repeat('x', 60), 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'], 'expect_name' => 'IMG_1'], ['id' => 0, 'title' => 'x'], ['id' => '7', 'title' => 'x'], ['id' => 8], ['id' => 9, 'title' => '   '], 'junk'];
+    $k = PhotoWrite::clean($in); eq(count($k), 1); eq($k[0]['title'], 'A fish market'); eq($k[0]['description'], 'xEarly light'); eq(count($k[0]['tags']), 10); eq($k[0]['tags'][0], 'fish  market'); eq(mb_strlen($k[0]['tags'][1]), 40); eq($k[0]['expect_name'], 'IMG_1');
+    eq(count(PhotoWrite::clean(array_map(fn ($i) => ['id' => $i, 'title' => 't'], range(1, 80)))), 50); eq(PhotoWrite::clean('x'), []);
+    eq(array_map(fn ($b) => PhotoWrite::batchOk($b), ['abcdef0123456789', str_repeat('a', 32), str_repeat('a', 33), 'ABCDEF0123456789', 'abc', 5, null]), [true, true, false, false, false, false, false]);
+});
+test('plugin api: photo writes and undo need the media_write consent (403), POST only (405), a batch id (400), pass only cleaned items on, and answer what the plugin did', function () use ($apiReq, $apiDeps) {
+    $b = str_repeat('ab', 8); $body = json_encode(['batch' => $b, 'items' => [['id' => 5, 'title' => 'Fish market', 'expect_name' => 'IMG_1'], ['id' => 0, 'title' => 'bad']]]);
+    $r = Api::handle($apiReq('/sitewright/v1/photos', 'POST', null, $body), $apiDeps()); eq([$r['status'], $r['body']['code']], [403, 'sitewright_consent']);
+    $r = Api::handle($apiReq('/sitewright/v1/photos', 'POST', null, '{"items":[]}'), $apiDeps(['media_write' => true])); eq($r['status'], 400);
+    $r = Api::handle($apiReq('/sitewright/v1/photos', 'GET'), $apiDeps(['media_write' => true])); eq($r['status'], 405);
+    $GLOBALS['__wrote'] = null; $r = Api::handle($apiReq('/sitewright/v1/photos', 'POST', null, $body), $apiDeps(['media_write' => true])); eq($r['status'], 200); eq(count($GLOBALS['__wrote'][0]), 1); eq($GLOBALS['__wrote'][1], $b); eq($r['body']['results'][0]['set'], ['title']);
+    $r = Api::handle($apiReq('/sitewright/v1/photos/undo', 'POST', null, json_encode(['batch' => $b, 'ids' => [5, 'x', 6]])), $apiDeps(['media_write' => true])); eq($r['status'], 200); eq($GLOBALS['__undid'], [$b, [5, 6]]);
 });

@@ -87,6 +87,8 @@ return [
     ['POST',   '/api/sites/{id}/piwigo/suggest', $C . 'PiwigoController@suggest',      ['role' => 'admin', 'limit' => 'media']],
     ['GET',    '/api/sites/{id}/piwigo/suggestions', $C . 'PiwigoController@suggestions', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/piwigo/suggestions/apply', $C . 'PiwigoController@apply', ['role' => 'admin', 'limit' => 'media']],
+    ['POST',   '/api/sites/{id}/piwigo/suggestions/approve', $C . 'PiwigoController@approve', ['role' => 'admin']],
+    ['POST',   '/api/sites/{id}/piwigo/suggestions/unapprove', $C . 'PiwigoController@unapprove', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/piwigo/suggestions/dismiss', $C . 'PiwigoController@dismiss', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/piwigo/suggestions/edit', $C . 'PiwigoController@editSuggestion', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/piwigo/suggestions/undo', $C . 'PiwigoController@undo', ['role' => 'admin', 'limit' => 'media']],
