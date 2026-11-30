@@ -92,6 +92,7 @@ final class Settings
         $add('audit.max_seconds', 'monitoring', 'Longest site audit', 'An audit stops after this long and reports what it found.', 'int', ['min' => 60, 'max' => 1800, 'unit' => 'seconds']);
         $add('audit.thin_words', 'monitoring', 'Thin page below', 'Pages with fewer words than this are reported as thin content.', 'int', ['min' => 20, 'max' => 2000, 'unit' => 'words']);
         $add('audit.external_links_max', 'monitoring', 'External links to check', 'How many different outside links an audit tests for 404/410 (one request each). 0 turns the check off.', 'int', ['min' => 0, 'max' => 500]);
+        $add('audit.sitemap_urls_max', 'monitoring', 'Sitemap URLs to check', 'How many addresses from the site\'s XML sitemap an audit reads and compares with the pages it crawled. 0 turns the sitemap check off.', 'int', ['min' => 0, 'max' => 50000]);
         $add('audit.repeat_days', 'monitoring', 'Repeat audits every', 'Audit every site automatically this often, one site per minute at most. 0 means only when you start one.', 'int', ['min' => 0, 'max' => 90, 'unit' => 'days']);
         $add('audit.keep', 'monitoring', 'Audits kept per site', 'Older audits (with their pages and issues) are deleted.', 'int', ['min' => 1, 'max' => 100]);
         $add('search.min_impressions', 'dashboard', 'Smallest search opportunity', 'Queries with fewer impressions than this over the last 28 days are not listed as opportunities.', 'int', ['min' => 1, 'max' => 100000, 'unit' => 'impressions']);

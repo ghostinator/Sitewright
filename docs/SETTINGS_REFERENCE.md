@@ -215,6 +215,7 @@ How often watched pages are checked, and when a change or an outage becomes an a
 | Longest site audit | `audit.max_seconds` | 600 | 60 to 1800 seconds |  | An audit stops after this long and reports what it found. |
 | Thin page below | `audit.thin_words` | 200 | 20 to 2000 words |  | Pages with fewer words than this are reported as thin content. |
 | External links to check | `audit.external_links_max` | 50 | 0 to 500 |  | How many different outside links an audit tests for 404/410 (one request each). 0 turns the check off. |
+| Sitemap URLs to check | `audit.sitemap_urls_max` | 2000 | 0 to 50000 |  | How many addresses from the site's XML sitemap an audit reads and compares with the pages it crawled. 0 turns the sitemap check off. |
 | Repeat audits every | `audit.repeat_days` | 0 | 0 to 90 days |  | Audit every site automatically this often, one site per minute at most. 0 means only when you start one. |
 | Audits kept per site | `audit.keep` | 10 | 1 to 100 |  | Older audits (with their pages and issues) are deleted. |
 | Web Vitals on watched pages every | `pagespeed.watch_days` | 7 | 1 to 90 days |  | Watched pages that have Web Vitals switched on are measured this often (one measurement per page per period). |

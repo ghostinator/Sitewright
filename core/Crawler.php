@@ -55,7 +55,7 @@ final class Crawler
             if (isset($hooks['on_tick'])) { ($hooks['on_tick'])(); }
             if (count($pages) >= $maxPages || microtime(true) > $deadline) { $stopped = true; break; }
             $url = array_shift($queue);
-            if ($origin !== null && $disallow !== null && self::blocked($url, $disallow)) { continue; }
+            if ($origin !== null && $disallow !== null && Robots::blocks($disallow, self::pathQuery($url))) { continue; }
             if ($fetched > 0) { usleep($delay); }
             try {
                 $res = $client->get($url, ['max_bytes' => (int)Config::get('fetch.max_html_bytes'), 'deadline' => $deadline]);
@@ -71,11 +71,11 @@ final class Crawler
             if ($final === null) { continue; }
             if ($origin === null) {
                 $origin = Url::origin($final);          // the start URL may redirect (http->https, www): follow that
-                $disallow = self::robots($client, $origin, $deadline);
+                $disallow = Robots::fetch($client, $origin, $deadline)['rules'];
             }
             if (Url::origin($final) !== $origin) { continue; }
             if ($res['status'] !== 200 || !in_array($res['content_type'], ['text/html', 'application/xhtml+xml'], true)) { continue; }
-            if (self::blocked($final, $disallow ?? [])) { continue; }
+            if (Robots::blocks($disallow ?? Robots::EMPTY, self::pathQuery($final))) { continue; }
 
             $pages[$final] = true;
             $dom = Html::load($res['body'], (string)($res['headers']['content-type'] ?? ''));
@@ -101,30 +101,8 @@ final class Crawler
         return ['pages' => array_keys($pages), 'fetched' => $fetched, 'stopped_early' => $stopped || ($queue !== [] && count($pages) >= $maxPages), 'error' => $pages ? null : $error, 'actions_skipped' => $actions];
     }
 
-    /** @return string[] Disallow prefixes that apply to every user agent */
-    private static function robots(SafeHttpClient $client, string $origin, float $deadline): array
+    private static function pathQuery(string $url): string
     {
-        try {
-            $r = $client->get($origin . '/robots.txt', ['max_bytes' => 262144, 'timeout' => 5, 'deadline' => $deadline, 'accept' => 'text/plain,*/*;q=0.5']);
-        } catch (FetchException) {
-            return [];
-        }
-        if ($r['status'] !== 200) { return []; }
-        $rules = []; $applies = false;
-        foreach (preg_split('/\r?\n/', $r['body']) ?: [] as $line) {
-            $line = trim(preg_replace('/#.*$/', '', $line) ?? '');
-            if (preg_match('/^user-agent:\s*(.+)$/i', $line, $m)) { $applies = trim($m[1]) === '*'; }
-            elseif ($applies && preg_match('/^disallow:\s*(\S+)$/i', $line, $m)) { $rules[] = $m[1]; }
-        }
-        return $rules;
-    }
-
-    private static function blocked(string $url, array $disallow): bool
-    {
-        $p = (string)parse_url($url, PHP_URL_PATH) . (($q = parse_url($url, PHP_URL_QUERY)) ? '?' . $q : '');
-        foreach ($disallow as $rule) {
-            if ($rule !== '' && str_starts_with($p, $rule)) { return true; }
-        }
-        return false;
+        return (string)parse_url($url, PHP_URL_PATH) . (($q = parse_url($url, PHP_URL_QUERY)) ? '?' . $q : '');
     }
 }

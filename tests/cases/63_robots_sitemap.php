@@ -1,0 +1,44 @@
+<?php
+declare(strict_types=1);
+
+use Sitewright\Core\Robots;
+use Sitewright\Core\SafeHttpClient;
+use Sitewright\Core\SitemapReader;
+
+test('Robots::parse reads * rules and sitemaps, ignores other agents', function () {
+    $r = Robots::parse("User-agent: Bot\nDisallow: /bot\n\nUser-agent: *\nDisallow: /a # c\nAllow: /a/ok\nDisallow:\nSitemap: https://e.com/s.xml\n");
+    eq(['/a'], $r['disallow']); eq(['/a/ok'], $r['allow']); eq(['https://e.com/s.xml'], $r['sitemaps']);
+});
+test('Robots::blocks: longest match wins, Allow wins a tie, wildcards', function () {
+    $rules = ['disallow' => ['/private'], 'allow' => ['/private/ok']];
+    ok(!Robots::blocks($rules, '/private/ok/x')); ok(Robots::blocks($rules, '/private/y')); ok(!Robots::blocks($rules, '/public'));
+    ok(!Robots::blocks(['disallow' => ['/x'], 'allow' => ['/x']], '/x'));
+    $pdf = ['disallow' => ['/*.pdf$']];
+    ok(Robots::blocks($pdf, '/a.pdf')); ok(!Robots::blocks($pdf, '/a.pdf?x'));
+    ok(!Robots::blocks(Robots::parse("User-agent: *\nDisallow:\n"), '/anything'));
+});
+test('Robots::fetch: missing or 5xx means no rules', function () {
+    fakeWeb(['https://e.com/robots.txt' => [200, [], "User-agent: *\nDisallow: /p\n"]]);
+    $f = Robots::fetch(SafeHttpClient::default(), 'https://e.com', microtime(true) + 10);
+    eq(200, $f['status']); ok(Robots::blocks($f['rules'], '/p'));
+    fakeWeb(['https://e.com/robots.txt' => [500, [], 'x']]);
+    $f = Robots::fetch(SafeHttpClient::default(), 'https://e.com', microtime(true) + 10);
+    eq(500, $f['status']); ok(!Robots::blocks($f['rules'], '/p'));
+});
+test('SitemapReader follows an index, skips a 500 child, honours maxUrls, reports nothing found', function () {
+    $x = 'application/xml';
+    $set = fn (array $u) => [200, [], '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . implode('', array_map(fn ($v) => "<url><loc>$v</loc></url>", $u)) . '</urlset>'];
+    fakeWeb([
+        'https://e.com/sitemap.xml' => [200, [], '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>https://e.com/a.xml</loc></sitemap><sitemap><loc>https://e.com/b.xml</loc></sitemap><sitemap><loc>https://e.com/c.xml</loc></sitemap></sitemapindex>'],
+        'https://e.com/a.xml' => $set(['https://e.com/1', 'https://e.com/2']),
+        'https://e.com/b.xml' => [500, [], 'err'],
+        'https://e.com/c.xml' => $set(['https://e.com/3']),
+    ]);
+    $c = SafeHttpClient::default();
+    $r = SitemapReader::read($c, 'https://e.com', [], microtime(true) + 10, 100);
+    eq(['https://e.com/1', 'https://e.com/2', 'https://e.com/3'], $r['urls']); eq(null, $r['error']);
+    eq(2, count(SitemapReader::read($c, 'https://e.com', [], microtime(true) + 10, 2)['urls']));
+    fakeWeb([]);
+    $r = SitemapReader::read(SafeHttpClient::default(), 'https://e.com', [], microtime(true) + 10, 100);
+    eq([], $r['urls']); ok($r['error'] !== null);
+});
