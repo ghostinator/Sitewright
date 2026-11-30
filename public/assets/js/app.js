@@ -2334,6 +2334,7 @@
         'logout': async () => { try { await apiRequest('POST', '/auth/logout', {}); } finally { window.location.reload(); } },
     };
 
+    exported.clickActions = clickActions;   // reachable by tests
     document.addEventListener('click', async e => {
         const nav = e.target.closest('.nav-item');
         if (nav) { e.preventDefault(); switchView(nav.dataset.view, true); return; }

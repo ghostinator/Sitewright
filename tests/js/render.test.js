@@ -1222,3 +1222,68 @@ test('single-page analysis lists more findings with how-to steps and no fix butt
   assert.equal(box.querySelectorAll('details.how-to li').length, 1); assert.equal(box.querySelector('[data-action="audit-fix"]'), null); assert.equal(box.querySelector('b'), null);
   box.replaceChildren(); SW.renderSeoResults(box, seoData('https://x.example/')); assert.doesNotMatch(box.textContent, /More findings/);
 });
+
+// ---- the audit-fix click handler, driven for real with a stubbed fetch and confirm
+async function fixPage({ fixReply, issues = [], confirmAnswer = true } = {}) {
+  const html = '<!doctype html><body><script type="application/json" id="app-config">{"basePath":"","csrfToken":"tok","user":{"role":"admin"}}</script><h2 id="page-title"></h2><div id="c"></div></body>';
+  const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'http://localhost/' });
+  const calls = [], dialogs = []; let release = null;
+  dom.window.confirm = msg => { dialogs.push(msg); return confirmAnswer; };
+  dom.window.fetch = async (url, opts) => {
+    const method = opts.method, call = { url, method, body: opts.body ? JSON.parse(opts.body) : null };
+    const json = d => ({ ok: true, status: 200, json: async () => ({ success: true, message: 'ok', data: d }) });
+    if (/\/site-audits\/\d+\/issues/.test(url)) { calls.push(call); return json({ issues }); }
+    if (/\/site-audits\/\d+\/fix$/.test(url)) {
+      calls.push(call);
+      if (fixReply === 'hold') await new Promise(r => { release = r; });
+      if (fixReply && fixReply.error) return { ok: false, status: 409, json: async () => ({ success: false, message: fixReply.error }) };
+      return json({ done: 1, skipped: 0, message: 'The site now sends the headers.' });
+    }
+    return json([]);   // site options and whatever the page loads at start
+  };
+  dom.window.eval(SRC);
+  await new Promise(r => setTimeout(r, 20)); calls.length = 0;
+  const SW = dom.window.SW, box = dom.window.document.getElementById('c');
+  const run = async (remedy, code = 'hdr_nosniff') => {
+    SW.renderSiteAuditReport(box, auditWith([typeRow(remedy, code)]), true);
+    const b = box.querySelector('[data-action="audit-fix"]'); b.click(); await new Promise(r => setTimeout(r, 20)); return b;
+  };
+  return { box, calls, dialogs, run, release: () => release && release() };
+}
+const hdrFix = (o = {}) => ({ steps: ['s'], fix: { action: 'plugin_headers', label: 'Add headers', available: true, why_not: null, ...o } });
+const fixPosts = calls => calls.filter(c => c.method === 'POST');
+
+test('audit-fix: HSTS with the dialog cancelled sends nothing and leaves the button enabled', async () => {
+  const t = await fixPage({ confirmAnswer: false }); const b = await t.run(hdrFix({ confirm: true }), 'no_hsts');
+  assert.equal(t.dialogs.length, 1); assert.match(t.dialogs[0], /insist on https/); assert.equal(t.calls.length, 0); assert.equal(b.disabled, false);
+});
+test('audit-fix: HSTS accepted sends exactly one POST with hsts and confirm_hsts together', async () => {
+  const t = await fixPage(); await t.run(hdrFix({ confirm: true }), 'no_hsts');
+  const p = fixPosts(t.calls); assert.equal(p.length, 1); assert.equal(p[0].url, '/api/site-audits/5/fix');
+  assert.deepEqual(p[0].body, { action: 'plugin_headers', params: { code: 'no_hsts', hsts: true, confirm_hsts: true } });
+});
+test('audit-fix: a header fix without confirm asks nothing and sends neither hsts nor confirm_hsts', async () => {
+  const t = await fixPage(); await t.run(hdrFix(), 'hdr_nosniff');
+  assert.equal(t.dialogs.length, 0); const p = fixPosts(t.calls); assert.equal(p.length, 1);
+  assert.deepEqual(p[0].body, { action: 'plugin_headers', params: { code: 'hdr_nosniff' } });
+});
+test('audit-fix: a redirect fix sends at most 50 of the issue URLs, once each', async () => {
+  const issues = Array.from({ length: 120 }, (_, i) => ({ url: 'https://h.example/p' + i }));
+  const t = await fixPage({ issues }); await t.run({ steps: ['s'], fix: { action: 'redirect', label: 'Create a redirect', available: true, why_not: null } }, 'redirect_chain');
+  const g = t.calls.find(c => c.method === 'GET'); assert.match(g.url, /code=redirect_chain&limit=50/);
+  const p = fixPosts(t.calls); assert.equal(p.length, 1); assert.equal(p[0].body.action, 'redirect'); assert.equal(p[0].body.params.urls.length, 50);
+  assert.equal(new Set(p[0].body.params.urls).size, 50); assert.equal(p[0].body.params.code, 'redirect_chain');
+});
+test('audit-fix: while pending the button is disabled and a second click sends nothing', async () => {
+  const t = await fixPage({ fixReply: 'hold' }); const b = await t.run(hdrFix());
+  assert.equal(b.disabled, true); b.click(); await new Promise(r => setTimeout(r, 20)); assert.equal(fixPosts(t.calls).length, 1);
+  t.release(); await new Promise(r => setTimeout(r, 20));
+});
+test('audit-fix: a server error is shown as text in the row and the button works again', async () => {
+  const t = await fixPage({ fixReply: { error: 'The site did not accept <b>it</b>' } }); const b = await t.run(hdrFix());
+  const row = b.closest('.fix-row'); assert.equal(row.querySelector('.alert').textContent, 'The site did not accept <b>it</b>'); assert.equal(row.querySelector('b'), null); assert.equal(b.disabled, false);
+});
+test('audit-fix: success shows the server message plus the re-run note and keeps the button disabled', async () => {
+  const t = await fixPage(); const b = await t.run(hdrFix());
+  assert.equal(b.closest('.fix-row').querySelector('.fix-msg').textContent, 'The site now sends the headers. Run the audit again to confirm.'); assert.equal(b.disabled, true);
+});
