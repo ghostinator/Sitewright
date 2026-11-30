@@ -186,3 +186,10 @@ test('single-page analysis returns findings with steps and no fix, and keeps the
     $f = array_column($r['findings'], null, 'code'); ok(isset($f['heading_skip']), 'H1 then H3 is reported');
     ok($f['heading_skip']['remedy']['steps'] !== [] && $f['heading_skip']['remedy']['fix'] === null && $f['heading_skip']['title'] !== '' && $f['heading_skip']['detail'] !== '');
 });
+
+test('audit: a crawl cut short by the page limit does not call pages orphans (the pages that link to them were never reached)', function () use ($db, $reset, $run, $site) {
+    $reset(); $db->insert('sitemaps', ['project_id' => 0, 'type' => 'general', 'url' => 'https://aud.example/orphan']);
+    Config::set('audit.max_pages', 2); fakeWeb($site());
+    $r = $run(); $n = (int)$db->fetchOne("SELECT COUNT(*) n FROM sw_audit_issues WHERE audit_id = :a AND code = 'orphan_page'", ['a' => $r['audit_id']])['n'];
+    Config::set('audit.max_pages', 200); eq($n, 0, 'stopped early: no orphan findings');
+});

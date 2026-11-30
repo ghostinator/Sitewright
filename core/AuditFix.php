@@ -84,6 +84,7 @@ final class AuditFix
             $has[$norm((string)$r['source_url'])] = true;
             if ($r['status'] === 'active') { $active[$norm((string)$r['source_url'])] = true; }
         }
+        $pwg = PiwigoPlugin::paired((int)$site['id']);   // a Piwigo gallery with the plugin: rules may carry the page in the query (index.php?/category/old)
         $why = ['rule' => 0, 'unsafe' => 0, 'loop' => 0, 'live' => 0, 'unreached' => 0];
         $cand = [];   // source path => [source url, target, code]
         foreach ($rows as $row) {
@@ -93,10 +94,11 @@ final class AuditFix
             if ($row['code'] === 'redirect_chain') { $src = (string)$row['url']; $parts = explode(' → ', $d); $dst = (string)end($parts); }
             elseif (!preg_match('/^Links to (\S+) \(/', $d, $m) || !isset($suggest[$m[1]])) { $why['unsafe']++; continue; }
             else { [$src, $dst] = [$m[1], $suggest[$m[1]]]; }
-            $path = self::sourcePath($src, (string)$site['base_url']);
-            if ($path === null || !self::sameSiteTarget($dst, (string)$site['base_url']) || parse_url($dst, PHP_URL_QUERY) !== null || parse_url($dst, PHP_URL_FRAGMENT) !== null) { $why['unsafe']++; continue; }
+            $path = self::sourcePath($src, (string)$site['base_url'], $pwg);
+            $dq = parse_url($dst, PHP_URL_QUERY);
+            if ($path === null || !self::sameSiteTarget($dst, (string)$site['base_url']) || ($dq !== null && !($pwg && preg_match('~^/~', (string)$dq) === 1)) || parse_url($dst, PHP_URL_FRAGMENT) !== null) { $why['unsafe']++; continue; }
             if (isset($has[$norm($path)]) || isset($cand[$path])) { if ($given) { $why['rule']++; } continue; }   // already fixed: not counted when the server picks
-            $tp = $norm((string)parse_url($dst, PHP_URL_PATH));   // the plugin and the server exports match the path only, so a query does not make it another page
+            $tp = $norm((string)parse_url($dst, PHP_URL_PATH) . ($pwg && parse_url($dst, PHP_URL_QUERY) !== null ? '?' . parse_url($dst, PHP_URL_QUERY) : ''));   // the plugin and the server exports match the path only, so a query does not make it another page
             if ($tp === $norm($path) || isset($active[$tp])) { $why['loop']++; continue; }   // a page to itself, or A to B while B already goes to A
             $cand[$path] = [$src, $dst, (string)$row['code']];
             $active[$norm($path)] = true;   // a second finding in this same press that points back at this page must not make a circle
@@ -115,7 +117,7 @@ final class AuditFix
         $remaining = count($cand) - $checked;
         $done = 0; $v = new RedirectionsController();
         foreach ($rules as $path => $dst) {
-            try { $rule = $v->validated(['source_url' => (string)$path, 'target_url' => $dst, 'redirect_type' => '301'], true); }
+            try { $rule = $v->validated(['source_url' => (string)$path, 'target_url' => $dst, 'redirect_type' => '301'], true, false, $pwg); }
             catch (ResponseException) { $why['unsafe']++; continue; }
             $rule['project_id'] = (int)$site['id'];
             if ($db->fetchOne('SELECT 1 x FROM `' . $db->t('redirections') . '` WHERE project_id = :p AND source_hash = SHA2(:s, 256)', ['p' => $rule['project_id'], 's' => (string)$path])) { $why['rule']++; continue; }
@@ -159,10 +161,16 @@ final class AuditFix
     }
 
     /** The path of a same-site address without a query, else null (never the home page). */
-    private static function sourcePath(string $url, string $base): ?string
+    private static function sourcePath(string $url, string $base, bool $pwg = false): ?string
     {
         $p = parse_url($url);
-        if (!$p || isset($p['query']) || isset($p['fragment'])) { return null; }
+        if (!$p || isset($p['fragment'])) { return null; }
+        if (isset($p['query'])) {   // only Piwigo's own form, and only for a gallery with the plugin
+            if (!$pwg || preg_match('~^/~', (string)$p['query']) !== 1) { return null; }
+            if (isset($p['host']) && !self::sameHost((string)$p['host'], $base)) { return null; }
+            $q = (string)($p['path'] ?? '/') . '?' . $p['query'];
+            return preg_match(PiwigoPlugin::QUERY_RULE, $q) === 1 ? $q : null;
+        }
         if (isset($p['host']) && !self::sameHost((string)$p['host'], $base)) { return null; }
         $path = (string)($p['path'] ?? '/');
         return $path === '/' || $path === '' ? null : $path;

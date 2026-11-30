@@ -255,3 +255,14 @@ test('redirect without urls: findings that fail the live check do not block the 
     fakeWeb($live($m));
     $r = AuditFix::run($a, 'redirect', ['code' => 'redirect_chain'], $ed); eq([$r['done'], $r['skipped'], $r['remaining']], [10, 50, 0], $r['message']);
 });
+
+test('redirect fix on a Piwigo gallery with the plugin: addresses with the page in the query (index.php?/category/old) become rules; without the plugin they are still refused', function () use ($db, $reset, $issue, $rulesOf, $live, $ed) {
+    $chain = ['/index.php?/category/old' => [301, '/index.php?/category/mid'], '/index.php?/category/mid' => [301, '/index.php?/category/final']];
+    $d = 'https://p.example/index.php?/category/old → https://p.example/index.php?/category/mid → https://p.example/index.php?/category/final';
+    [$id, $a] = $reset(); $db->query('TRUNCATE sw_site_piwigo_plugin'); fakeWeb($live($chain)); $issue($a, 'redirect_chain', 'https://p.example/index.php?/category/old', $d);
+    $r = AuditFix::run($a, 'redirect', ['urls' => ['https://p.example/index.php?/category/old']], $ed); eq([$r['done'], $r['skipped']], [0, 1], 'no plugin: a query address is not redirected');
+    Sitewright\Core\PiwigoPlugin::pair($id, str_repeat('ab', 32)); $db->query('UPDATE sw_site_piwigo_plugin SET fetched_at = NOW()');
+    $r = AuditFix::run($a, 'redirect', ['urls' => ['https://p.example/index.php?/category/old']], $ed); eq([$r['done'], $r['skipped']], [1, 0], $r['message']);
+    eq($rulesOf(), [['source_url' => '/index.php?/category/old', 'target_url' => 'https://p.example/index.php?/category/final', 'redirect_type' => '301', 'project_id' => $id]]);
+    eq($db->fetchOne('SELECT fetched_at FROM sw_site_piwigo_plugin')['fetched_at'], null, 'the gallery is asked to take the new rule at the next scheduler pass');
+});

@@ -1,7 +1,7 @@
 <?php
 /*
 Plugin Name: Sitewright
-Version: 1.0.1
+Version: 1.1.0
 Description: Needs PHP 8.0 or newer. Lets Sitewright (your SEO and site monitoring tool) read this gallery's 404s and counts, publish an image sitemap and add Open Graph and structured data to photo and album pages. Everything is off until you turn it on in the plugin settings.
 Plugin URI: https://github.com/ghostinator/Sitewright
 Author: Sitewright
@@ -11,9 +11,9 @@ defined('PHPWG_ROOT_PATH') or die('Hacking attempt!');
 // Piwigo 16 runs on PHP 7.4, this plugin needs 8.0: on an older PHP it does nothing at all (no hooks, api.php and sitemap.php answer 404) rather than breaking every page
 if (PHP_VERSION_ID < 80000) { return; }
 
-define('SITEWRIGHT_PIWIGO_VERSION', '1.0.1');
+define('SITEWRIGHT_PIWIGO_VERSION', '1.1.0');
 define('SITEWRIGHT_PIWIGO_DIR', dirname(__FILE__) . '/');
-foreach (array('Signature', 'Consents', 'NotFoundLog', 'Api', 'Visibility', 'Sitemap', 'Tags') as $c) { require_once SITEWRIGHT_PIWIGO_DIR . 'include/' . $c . '.php'; }
+foreach (array('Signature', 'Consents', 'NotFoundLog', 'Api', 'Visibility', 'Sitemap', 'Tags', 'Redirects') as $c) { require_once SITEWRIGHT_PIWIGO_DIR . 'include/' . $c . '.php'; }
 
 /** @return array<string,bool> what the administrator allowed (all false until ticked) */
 function sitewright_consents()
@@ -111,3 +111,23 @@ if ($sitewright_consents['seo_tags'] && !defined('IN_ADMIN')) {
     add_event_handler('loc_begin_page_header', 'sitewright_tags_begin');
     add_event_handler('loc_end_page_header', 'sitewright_tags_prepare');
 }
+
+// ---- redirects: one indexed lookup per page request, before Piwigo works out the page. Rules are only what Sitewright pushed and the plugin kept (same gallery only).
+function sitewright_redirect()
+{
+    try {
+        $m = isset($_SERVER['REQUEST_METHOD']) ? $_SERVER['REQUEST_METHOD'] : 'GET';
+        $uri = isset($_SERVER['REQUEST_URI']) ? (string)$_SERVER['REQUEST_URI'] : '';
+        if (($m !== 'GET' && $m !== 'HEAD') || $uri === '' || !\SitewrightPiwigo\NotFoundLog::shouldLog(404, $uri)) { return; }   // never the web service, admin or plugin files
+        $r = query2array('SELECT target, type FROM `' . $GLOBALS['prefixeTable'] . 'sitewright_redirect` WHERE key_hash = \'' . \SitewrightPiwigo\Redirects::key($uri) . '\' LIMIT 1');
+        if (!$r) { return; }
+        $type = (int)$r[0]['type']; $to = (string)$r[0]['target'];
+        if ($type === 410) { http_response_code(410); header('Content-Type: text/plain; charset=utf-8'); echo 'Gone'; exit; }
+        if ($to === '' || preg_match('/[\x00-\x1F\x7F]/', $to)) { return; }
+        header('Location: ' . $to, true, $type === 308 ? 308 : 301);
+        exit;
+    } catch (\Throwable $e) {
+        error_log('sitewright plugin: ' . $e->getMessage());   // a fault never costs the visitor the page
+    }
+}
+if ($sitewright_consents['redirects'] && !defined('IN_ADMIN')) { add_event_handler('init', 'sitewright_redirect'); }

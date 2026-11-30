@@ -58,7 +58,7 @@ if ($phase === 'fault') {
 $guest = (string)$page('/admin.php?page=plugin-sitewright')['body'];
 $check('a guest cannot see the plugin settings page', !str_contains($guest, 'Generate secret') && !str_contains($guest, 'Sitewright</h2>'));
 [$ab, $t] = $admin();
-$check('the administrator sees the settings page with every consent unticked', str_contains($ab, 'Generate secret') && substr_count($ab, 'type="checkbox"') === 3 && !str_contains($ab, ' checked'), substr($ab, 0, 200));
+$check('the administrator sees the settings page with every consent unticked', str_contains($ab, 'Generate secret') && substr_count($ab, 'type="checkbox"') === 4 && !str_contains($ab, ' checked'), substr($ab, 0, 200));
 $req('POST', '/admin.php?page=plugin-sitewright', true, ['pwg_token' => $t, 'generate' => '1']);
 [$ab] = $admin(); preg_match('/<code[^>]*>([a-f0-9]{64})<\/code>/', $ab, $m); $SECRET = $m[1] ?? '';
 $check('Generate secret makes a 64-character secret', strlen($SECRET) === 64);
@@ -76,7 +76,7 @@ $check('the same signature twice: first 200, second refused (replay)', $first ==
 $check('no signature at all is 401', (int)$page('/plugins/sitewright/api.php?route=' . rawurlencode('/sitewright/v1/status'))['status'] === 401);
 
 PiwigoPlugin::pair($id, $SECRET); PiwigoPlugin::handleJob(['site_id' => $id]); $s = PiwigoPlugin::status($id);
-$check('Sitewright pairs and reads the plugin: version 1.0.1, all consents off, no inventory', $s['last_status'] === 'ok' && $s['version'] === '1.0.1' && $s['features'] === ['read' => false, 'sitemap' => false, 'seo_tags' => false] && $s['inventory'] === null && $s['sitemap_url'] === null, json_encode($s));
+$check('Sitewright pairs and reads the plugin: version 1.1.0, all consents off, no inventory', $s['last_status'] === 'ok' && $s['version'] === '1.1.0' && $s['features'] === ['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false] && $s['inventory'] === null && $s['sitemap_url'] === null, json_encode($s));
 
 // ---- read -----------------------------------------------------------------------------------------------------------------------
 $consents(['read']);
@@ -109,6 +109,23 @@ $check('album page: has og:description (a sentence), og:image of a PUBLIC photo 
 $check('the home page gets none', !str_contains((string)$page('/index.php')['body'], 'og:title'));
 $check('a logged-in administrator viewing the level-1 photo and the private-album photo gets no tags (never advertised)', !str_contains((string)$page($photoUrl($P2), true)['body'], 'og:title') && !str_contains((string)$page($photoUrl($P3), true)['body'], 'og:title'));
 $check('an admin page is never touched', !str_contains((string)$page('/admin.php', true)['body'], 'og:title'));
+
+// ---- redirects ---------------------------------------------------------------------------------------------------------------------
+$consents(['read', 'sitemap', 'seo_tags', 'redirects']);
+$ins = fn (string $src, string $dst, string $type) => $db->insert('redirections', ['project_id' => $id, 'source_url' => $src, 'target_url' => $dst, 'redirect_type' => $type, 'status' => 'active']);
+$ins('/index.php?/category/999999', '/index.php?/category/' . $OPEN, '301'); $ins('/picture.php?/888888', '', '410'); $ins('/zzz-offsite', 'https://evil.example/', '301'); $ins('/index.php?/category/777777', $PW . '/index.php?/category/' . $OPEN, '308');
+PiwigoPlugin::handleJob(['site_id' => $id]); $s = PiwigoPlugin::status($id);
+$check('Sitewright sees the redirects switch on and pushed the rules (one POST, hash kept)', ($s['features']['redirects'] ?? false) === true && $s['last_status'] === 'ok', json_encode($s));
+$r = $page('/index.php?/category/999999');
+$check('a rule with the page in the query: 301 to the new album', $r['status'] === 301 && ($r['headers']['location'] ?? '') === '/index.php?/category/' . $OPEN, $r['status'] . ' ' . ($r['headers']['location'] ?? ''));
+$r = $req('HEAD', '/index.php?/category/999999'); $check('a HEAD request is redirected too', $r['status'] === 301, (string)$r['status']);
+$r = $page('/index.php?/category/777777'); $check('308 to an absolute address on the gallery itself is kept', $r['status'] === 308 && ($r['headers']['location'] ?? '') === $PW . '/index.php?/category/' . $OPEN, $r['status'] . ' ' . ($r['headers']['location'] ?? ''));
+$r = $page('/picture.php?/888888'); $check('a 410 rule answers gone', $r['status'] === 410, (string)$r['status']);
+$r = $page('/zzz-offsite'); $check('a rule sending visitors to another site was refused by the plugin (no redirect)', $r['status'] !== 301 && !str_contains((string)($r['headers']['location'] ?? ''), 'evil'), (string)$r['status']);
+$check('the other pages and the web service are untouched', $page('/index.php?/category/' . $OPEN)['status'] === 200 && (int)$page('/ws.php?format=json&method=pwg.getVersion')['status'] === 200);
+$consents(['read', 'sitemap', 'seo_tags']);
+$r = $page('/index.php?/category/999999'); $check('redirects switched off again: the old address is a 404 again (no redirect)', $r['status'] === 404, (string)$r['status']);
+$consents(['read', 'sitemap', 'seo_tags']);
 
 // ---- another plugin that already prints Open Graph and an ImageObject ------------------------------------------------------------
 foreach (['install', 'activate'] as $act) { $r = $ws('pwg.plugins.performAction', ['action' => $act, 'plugin' => 'fakeog']); }

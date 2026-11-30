@@ -277,7 +277,7 @@ final class SiteAudit
             }
         }
         $startFinal = isset($fetches[Url::normalize($base) ?? '']['final']) ? (Url::normalize((string)$fetches[Url::normalize($base)]['final']) ?? '') : '';
-        if ($seeds !== []) {
+        if ($seeds !== [] && empty($out['stopped_early'])) {   // a crawl cut short never reached the pages that would link to the rest, so "nothing links to it" would be a guess
             foreach ($pages as $url => $f) { if (empty($inbound[$url]) && $url !== $startFinal && $url !== Url::normalize($base)) { $issues[] = ['orphan_page', $url, 'Published (in your sitemap or the site\'s page list), but no page links to it']; } }
         }
         // canonical targets the crawl never reached (nothing links to them) are asked once so a canonical pointing at a missing page is still found

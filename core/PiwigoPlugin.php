@@ -13,8 +13,11 @@ use Sitewright\Modules\Monitor\MonitorController;
 final class PiwigoPlugin
 {
     public const MIN_VERSION = '1.0.0';
+    public const REDIRECTS_MIN_VERSION = '1.1.0';
+    /** A rule source in Piwigo's own form (a script, then the page in the query: /index.php?/category/old). Only this form may carry a query. */
+    public const QUERY_RULE = '~^/[^?#\s]*\?/[^?#\s]*$~';
     public const ROUTE = '/sitewright/v1';
-    private const FEATURES = ['read', 'sitemap', 'seo_tags'];
+    private const FEATURES = ['read', 'sitemap', 'seo_tags', 'redirects'];
     private const COUNTS = ['albums', 'photos', 'photos_public', 'photos_private', 'photos_without_comment'];
 
     /** @throws ResponseException */
@@ -25,8 +28,21 @@ final class PiwigoPlugin
         if (preg_match('/^[a-f0-9]{64}$/', $secret) !== 1) { Validator::fail('secret', 'is the 64 characters (0-9, a-f) the plugin settings page shows after "Generate secret"'); }
         $db = Database::getInstance();
         $db->query('INSERT INTO `' . $db->t('site_piwigo_plugin') . '` (site_id, secret_enc) VALUES (:s, :k)
-            ON DUPLICATE KEY UPDATE secret_enc = VALUES(secret_enc), plugin_version = NULL, features = NULL, inventory = NULL, sitemap_url = NULL, cursor_seq = 0, last_status = NULL, last_error = NULL, fetched_at = NULL',
+            ON DUPLICATE KEY UPDATE secret_enc = VALUES(secret_enc), plugin_version = NULL, features = NULL, inventory = NULL, sitemap_url = NULL, cursor_seq = 0, rules_hash = NULL, last_status = NULL, last_error = NULL, fetched_at = NULL',
             ['s' => $siteId, 'k' => Crypto::encrypt($secret, 'piwigo_plugin:' . $siteId)]);
+    }
+
+    public static function paired(int $siteId): bool
+    {
+        $db = Database::getInstance();
+        return $siteId > 0 && $db->fetchOne('SELECT 1 x FROM `' . $db->t('site_piwigo_plugin') . '` WHERE site_id = :s', ['s' => $siteId]) !== null;
+    }
+
+    /** Redirect rules changed: have the scheduler look at every paired gallery now (a push only happens where the rule set really differs). */
+    public static function markDirty(): void
+    {
+        try { $db = Database::getInstance(); $db->query('UPDATE `' . $db->t('site_piwigo_plugin') . '` SET fetched_at = NULL'); }
+        catch (\Throwable) { }   // an older schema must never break rule editing
     }
 
     public static function unpair(int $siteId): void
@@ -59,7 +75,7 @@ final class PiwigoPlugin
     {
         $id = (int)($p['site_id'] ?? 0); $db = Database::getInstance();
         $site = $db->fetchOne('SELECT id, name, base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $id]);
-        $row = $db->fetchOne('SELECT secret_enc, cursor_seq, last_status FROM `' . $db->t('site_piwigo_plugin') . '` WHERE site_id = :i', ['i' => $id]);
+        $row = $db->fetchOne('SELECT secret_enc, cursor_seq, last_status, rules_hash FROM `' . $db->t('site_piwigo_plugin') . '` WHERE site_id = :i', ['i' => $id]);
         if (!$site || !$row) { throw new JobFailedException('This site has no Sitewright plugin for Piwigo paired', 404); }
         self::save($id, ['fetched_at' => gmdate('Y-m-d H:i:s')]);   // the time of this attempt: a gallery that is down or failing is asked again after the interval, not every minute
         try {
@@ -80,13 +96,29 @@ final class PiwigoPlugin
                 $inv = self::optional($site, $secret, '/inventory', []);
                 if ($inv !== null) { $c = []; foreach (self::COUNTS as $k) { if (isset($inv[$k]) && is_numeric($inv[$k])) { $c[$k] = max(0, min(2000000000, (int)$inv[$k])); } } $set['inventory'] = json_encode($c); }
             }
+            $pushed = false;
+            if ($features['redirects'] && version_compare($version, self::REDIRECTS_MIN_VERSION, '>=')) { [$pushed, $set['rules_hash']] = self::pushRules($id, $site, $secret, (string)($row['rules_hash'] ?? '')); }
+            elseif (!$features['redirects']) { $set['rules_hash'] = null; }   // switched off: when it is switched on again the rules go out again
             self::save($id, $set);
-            return ['message' => 'Checked', 'data' => ['version' => $version, 'features' => $features, 'not_found' => $stored]];
+            return ['message' => 'Checked', 'data' => ['version' => $version, 'features' => $features, 'not_found' => $stored, 'rules_pushed' => $pushed]];
         } catch (JobFailedException $e) {
             self::save($id, ['last_status' => 'error', 'last_error' => mb_substr($e->getMessage(), 0, 250), 'fetched_at' => gmdate('Y-m-d H:i:s')]);
             if ($row['last_status'] !== 'error') { Alerts::notify('site_sync_failed', "The Sitewright plugin on {$site['name']} could not be read: " . $e->getMessage(), 'warning', 'piwigoplugin' . $id, $id); }
             throw $e;
         }
+    }
+
+    /** Sends the site's active redirect rules when they differ from the last push. One signed call; the plugin refuses what is unsafe and says how many it kept. @return array{0:bool,1:string} pushed, hash */
+    private static function pushRules(int $id, array $site, string $secret, string $lastHash): array
+    {
+        $db = Database::getInstance();
+        $rules = array_map(static fn (array $r): array => ['source' => $r['source_url'], 'target' => $r['target_url'], 'type' => (int)$r['redirect_type']],
+            $db->fetchAll('SELECT source_url, target_url, redirect_type FROM `' . $db->t('redirections') . "` WHERE project_id = :p AND status = 'active' AND redirect_type IN ('301','308','410') ORDER BY id LIMIT 1000", ['p' => $id]));
+        $hash = hash('sha256', json_encode($rules, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+        if ($hash === $lastHash) { return [false, $hash]; }
+        $r = self::request($site, $secret, '/redirects', [], 'POST', ['rules' => $rules, 'version' => $hash]);
+        if ($r['status'] !== 200) { self::fail($r['status'], $site); }
+        return [true, $hash];
     }
 
     /** @return array{0:int,1:int} rows stored, new cursor */
@@ -125,13 +157,14 @@ final class PiwigoPlugin
     }
 
     /** One signed GET. @return array{status:int,data:array} @throws JobRetryException when the gallery cannot be reached or is failing */
-    private static function request(array $site, string $secret, string $route, array $query): array
+    private static function request(array $site, string $secret, string $route, array $query, string $method = 'GET', ?array $json = null): array
     {
-        Jobs::touch();
+        Jobs::touch(); $body = $json === null ? '' : (string)json_encode($json, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         $route = self::ROUTE . $route; $t = time(); $n = bin2hex(random_bytes(12));
         $url = rtrim((string)$site['base_url'], '/') . '/plugins/sitewright/api.php?route=' . rawurlencode($route) . ($query ? '&' . http_build_query($query) : '') . '&_sw=' . bin2hex(random_bytes(6));   // the one-off parameter beats a cache in front of the gallery
-        $headers = ['Accept: application/json', 'Cache-Control: no-cache, no-store', 'X-Sitewright-Signature: t=' . $t . ',n=' . $n . ',s=' . SiteSync::sign($secret, 'GET', $route, $t, $n, '')];
-        try { $res = SafeHttpClient::default()->request('GET', $url, ['headers' => $headers, 'follow' => false, 'max_bytes' => 4194304, 'timeout' => 25, 'accept' => 'application/json']); }
+        $headers = ['Accept: application/json', 'Cache-Control: no-cache, no-store', 'X-Sitewright-Signature: t=' . $t . ',n=' . $n . ',s=' . SiteSync::sign($secret, $method, $route, $t, $n, $body)];
+        if ($method !== 'GET') { $headers[] = 'Content-Type: application/json'; }
+        try { $res = SafeHttpClient::default()->request($method, $url, ['headers' => $headers, 'body' => $json === null ? null : $body, 'follow' => false, 'max_bytes' => 4194304, 'timeout' => 25, 'accept' => 'application/json']); }
         catch (FetchException $e) { throw new JobRetryException('Could not reach the gallery: ' . $e->getMessage(), 300); }
         $s = (int)$res['status'];
         if ($s >= 500 || $s === 429) { throw new JobRetryException("The gallery answered HTTP $s", 300); }

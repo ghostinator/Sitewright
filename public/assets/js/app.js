@@ -326,11 +326,11 @@
      * plugins:[{name,version,state}], counts:{}, first_date}. The key is never shown; the form only ever sends it.
      */
     const PLUGIN_COUNTS = [['photos', 'Photos'], ['photos_public', 'Public photos'], ['photos_private', 'Not public'], ['albums', 'Albums'], ['photos_without_comment', 'Photos without a description']];
-    const PLUGIN_CONSENTS = { read: 'read 404s and counts', sitemap: 'publish the image sitemap', seo_tags: 'add Open Graph and structured data' };
+    const PLUGIN_CONSENTS = { read: 'read 404s and counts', sitemap: 'publish the image sitemap', seo_tags: 'add Open Graph and structured data', redirects: 'redirect old addresses to pages on the gallery' };
     /** The Sitewright plugin installed in a gallery: pairing, what it reports, and which switches the gallery's administrator turned on (Sitewright never turns them on). p = PiwigoPlugin::status. */
     function piwigoPluginNodes(site, p) {
         const nodes = [el('h5', { text: 'Sitewright plugin for Piwigo' })];
-        nodes.push(el('p', {}, el('a', { class: 'btn', text: 'Download the plugin (zip)', attrs: { href: 'https://github.com/ghostinator/Sitewright/releases/download/piwigo-plugin-v1.0.1/sitewright-piwigo-plugin.zip', target: '_blank', rel: 'noopener noreferrer' } }), ' ', muted('Unzip it and copy the sitewright folder into the gallery\'s plugins folder (needs PHP 8.0 or newer).')));
+        nodes.push(el('p', {}, el('a', { class: 'btn', text: 'Download the plugin (zip)', attrs: { href: 'https://github.com/ghostinator/Sitewright/releases/download/piwigo-plugin-v1.1.0/sitewright-piwigo-plugin.zip', target: '_blank', rel: 'noopener noreferrer' } }), ' ', muted('Unzip it and copy the sitewright folder into the gallery\'s plugins folder (needs PHP 8.0 or newer).')));
         if (!p.paired) nodes.push(muted('Optional. Install the Sitewright plugin in the gallery (Piwigo, Administration, Plugins) to let Sitewright see which pages visitors do not find, publish an image sitemap and add sharing tags and structured data. Everything is off until the gallery administrator turns it on in the plugin settings. In Piwigo, press Generate secret on that page and paste the secret here.'));
         else {
             if (p.last_status === 'error' && p.last_error) nodes.push(el('div', { class: 'alert alert-error', text: p.last_error }));

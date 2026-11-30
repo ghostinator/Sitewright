@@ -17,7 +17,17 @@ if (!defined('SITEWRIGHT_PIWIGO_VERSION')) { http_response_code(404); echo '{"co
         return pwg_db_changes() === 0;
     };
     $deps = array(
-        'secret' => $secret, 'consents' => sitewright_consents(), 'seen' => $seen, 'version' => SITEWRIGHT_PIWIGO_VERSION, 'piwigo_version' => PHPWG_VERSION, 'sitemap_url' => sitewright_sitemap_url(),
+        'secret' => $secret, 'consents' => sitewright_consents(), 'seen' => $seen, 'host' => (string)parse_url(get_absolute_root_url(), PHP_URL_HOST),
+        'storeRedirects' => function ($rules) use ($p) {
+            $e = 'pwg_db_real_escape_string';
+            pwg_query('CREATE TABLE IF NOT EXISTS `' . $p . 'sitewright_redirect` (`key_hash` CHAR(40) NOT NULL, `source` VARCHAR(1000) NOT NULL, `target` VARCHAR(1000) NOT NULL, `type` SMALLINT UNSIGNED NOT NULL, PRIMARY KEY (`key_hash`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');   // a plugin copied over an older version never ran install
+            pwg_query('DELETE FROM `' . $p . 'sitewright_redirect`');   // the pushed list replaces the old one
+            foreach (array_chunk($rules, 100) as $chunk) {
+                $v = array(); foreach ($chunk as $r) { $v[] = '(\'' . sha1($r['source']) . '\', \'' . $e($r['source']) . '\', \'' . $e($r['target']) . '\', ' . (int)$r['type'] . ')'; }
+                pwg_query('INSERT IGNORE INTO `' . $p . 'sitewright_redirect` (key_hash, source, target, type) VALUES ' . implode(',', $v));
+            }
+        },
+        'version' => SITEWRIGHT_PIWIGO_VERSION, 'piwigo_version' => PHPWG_VERSION, 'sitemap_url' => sitewright_sitemap_url(),
         'notFounds' => function ($since, $limit) use ($p) {
             $rows = query2array('SELECT seq, uri, referer, hits, last_seen FROM `' . $p . 'sitewright_404` WHERE seq > ' . (int)$since . ' ORDER BY seq ASC LIMIT ' . (int)$limit);
             $max = 0; foreach ($rows as &$r) { $r['seq'] = (int)$r['seq']; $r['hits'] = (int)$r['hits']; $max = max($max, $r['seq']); } unset($r);

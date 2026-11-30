@@ -78,7 +78,7 @@ final class SiteSync
     {
         $db = Database::getInstance();
         $rules = array_map(static fn (array $r): array => ['source' => $r['source_url'], 'target' => $r['target_url'], 'type' => (int)$r['redirect_type']],
-            $db->fetchAll('SELECT source_url, target_url, redirect_type FROM `' . $db->t('redirections') . "` WHERE project_id = :p AND status = 'active' ORDER BY id LIMIT 5000", ['p' => (int)$site['id']]));
+            $db->fetchAll('SELECT source_url, target_url, redirect_type FROM `' . $db->t('redirections') . "` WHERE project_id = :p AND status = 'active' AND source_url NOT LIKE '%?%' ORDER BY id LIMIT 5000", ['p' => (int)$site['id']]));   // the WordPress plugin matches paths only: a rule with a query (Piwigo's form) would redirect every page of the script
         $hash = hash('sha256', json_encode($rules, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
         if (!$force && $hash === $site['rules_hash']) { return false; }
         self::call($site, $secret, 'POST', '/sitewright/v1/redirects', ['rules' => $rules, 'version' => $hash]);
@@ -171,6 +171,7 @@ final class SiteSync
         try {
             $db = Database::getInstance();
             $db->query('UPDATE `' . $db->t('sites') . '` SET sync_requested = 1 WHERE sync_enabled = 1');
+            PiwigoPlugin::markDirty();
         } catch (\Throwable) {
             // a missing sites table (older schema) must never break rule editing
         }

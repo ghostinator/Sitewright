@@ -15,6 +15,7 @@ $say = array(
     'read' => 'Let Sitewright read the pages visitors did not find (404s) and how many photos and albums there are, public and private.',
     'sitemap' => 'Publish an image sitemap of the public photos and albums at the address below.',
     'seo_tags' => 'Add Open Graph (link previews) and structured data to public photo and album pages, only where the page does not already have them.',
+    'redirects' => 'Redirect the old addresses Sitewright sends (301/308, or 410 gone) to pages on this gallery. Never to another site.',
 );
 $html = '<div style="max-width:46em;margin:1em 2em"><h2>Sitewright</h2>' . ($msg !== '' ? '<p><b>' . $h($msg) . '</b></p>' : '')
     . '<form method="post"><input type="hidden" name="pwg_token" value="' . $h(get_pwg_token()) . '">'
