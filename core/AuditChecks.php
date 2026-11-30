@@ -69,6 +69,87 @@ final class AuditChecks
         return $out;
     }
 
+    /**
+     * Checks that need several pages or site-level files at once. Pure: every fetch was done by the caller.
+     * @param array<string,array{noindex?:bool,canon?:string,hl?:list<string>}> $pages crawled pages keyed by final URL ('canon' = resolved first canonical, 'hl' = hreflang hrefs)
+     * @param array<string,array{status:int,final:?string,redirected:bool,hops:list<string>,loop:bool}> $fetches keyed by requested URL (every internal fetch)
+     * @param array{urls:list<string>,files:list<string>,error:?string,skip?:bool} $sitemap SitemapReader::read() result; skip=true means it was not read (setting is 0)
+     * @param array{rules:array{disallow:list<string>,allow:list<string>,sitemaps:list<string>},status:int} $robots Robots::fetch() result; only status 200 counts
+     * @return list<array{0:string,1:string,2:string}> [code, url, detail]
+     */
+    public static function crossPage(array $pages, array $fetches, array $sitemap, array $robots, string $base): array
+    {
+        $out = [];
+        $origin = Url::origin(Url::normalize($base) ?? $base) ?? rtrim($base, '/');
+        $final = static fn (string $u): string => ($fetches[$u]['final'] ?? null) !== null ? (Url::normalize((string)$fetches[$u]['final']) ?? (string)$fetches[$u]['final']) : $u;
+
+        foreach ($fetches as $url => $f) {
+            if (!empty($f['loop'])) { $out[] = ['redirect_loop', $url, 'The address keeps redirecting and never reaches a page']; }
+            elseif (count($f['hops'] ?? []) >= 2) { $out[] = ['redirect_chain', $f['hops'][0], implode(' → ', array_merge($f['hops'], [(string)$f['final']]))]; }
+        }
+
+        foreach ($pages as $url => $p) {
+            $c = (string)($p['canon'] ?? '');
+            if ($c !== '' && self::key($c) !== self::key($url) && isset($fetches[$c])) {
+                $f = $fetches[$c]; $t = $final($c);
+                if ($f['status'] >= 400) { $out[] = ['canonical_broken', $url, 'Canonical ' . $c . ' answers HTTP ' . $f['status']]; }
+                elseif ($f['status'] > 0 && !empty($f['redirected']) && $t !== $c) { $out[] = ['canonical_redirects', $url, 'Canonical ' . $c . ' redirects to ' . $t]; }
+                elseif (!empty($pages[$t]['noindex'])) { $out[] = ['canonical_noindex', $url, 'Canonical ' . $c . ' is excluded from search results']; }
+            }
+            $n = 0;
+            foreach ($p['hl'] ?? [] as $href) {
+                $t = Url::normalize((string)$href);
+                if ($t === null || self::key($t) === self::key($url)) { continue; }
+                $t = isset($pages[$t]) ? $t : (isset($fetches[$t]) ? $final($t) : $t);
+                if (!isset($pages[$t])) { continue; }
+                if (!in_array(self::key($url), array_map([self::class, 'key'], $pages[$t]['hl'] ?? []), true) && $n++ < 5) { $out[] = ['hreflang_no_return', $url, $t . ' does not list this page in its hreflang set']; }
+            }
+        }
+
+        if ($robots['status'] === 200) {
+            $r = $robots['rules'];
+            if (in_array('/', $r['disallow'], true) || in_array('/*', $r['disallow'], true)) {
+                if (array_intersect(['/', '/*', '/$'], $r['allow']) === []) { $out[] = ['robots_blocks_all', $origin . '/robots.txt', 'robots.txt tells every crawler to stay away from the whole site']; }
+            }
+            if (($r['sitemaps'] ?? []) === []) { $out[] = ['robots_missing_sitemap', $origin . '/robots.txt', 'robots.txt has no Sitemap: line']; }
+        }
+
+        if (empty($sitemap['skip'])) {
+            $urls = $sitemap['urls'] ?? [];
+            if ($urls === []) { $out[] = ['sitemap_missing', $origin . '/', (string)($sitemap['error'] ?? 'No sitemap found')]; }
+            else {
+                $listed = [];
+                foreach ($urls as $u) {
+                    $n = Url::normalize($u); if ($n === null) { continue; }
+                    $listed[self::key($n)] = true;
+                    if ($robots['status'] === 200 && self::host($n) === self::host($origin) && Robots::blocks($robots['rules'], (string)parse_url($n, PHP_URL_PATH) . (($q = parse_url($n, PHP_URL_QUERY)) ? '?' . $q : ''))) {
+                        $out[] = ['sitemap_blocked', $n, 'Listed in the sitemap but blocked by robots.txt']; continue;
+                    }
+                    $f = $fetches[$n] ?? null; if ($f === null) { continue; }   // never fetched (page cap): nothing is known
+                    if ($f['status'] >= 400) { $out[] = ['sitemap_error', $n, 'Listed in the sitemap but answers HTTP ' . $f['status']]; }
+                    elseif ($f['status'] > 0 && !empty($f['redirected']) && $final($n) !== $n) { $out[] = ['sitemap_redirects', $n, 'Listed in the sitemap but redirects to ' . $final($n)]; }
+                    elseif (!empty($pages[$final($n)]['noindex'])) { $out[] = ['sitemap_noindex', $n, 'Listed in the sitemap but excluded from search results']; }
+                }
+                if (count($urls) < (int)Config::get('audit.sitemap_urls_max')) {   // a sitemap cut short by the cap cannot show what is missing
+                    $m = 0;
+                    foreach ($pages as $url => $p) {
+                        if ($m >= 20) { break; }
+                        $c = (string)($p['canon'] ?? '');
+                        if (!empty($p['noindex']) || ($c !== '' && self::key($c) !== self::key($url)) || isset($listed[self::key($url)])) { continue; }
+                        $out[] = ['indexable_not_in_sitemap', $url, 'Crawled and indexable, but not listed in the sitemap']; $m++;
+                    }
+                }
+            }
+        }
+        return $out;
+    }
+
+    /** URL identity that ignores scheme, www. and a trailing slash. */
+    private static function key(string $u): string
+    {
+        return self::host($u) . '|' . rtrim((string)parse_url($u, PHP_URL_PATH), '/') . '|' . (string)parse_url($u, PHP_URL_QUERY);
+    }
+
     /** @param list<array> $schemas @return list<string> "Type: missing, fields" */
     private static function schemaMissing(array $schemas): array
     {

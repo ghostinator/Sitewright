@@ -178,6 +178,74 @@ final class Remedies
             'generic' => ['Add <link rel="alternate" hreflang="x-default" href="https://yoursite.com/"> pointing to the page that should show for visitors whose language you do not cover (often your main language version).'],
             'wordpress' => ['Many multilingual plugins add x-default by themselves for the default language. If yours does not, check the plugin\'s documentation for an x-default or hreflang setting, or add the line through your SEO plugin if it supports it. Then clear your caches.'],
         ], 'fix' => null],
+        'redirect_chain' => ['steps' => [
+            'generic' => ['The Detail column shows the steps in order (first address, then each stop, last the final page). Change the redirect on the FIRST address so it goes straight to the LAST one.', 'Also update links that still point at the first address (see the redirected links finding).'],
+            'wordpress' => ['If you use a redirect plugin (Redirection, or the redirects screen of your SEO plugin), edit the redirect for the first address and set its target to the final address shown in the Detail column. Click Save.', 'If the steps come from http to https or from www to non-www, ask your host to make the server send visitors to the final form in one step.'],
+        ], 'fix' => self::REDIRECT],
+        'redirect_loop' => ['steps' => [
+            'generic' => ['Open the address in a private browser window: it never settles on a page. Find the redirect rules that send it around in a circle (your host\'s redirect settings, the .htaccess file, or a redirect plugin) and delete or correct the one that sends visitors back.'],
+            'wordpress' => ['Deactivate redirect plugins one at a time (Plugins, Installed Plugins) and re-open the address after each to find the cause. A common cause is an http-to-https or www setting that fights another redirect: in Settings, General make sure both addresses use the same form (https, with or without www) your site really uses.'],
+        ], 'fix' => null],
+        'canonical_broken' => ['steps' => [
+            'generic' => ['The Detail column names the canonical address and the error it gives. Change the page\'s <link rel="canonical"> to a page that works, usually the page\'s own address.'],
+            'wordpress' => ['Edit the page and look for a Canonical URL field in the SEO plugin (see the plugin steps). Clear it to use the page\'s own address, or paste a working address. Click Update.'],
+            'rank_math' => ['Edit the page, Rank Math panel, Advanced tab, Canonical URL: clear it or paste a working address. Click Update.'],
+            'yoast' => ['Edit the page, Yoast SEO box, Advanced section, Canonical URL: clear it or paste a working address. Click Update.'],
+        ], 'fix' => null],
+        'canonical_redirects' => ['steps' => [
+            'generic' => ['Change the page\'s <link rel="canonical"> to the final address named in the Detail column, so it does not go through a redirect.'],
+            'wordpress' => ['Edit the page and set the SEO plugin\'s Canonical URL field to the final address (or clear it to use the page\'s own address). Click Update.'],
+            'rank_math' => ['Edit the page, Rank Math panel, Advanced tab, Canonical URL: paste the final address, then click Update.'],
+            'yoast' => ['Edit the page, Yoast SEO box, Advanced section, Canonical URL: paste the final address, then click Update.'],
+        ], 'fix' => null],
+        'canonical_noindex' => ['steps' => [
+            'generic' => ['The canonical page named in the Detail column asks search engines not to list it, which contradicts the canonical. Either point this page\'s canonical at itself, or remove the noindex from the canonical page.'],
+            'wordpress' => ['Edit this page and clear the SEO plugin\'s Canonical URL field, or edit the target page and allow indexing (see the "noindex" finding for the steps). Click Update.'],
+            'rank_math' => ['Edit the target page, Rank Math panel, Advanced tab, Robots Meta: tick "Index". Or clear Canonical URL on this page. Click Update.'],
+            'yoast' => ['Edit the target page, Yoast SEO box, Advanced section, allow search engines to show it. Or clear Canonical URL on this page. Click Update.'],
+        ], 'fix' => null],
+        'hreflang_no_return' => ['steps' => [
+            'generic' => ['The Detail column names a translation that does not list this page back. Open that page and add a <link rel="alternate" hreflang="xx" href="..."> line for this page.', 'Every page of a language set must list all the others, and itself.'],
+            'wordpress' => ['In your multilingual plugin, make sure both pages are linked to each other as translations of the same page, and that its hreflang output is on (see the plugin\'s documentation). Then clear your caches.'],
+        ], 'fix' => null],
+        'sitemap_missing' => ['steps' => [
+            'generic' => ['Create an XML sitemap listing your pages (your site builder or SEO tool usually has a switch for it), publish it at /sitemap.xml, and add a line "Sitemap: https://yoursite.com/sitemap.xml" to robots.txt.'],
+            'wordpress' => ['WordPress creates /wp-sitemap.xml by itself. If it is missing, a plugin or the setting "Discourage search engines from indexing this site" (Settings, Reading) turned it off: untick that setting and click Save Changes, then check /wp-sitemap.xml in your browser.', 'If it is still missing, deactivate plugins one at a time to find the one that removes it, or install an SEO plugin that makes a sitemap.'],
+            'rank_math' => ['Go to Rank Math, Sitemap Settings and turn the sitemap on. Click Save Changes, then open /sitemap_index.xml in your browser to check.'],
+            'yoast' => ['Go to Yoast SEO, Settings, Site features and turn on XML sitemaps. Click Save changes, then open /sitemap_index.xml in your browser to check.'],
+        ], 'fix' => null],
+        'sitemap_error' => ['steps' => [
+            'generic' => ['Open the address named in the Page column. If the page is gone, remove it from the sitemap (or restore it). If your sitemap is made automatically, unpublish or delete the page so it drops out.'],
+            'wordpress' => ['Edit or trash the page in Pages (or Posts); the sitemap updates by itself. If a plugin builds the sitemap, clear its cache afterwards.'],
+        ], 'fix' => null],
+        'sitemap_redirects' => ['steps' => [
+            'generic' => ['Replace the address in the sitemap with the final address named in the Detail column. A sitemap should list only addresses that load directly.'],
+            'wordpress' => ['Sitemaps made by WordPress or an SEO plugin list each page\'s own address. If the page address changed, open Settings, Permalinks and click Save Changes, then clear the sitemap cache of your SEO plugin if it has one.'],
+        ], 'fix' => null],
+        'sitemap_noindex' => ['steps' => [
+            'generic' => ['Decide: if the page should appear in search, remove its noindex (see the "noindex" finding). If it should stay hidden, remove it from the sitemap.'],
+            'wordpress' => ['Edit the page and check its SEO plugin settings for a noindex option, then click Update. To keep it hidden, set the plugin to leave it out of the sitemap, or make the page a draft.'],
+            'rank_math' => ['Edit the page, Rank Math panel, Advanced tab, Robots Meta: either tick "Index", or leave "No Index" and Rank Math leaves the page out of the sitemap by itself. Click Update.'],
+            'yoast' => ['Edit the page, Yoast SEO box, Advanced section: either allow the page in search results, or leave it hidden and Yoast leaves it out of the sitemap by itself. Click Update.'],
+        ], 'fix' => null],
+        'sitemap_blocked' => ['steps' => [
+            'generic' => ['Open robots.txt (yoursite.com/robots.txt) and find the Disallow line that covers the page named in the Page column. Remove or narrow that line, or remove the page from the sitemap if it should stay private.'],
+            'wordpress' => ['If you do not edit robots.txt by hand, an SEO plugin or the setting Settings, Reading, "Discourage search engines" may be responsible. Check both; your SEO plugin has a robots.txt editor in its tools or settings.'],
+        ], 'fix' => null],
+        'indexable_not_in_sitemap' => ['steps' => [
+            'generic' => ['Add the page to the sitemap, or check why your sitemap tool leaves it out (often a setting that excludes a type of page or a single page).'],
+            'wordpress' => ['Check that the page is published (not a draft). If a plugin builds your sitemap, look in its sitemap settings for a content type or page that is excluded, then clear its cache.'],
+            'rank_math' => ['Go to Rank Math, Sitemap Settings and check that this content type is included, and that the page has no "Exclude from sitemap" setting on in its Advanced tab.'],
+            'yoast' => ['Go to Yoast SEO, Settings, and check that this content type is shown in search results (which also puts it in the sitemap), then check the page\'s own Advanced settings.'],
+        ], 'fix' => null],
+        'robots_blocks_all' => ['steps' => [
+            'generic' => ['Open yoursite.com/robots.txt. If it has "User-agent: *" followed by "Disallow: /", delete that Disallow line (or change it to "Disallow:" with nothing after it). This usually happens when a development setting was left on.'],
+            'wordpress' => ['Go to Settings, Reading and untick "Discourage search engines from indexing this site", then click Save Changes. Also check your SEO plugin\'s robots.txt editor, and any file called robots.txt in the site\'s folder.'],
+        ], 'fix' => ['action' => 'plugin_search_visibility', 'label' => 'Allow search engines', 'needs' => 'site_fixes']],
+        'robots_missing_sitemap' => ['steps' => [
+            'generic' => ['Add a line "Sitemap: https://yoursite.com/sitemap.xml" (your real sitemap address) to the end of robots.txt.'],
+            'wordpress' => ['WordPress adds this line by itself unless a plugin or a real robots.txt file replaces it. Check your SEO plugin\'s robots.txt editor, or use the fix button if shown.'],
+        ], 'fix' => ['action' => 'plugin_robots_sitemap', 'label' => 'Add the sitemap to robots.txt', 'needs' => 'site_fixes']],
     ];
 
     /**

@@ -146,11 +146,11 @@ final class SeoAnalyzer
             'viewport' => ['has_viewport' => $viewport !== null, 'viewport_content' => $viewport ? $viewport->getAttribute('content') : ''],
             'security' => ['uses_https' => str_starts_with($final, 'https://')],
             'structured_data' => ['has_schema' => count($schemas) > 0, 'schema_count' => count($schemas), 'schemas' => array_slice($schemas, 0, 10)],
-            'links_canonical' => $canonicals,
+            'links_canonical' => array_slice($canonicals, 0, 50),
             'mixed' => $mixed,
             'social' => ['og:title' => ($meta['og:title'] ?? '') !== '', 'og:description' => ($meta['og:description'] ?? '') !== '', 'og:image' => ($meta['og:image'] ?? '') !== '', 'twitter:card' => ($meta['twitter:card'] ?? '') !== ''],
             'schema_errors' => $schemaErrors,
-            'hreflang' => $hreflang,
+            'hreflang' => array_slice($hreflang, 0, 50),
             'method' => 'heuristic',
         ];
     }

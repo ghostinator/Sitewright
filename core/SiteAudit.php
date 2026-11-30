@@ -47,6 +47,20 @@ final class SiteAudit
         'hreflang_no_self'      => ['medium', 'Hreflang set does not include this page', 'Every page in a language set must list itself as well as its alternates.'],
         'hreflang_no_x_default' => ['low',    'No x-default hreflang', 'Add an x-default entry for visitors whose language you do not cover.'],
         'nap_phone_varies'      => ['low',    'Several phone numbers across the site', 'Pick the main number in the setup guide; Sitewright then shows which pages use another one.'],
+        'redirect_chain'        => ['medium', 'Redirect goes through several steps', 'Point the first address straight at the final page so visitors and search engines make one hop, not several.'],
+        'redirect_loop'         => ['high',   'Redirect never ends', 'The address redirects in a circle or through too many steps. Fix the redirect rule so it ends at a real page.'],
+        'canonical_broken'      => ['high',   'Canonical points to a missing page', 'Point the canonical at a live page (usually this page\'s own address), or restore the page it names.'],
+        'canonical_redirects'   => ['medium', 'Canonical points to a redirecting address', 'Point the canonical at the final address, not at one that redirects.'],
+        'canonical_noindex'     => ['medium', 'Canonical points to a page excluded from search', 'A canonical must lead to an indexable page: change the canonical, or allow the target page to be indexed.'],
+        'hreflang_no_return'    => ['high',   'Translation does not link back', 'Every page listed in an hreflang set must list this page in return, or search engines ignore the set.'],
+        'sitemap_missing'       => ['medium', 'No XML sitemap found', 'Publish an XML sitemap (usually /sitemap.xml) and list it in robots.txt so search engines find all your pages.'],
+        'sitemap_error'         => ['high',   'Sitemap lists a broken address', 'Remove the address from the sitemap or make the page work again.'],
+        'sitemap_redirects'     => ['medium', 'Sitemap lists a redirecting address', 'List the final address in the sitemap, not one that redirects.'],
+        'sitemap_noindex'       => ['medium', 'Sitemap lists a page excluded from search', 'Either remove the page from the sitemap or allow it to be indexed. A sitemap should list only pages you want found.'],
+        'sitemap_blocked'       => ['high',   'Sitemap lists a page robots.txt blocks', 'Remove the page from the sitemap or change robots.txt so the page can be crawled.'],
+        'indexable_not_in_sitemap' => ['low', 'Indexable page missing from the sitemap', 'Add the page to the sitemap, or check why your sitemap tool leaves it out.'],
+        'robots_blocks_all'     => ['high',   'robots.txt blocks the whole site', 'Remove the rule "Disallow: /" so search engines may crawl the site.'],
+        'robots_missing_sitemap' => ['low',   'robots.txt does not name the sitemap', 'Add a line "Sitemap: https://yoursite.com/sitemap.xml" to robots.txt.'],
     ];
     private const SEVERITY_ORDER = ['high' => 0, 'medium' => 1, 'low' => 2];
     private const MAX_ISSUES = 5000;
@@ -136,11 +150,23 @@ final class SiteAudit
         if ($project > 0) {
             foreach ($db->fetchAll('SELECT path FROM `' . $db->t('site_pages') . '` WHERE site_id = :p ORDER BY path LIMIT 2000', ['p' => $project]) as $pg) { $seeds[] = rtrim($base, '/') . $pg['path']; }
         }
+        // robots.txt and the sitemap are read once, before the crawl: the sitemap addresses are crawled too, and a failure here only omits their findings
+        $robots = ['rules' => Robots::EMPTY, 'status' => 0]; $sitemap = ['urls' => [], 'files' => [], 'error' => null, 'skip' => true];
+        $origin = Url::origin(Url::normalize($base) ?? $base); $sitemapMax = (int)Config::get('audit.sitemap_urls_max');
+        if ($origin !== null) {
+            $pre = min($deadline, microtime(true) + 90);
+            try {
+                $client = SafeHttpClient::default();
+                $robots = Robots::fetch($client, $origin, $pre);
+                if ($sitemapMax > 0) { $sitemap = SitemapReader::read($client, $origin, $robots['rules']['sitemaps'], $pre, $sitemapMax); }
+            } catch (\Throwable $e) { Logger::error('audit_prefetch_failed', ['audit' => $id, 'error' => $e->getMessage()]); $sitemap = ['urls' => [], 'files' => [], 'error' => null, 'skip' => true]; }
+        }
+        foreach ($sitemap['urls'] as $su) { $seeds[] = $su; }
         $out = Crawler::run($base, $max, $deadline, [
             'seeds' => $seeds,
             'on_tick' => static function () use (&$lastTouch): void { if (time() - $lastTouch >= 5) { $lastTouch = time(); Jobs::touch(); } },
             'on_fetch' => static function (string $url, ?array $res, ?string $err) use (&$fetches): void {
-                $fetches[$url] = ['status' => $res['status'] ?? 0, 'final' => $res['final_url'] ?? null, 'redirected' => !empty($res['redirects'])];
+                $fetches[$url] = ['status' => $res['status'] ?? 0, 'final' => $res['final_url'] ?? null, 'redirected' => !empty($res['redirects']), 'hops' => $res['redirects'] ?? [], 'loop' => $err === 'Too many redirects'];
             },
             'on_links' => static function (string $url, array $internal, array $ext) use (&$linksFrom, &$external): void {
                 $linksFrom[$url] = $internal;
@@ -151,7 +177,8 @@ final class SiteAudit
                 $score = SeoAnalyzer::calculateScore($r);
                 $title = $r['basic']['title']; $desc = $r['meta']['description'];
                 $pages[$url] = ['title' => $title, 'title_len' => $r['basic']['title_length'], 'desc' => $desc, 'desc_len' => $r['meta']['description_length'], 'h1' => $r['headings']['h1_count'],
-                    'words' => $r['basic']['word_count'], 'noindex' => $r['basic']['noindex'], 'score' => $score, 'load_ms' => (int)round($r['performance']['load_time'] * 1000)];
+                    'words' => $r['basic']['word_count'], 'noindex' => $r['basic']['noindex'], 'score' => $score, 'load_ms' => (int)round($r['performance']['load_time'] * 1000),
+                    'canon' => ($r['links_canonical'][0] ?? '') === '' ? '' : (Url::normalize((string)Url::resolve($url, $r['links_canonical'][0])) ?? ''), 'hl' => array_column($r['hreflang'], 'href')];
                 $add = static function (string $code, string $detail = '') use (&$issues, $url): void { $issues[] = [$code, $url, $detail]; };
                 if (!$r['security']['uses_https']) { $add('no_https'); }
                 if ($title === '') { $add('missing_title'); } elseif (!$r['basic']['title_optimal']) { $add('title_length', $r['basic']['title_length'] . ' characters'); }
@@ -163,11 +190,15 @@ final class SiteAudit
                 if ($r['performance']['load_time'] > $slow) { $add('slow_page', $r['performance']['load_time'] . ' s'); }
                 if (!$r['viewport']['has_viewport']) { $add('missing_viewport'); }
                 if ($r['basic']['canonical'] === '') { $add('missing_canonical'); }
-                foreach (AuditChecks::page($r, $res, $dom) as [$c, $d]) { $add($c, $d); }
+                try { foreach (AuditChecks::page($r, $res, $dom) as [$c, $d]) { $add($c, $d); } }
+                catch (\Throwable $e) { Logger::error('audit_check_failed', ['url' => $url, 'error' => $e->getMessage()]); }   // a bug in a check must never abort an audit
                 $n = Nap::extract($dom); if ($n['phones'] || $n['addresses']) { $nap[$url] = $n; }
             },
         ]);
-        if ($pages === []) { return ['error' => $out['error'] ?? 'No page of the site could be read.']; }
+        if ($pages === []) {
+            $blocked = array_filter(AuditChecks::crossPage([], [], ['urls' => [], 'files' => [], 'error' => null, 'skip' => true], $robots, $base), static fn (array $i): bool => $i[0] === 'robots_blocks_all');
+            return ['error' => $blocked ? 'robots.txt blocks the whole site ("Disallow: /"), so no page could be read.' : ($out['error'] ?? 'No page of the site could be read.')];
+        }
 
         // ---- cross-page checks
         foreach (['title' => 'duplicate_title', 'desc' => 'duplicate_description'] as $field => $code) {
@@ -184,7 +215,7 @@ final class SiteAudit
                 if (microtime(true) > $retryDeadline) { break; }
                 usleep(max($delay, 500000)); Jobs::touch();
                 try { $res = $client->get($u, ['max_bytes' => (int)Config::get('fetch.max_html_bytes'), 'timeout' => 25, 'deadline' => $retryDeadline]); } catch (FetchException) { continue; }
-                $fetches[$u] = ['status' => $res['status'], 'final' => $res['final_url'], 'redirected' => !empty($res['redirects'])];
+                $fetches[$u] = ['status' => $res['status'], 'final' => $res['final_url'], 'redirected' => !empty($res['redirects']), 'hops' => $res['redirects'], 'loop' => false];
             }
         }
         $finalOf = [];
@@ -203,6 +234,18 @@ final class SiteAudit
         if ($seeds !== []) {
             foreach ($pages as $url => $f) { if (empty($inbound[$url]) && $url !== $startFinal && $url !== Url::normalize($base)) { $issues[] = ['orphan_page', $url, 'Published (in your sitemap or the site\'s page list), but no page links to it']; } }
         }
+        // canonical targets the crawl never reached (nothing links to them) are asked once so a canonical pointing at a missing page is still found
+        $client = SafeHttpClient::default(); $canDeadline = microtime(true) + min(60, $budget); $asked = 0;
+        foreach ($pages as $pu => $f) {
+            $c = $f['canon'];
+            if ($c === '' || isset($fetches[$c]) || isset($pages[$c]) || Url::origin($c) !== Url::origin($pu) || $asked >= 25 || microtime(true) > $canDeadline) { continue; }
+            $asked++; usleep((int)Config::get('limits.crawl_delay_ms') * 1000); Jobs::touch();
+            try { $res = $client->get($c, ['max_bytes' => 32768, 'timeout' => 10, 'deadline' => $canDeadline]); }
+            catch (FetchException) { continue; }
+            $fetches[$c] = ['status' => $res['status'], 'final' => $res['final_url'], 'redirected' => !empty($res['redirects']), 'hops' => $res['redirects'], 'loop' => false];
+        }
+        try { foreach (AuditChecks::crossPage($pages, $fetches, $sitemap, $robots, $base) as $i) { $issues[] = $i; } }
+        catch (\Throwable $e) { Logger::error('audit_crosspage_failed', ['audit' => $id, 'error' => $e->getMessage()]); }
         $cap = (int)Config::get('audit.external_links_max');
         if ($cap > 0 && $external !== []) {
             $client = SafeHttpClient::default(); $delay = (int)Config::get('limits.crawl_delay_ms') * 1000; $extDeadline = microtime(true) + min(180, $budget);
