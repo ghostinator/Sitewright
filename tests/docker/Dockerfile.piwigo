@@ -1,0 +1,7 @@
+# A real Piwigo for the plugin's end-to-end run (tests/docker/piwigo-e2e.sh). The source tree of a release tag is what Piwigo ships.
+FROM php:8.3-apache
+ARG PIWIGO=16.5.0
+RUN apt-get update && apt-get install -y --no-install-recommends libpng-dev libjpeg-dev libfreetype6-dev libzip-dev curl ca-certificates \
+ && docker-php-ext-configure gd --with-jpeg --with-freetype && docker-php-ext-install -j2 gd mysqli exif zip && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL "https://github.com/Piwigo/Piwigo/archive/refs/tags/${PIWIGO}.tar.gz" | tar xz -C /var/www/html --strip-components=1 \
+ && mkdir -p _data galleries upload local/config plugins && chown -R www-data:www-data /var/www/html

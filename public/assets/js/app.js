@@ -325,6 +325,35 @@
      * A site's Piwigo gallery connection. d = {connected, state, error, fetched_at, data} from /sites/{id}/piwigo; data = {version, need_update, extensions_need_update,
      * plugins:[{name,version,state}], counts:{}, first_date}. The key is never shown; the form only ever sends it.
      */
+    const PLUGIN_COUNTS = [['photos', 'Photos'], ['photos_public', 'Public photos'], ['photos_private', 'Not public'], ['albums', 'Albums'], ['photos_without_comment', 'Photos without a description']];
+    const PLUGIN_CONSENTS = { read: 'read 404s and counts', sitemap: 'publish the image sitemap', seo_tags: 'add Open Graph and structured data' };
+    /** The Sitewright plugin installed in a gallery: pairing, what it reports, and which switches the gallery's administrator turned on (Sitewright never turns them on). p = PiwigoPlugin::status. */
+    function piwigoPluginNodes(site, p) {
+        const nodes = [el('h5', { text: 'Sitewright plugin for Piwigo' })];
+        if (!p.paired) nodes.push(muted('Optional. Install the Sitewright plugin in the gallery (Piwigo, Administration, Plugins) to let Sitewright see which pages visitors do not find, publish an image sitemap and add sharing tags and structured data. Everything is off until the gallery administrator turns it on in the plugin settings. In Piwigo, press Generate secret on that page and paste the secret here.'));
+        else {
+            if (p.last_status === 'error' && p.last_error) nodes.push(el('div', { class: 'alert alert-error', text: p.last_error }));
+            nodes.push(el('p', {}, el('strong', { text: 'Plugin ' + (p.version || 'not read yet') }), ' ', el('span', { class: 'badge' + (p.last_status === 'ok' ? ' badge-ok' : p.last_status === 'error' ? ' badge-bad' : ''), text: p.last_status === 'ok' ? 'Working' : p.last_status === 'error' ? 'Problem' : 'Waiting' }),
+                p.fetched_at ? el('small', { class: 'text-muted', text: ' checked ' + p.fetched_at + ' UTC' }) : null));
+            nodes.push(el('p', {}, ...Object.keys(PLUGIN_CONSENTS).flatMap((k, n) => [n ? ' ' : null, el('span', { class: 'badge' + (p.features && p.features[k] ? ' badge-ok' : ''), text: k + ': ' + (p.features && p.features[k] ? 'on' : 'off'), attrs: { title: PLUGIN_CONSENTS[k] } })])));
+            nodes.push(muted('These switches are turned on in Piwigo (Administration, Plugins, Sitewright), never from here.'));
+            if (p.inventory) {
+                const rows = PLUGIN_COUNTS.filter(([k]) => p.inventory[k] !== undefined).map(([k, l]) => el('tr', {}, el('th', { text: l, attrs: { scope: 'row' } }), el('td', { text: fmtInt(p.inventory[k]) })));
+                if (rows.length) nodes.push(el('div', { class: 'table-wrap' }, el('table', { class: 'data-table' }, el('tbody', {}, ...rows))));
+            }
+            if (p.sitemap_url && /^https?:\/\//i.test(p.sitemap_url)) nodes.push(el('p', {}, 'Sitemap: ', el('a', { text: p.sitemap_url, attrs: { href: p.sitemap_url, target: '_blank', rel: 'noopener noreferrer' } })));
+            nodes.push(el('p', {}, smallButton('Check the plugin now', 'piwigo-plugin-check', site.id, 'btn-primary'), ' ', smallButton('Unpair', 'piwigo-plugin-unpair', site.id)));
+        }
+        const form = el('form', { class: 'form', attrs: { id: 'piwigo-plugin-form', autocomplete: 'off' }, data: { id: site.id } },
+            el('div', { class: 'form-row' }, el('label', { text: 'Plugin secret (64 characters) ', attrs: { for: 'piwigo-plugin-secret' } }, el('input', { attrs: { id: 'piwigo-plugin-secret', type: 'password', required: 'required', maxlength: '80', autocomplete: 'new-password' } }))),
+            muted('Stored encrypted and never shown again. Saving replaces any secret stored before.'), el('button', { class: 'btn btn-primary', text: p.paired ? 'Replace the secret' : 'Pair', attrs: { type: 'submit' } }));
+        const det = el('details', {}, el('summary', { text: p.paired ? 'Change the secret' : 'Pair with the plugin' }), form);
+        if (!p.paired) det.setAttribute('open', 'open');
+        nodes.push(det);
+        return nodes;
+    }
+    function renderPiwigoPlugin(container, site, p) { setContent(container, ...piwigoPluginNodes(site, p)); addClose(container); }
+
     function renderPiwigo(container, site, d) {
         const nodes = [el('h4', { text: 'Piwigo gallery: ' + site.name })];
         if (!d.connected) nodes.push(muted('Connect the gallery\'s API (no plugin to install) and Sitewright reads, with GET requests only: the Piwigo version, whether Piwigo or an extension needs an update, the plugins, and photo, album, tag, user and comment counts. In Piwigo, as an administrator: Profile, API keys, create a key (Piwigo 14 or newer). Piwigo shows an ID and a secret; enter both here.'));
@@ -350,6 +379,7 @@
         if (!d.connected) det.setAttribute('open', 'open');
         if (d.connected) nodes.push(el('div', { class: 'list-area', attrs: { id: 'piwigo-photos' } }), el('div', { class: 'list-area', attrs: { id: 'piwigo-suggest' } }));
         nodes.push(det);
+        if (d.plugin) nodes.push(...piwigoPluginNodes(site, d.plugin));
         setContent(container, ...nodes); addClose(container);
     }
 
@@ -1328,7 +1358,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -1792,6 +1822,15 @@
             } catch (e) { showToast(e.message, 'error'); }
             loadPiwigo();
         },
+        'piwigo-plugin-form': async form => {
+            const box = document.getElementById('piwigo-panel'), id = form.dataset.id;
+            try {
+                await apiRequest('POST', '/sites/' + encodeURIComponent(id) + '/piwigo/plugin', { secret: form.querySelector('#piwigo-plugin-secret').value.trim() });
+                form.querySelector('#piwigo-plugin-secret').value = '';
+                await runJob('/sites/' + encodeURIComponent(id) + '/piwigo/plugin/check', {}, box, 'Asking the plugin'); showToast('Paired and checked');
+            } catch (e) { showToast(e.message, 'error'); }
+            loadPiwigo();
+        },
         'discourse-form': async form => {
             const box = document.getElementById('discourse-panel'), id = form.dataset.id;
             try {
@@ -2117,6 +2156,12 @@
             try { await runJob('/sites/' + encodeURIComponent(t.dataset.id) + '/piwigo/check', {}, box, 'Reading the gallery'); showToast('Gallery read'); } catch (e) { showToast(e.message, 'error'); }
             loadPiwigo();
         },
+        'piwigo-plugin-check': async t => {
+            const box = document.getElementById('piwigo-panel');
+            try { await runJob('/sites/' + encodeURIComponent(t.dataset.id) + '/piwigo/plugin/check', {}, box, 'Asking the plugin'); showToast('Plugin checked'); } catch (e) { showToast(e.message, 'error'); }
+            loadPiwigo();
+        },
+        'piwigo-plugin-unpair': async t => { if (!confirm('Unpair the plugin? The stored secret is deleted; the plugin stays installed in the gallery.')) return; await apiRequest('DELETE', '/sites/' + encodeURIComponent(t.dataset.id) + '/piwigo/plugin'); showToast('Unpaired'); loadPiwigo(); },
         'piwigo-disconnect': async t => { if (!confirm('Disconnect the gallery? The stored key and everything read from it are deleted.')) return; await apiRequest('DELETE', '/sites/' + encodeURIComponent(t.dataset.id) + '/piwigo'); showToast('Disconnected'); loadPiwigo(); },
         'discourse-open': t => { discourseSiteId = t.dataset.id; loadDiscourse().then(() => { const b = document.getElementById('discourse-panel'); if (b && b.scrollIntoView) b.scrollIntoView({ block: 'nearest' }); }); },
         'discourse-check': async t => {

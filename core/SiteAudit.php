@@ -186,7 +186,7 @@ final class SiteAudit
             try {
                 $client = SafeHttpClient::default();
                 $robots = Robots::fetch($client, $origin, $pre);
-                if ($sitemapMax > 0) { $sitemap = SitemapReader::read($client, $origin, $robots['rules']['sitemaps'], $pre, $sitemapMax); }
+                if ($sitemapMax > 0) { $sitemap = SitemapReader::read($client, $origin, array_merge($robots['rules']['sitemaps'], PiwigoPlugin::sitemapsFor($project)), $pre, $sitemapMax); }   // a Piwigo gallery's plugin publishes a sitemap robots.txt does not list
             } catch (\Throwable $e) { Logger::error('audit_prefetch_failed', ['audit' => $id, 'error' => $e->getMessage()]); $sitemap = ['urls' => [], 'files' => [], 'error' => null, 'skip' => true]; }
         }
         if (in_array($robots['status'], [200, 404, 410], true)) { $checks[] = 'robots'; }   // a 5xx or no answer says nothing about the rules

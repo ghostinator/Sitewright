@@ -1,0 +1,104 @@
+<?php
+use Sitewright\Core\{Config, Crypto, JobFailedException, JobRetryException, PiwigoPlugin, ResponseException};
+
+// Sitewright's side of the Piwigo plugin: pairing (its own table, not the WordPress secret), the signed call, what a sync keeps. The plugin itself is faked here.
+if (!dbAvailable()) { test('database available', fn () => ok(false, 'MariaDB not reachable')); return; }
+$db = freshDb(); Config::set('app_key', Crypto::generateKey()); Config::set('limits.crawl_delay_ms', 0);
+$G = 'https://gallery.example'; $SECRET = str_repeat('0123456789abcdef', 4);
+$url = fn (string $route, string $q = '') => "$G/plugins/sitewright/api.php?route=" . rawurlencode('/sitewright/v1' . $route) . $q;
+$json = fn (array $d, int $s = 200) => [$s, ['Content-Type' => 'application/json'], json_encode($d)];
+$status = fn (array $o = []) => $json($o + ['plugin_version' => '1.0.0', 'features' => ['read' => false, 'sitemap' => false, 'seo_tags' => false], 'sitemap_url' => null, 'piwigo_version' => '16.5.0', 'time' => time()]);
+$reset = function () use ($db, $SECRET) {
+    foreach (['sites', 'site_piwigo_plugin', '404_monitor', 'jobs', 'rate_limits', 'alert_log'] as $t) { $db->query("TRUNCATE sw_$t"); }
+    $id = (int)$db->insert('sites', ['name' => 'Gallery', 'base_url' => 'https://gallery.example', 'secret_enc' => '', 'sync_enabled' => 0]);
+    PiwigoPlugin::pair($id, $SECRET); return $id;
+};
+
+test('pair: the secret is kept encrypted, status never shows it, a secret that is not 64 hex characters is refused, unpair removes everything', function () use ($db, $SECRET, $reset) {
+    $id = $reset(); $s = PiwigoPlugin::status($id);
+    eq([$s['paired'], $s['version'], $s['features']], [true, null, ['read' => false, 'sitemap' => false, 'seo_tags' => false]]); ok(!str_contains(json_encode($s), $SECRET));
+    $raw = (string)$db->fetchOne('SELECT secret_enc FROM sw_site_piwigo_plugin WHERE site_id = :s', ['s' => $id])['secret_enc']; ok(!str_contains($raw, $SECRET)); eq(Crypto::decrypt($raw, 'piwigo_plugin:' . $id), $SECRET);
+    foreach ([substr($SECRET, 1), $SECRET . 'a', str_repeat('g', 64), ''] as $bad) { throws(ResponseException::class, fn () => PiwigoPlugin::pair($id, $bad)); }
+    PiwigoPlugin::unpair($id); eq(PiwigoPlugin::status($id)['paired'], false); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_site_piwigo_plugin')['n'], 0);
+});
+test('sync: signs the request the way the plugin checks it, keeps version and only boolean consents, only a sitemap address on the gallery itself', function () use ($G, $SECRET, $url, $status, $reset) {
+    $id = $reset(); $seen = null;
+    fakeWeb([$url('/status') => function ($r) use (&$seen, $status, $G) { $seen = $r; return $status(['features' => ['read' => false, 'sitemap' => true, 'seo_tags' => 'yes', 'other' => true], 'sitemap_url' => "$G/plugins/sitewright/sitemap.php"]); }]);
+    PiwigoPlugin::handleJob(['site_id' => $id]); $s = PiwigoPlugin::status($id);
+    eq([$s['version'], $s['features'], $s['sitemap_url'], $s['last_status']], ['1.0.0', ['read' => false, 'sitemap' => true, 'seo_tags' => false], "$G/plugins/sitewright/sitemap.php", 'ok']);
+    $h = implode(' ', $seen['headers']); ok(preg_match('/X-Sitewright-Signature: t=(\d+),n=([a-f0-9]{24}),s=([a-f0-9]{64})/', $h, $m) === 1, $h);
+    eq($m[3], \Sitewright\Core\SiteSync::sign($SECRET, 'GET', '/sitewright/v1/status', (int)$m[1], $m[2], ''), 'the signature covers method, route, time, nonce and body'); ok(!str_contains($seen['url'], $SECRET));
+    fakeWeb([$url('/status') => $status(['sitemap_url' => 'https://evil.example/sitemap.xml'])]); PiwigoPlugin::handleJob(['site_id' => $id]); eq(PiwigoPlugin::status($id)['sitemap_url'], null, 'another host is dropped');
+    fakeWeb([$url('/status') => $status(['sitemap_url' => 'http://gallery.example/plugins/sitewright/sitemap.php'])]); PiwigoPlugin::handleJob(['site_id' => $id]); eq(PiwigoPlugin::status($id)['sitemap_url'], null, 'http on an https site (a proxy hiding https) is dropped, not advertised');
+});
+test('sync: a plugin older than 1.0.0 is told to update and nothing else is asked; a refused secret and a missing plugin each say what to check', function () use ($url, $status, $json, $reset) {
+    $id = $reset(); fakeWeb([$url('/status') => $status(['plugin_version' => '0.9.0'])]); PiwigoPlugin::handleJob(['site_id' => $id]);
+    $s = PiwigoPlugin::status($id); eq($s['last_status'], 'error'); ok(str_contains((string)$s['last_error'], '1.0.0'), (string)$s['last_error']); eq(count($GLOBALS['__calls']), 1);
+    fakeWeb([$url('/status') => $json(['message' => 'Bad signature'], 401)]); $e = throws(JobFailedException::class, fn () => PiwigoPlugin::handleJob(['site_id' => $id])); ok(str_contains($e->getMessage(), 'secret'), $e->getMessage());
+    fakeWeb([]); $e = throws(JobFailedException::class, fn () => PiwigoPlugin::handleJob(['site_id' => $id])); ok(str_contains($e->getMessage(), 'install'), $e->getMessage());
+    fakeWeb([$url('/status') => [503, [], 'busy']]); throws(JobRetryException::class, fn () => PiwigoPlugin::handleJob(['site_id' => $id]));
+});
+test('sync with read on: 404s go to the 404 monitor for this site (ignored paths skipped), the cursor moves, the inventory is kept as clamped numbers; with read off neither is asked', function () use ($db, $url, $status, $json, $reset) {
+    $id = $reset(); Config::set('monitor.ignore_patterns', ['/favicon.ico']);
+    fakeWeb([$url('/status') => $status(['features' => ['read' => true, 'sitemap' => false, 'seo_tags' => false]]),
+        $url('/404s', '&since_seq=0&limit=500') => $json(['items' => [['seq' => 4, 'uri' => '/picture.php?/9/gone', 'referer' => 'https://x.example/a', 'hits' => 3, 'last_seen' => '2026-11-30 10:00:00'], ['seq' => 5, 'uri' => 'no-slash', 'hits' => 1], ['seq' => 6, 'uri' => '/favicon.ico', 'hits' => 1]], 'max_seq' => 6]),
+        $url('/inventory') => $json(['albums' => 5, 'photos' => 4000, 'photos_public' => 3900, 'photos_private' => 100, 'photos_without_comment' => 99999999999, 'junk' => 1])]);
+    PiwigoPlugin::handleJob(['site_id' => $id]); $s = PiwigoPlugin::status($id);
+    $rows = $db->fetchAll('SELECT project_id, uri, hits FROM sw_404_monitor'); eq(array_map(fn ($r) => [(int)$r['project_id'], $r['uri'], (int)$r['hits']], $rows), [[$id, '/picture.php?/9/gone', 3]]);
+    eq($s['inventory']['photos_public'], 3900); eq($s['inventory']['photos_without_comment'], 2000000000); ok(!isset($s['inventory']['junk']));
+    eq((int)$db->fetchOne('SELECT cursor_seq FROM sw_site_piwigo_plugin WHERE site_id = :s', ['s' => $id])['cursor_seq'], 6);
+    fakeWeb([$url('/status') => $status()]); PiwigoPlugin::handleJob(['site_id' => $id]); eq(count($GLOBALS['__calls']), 1, 'read off: only the status call');
+});
+test('sync: a 403 sitewright_consent on an optional route is not an error; scheduleDue queues one job for a paired site that is due and not twice', function () use ($db, $url, $status, $json, $reset) {
+    $id = $reset();
+    fakeWeb([$url('/status') => $status(['features' => ['read' => true, 'sitemap' => false, 'seo_tags' => false]]), $url('/404s', '&since_seq=0&limit=500') => $json(['code' => 'sitewright_consent', 'message' => 'off'], 403), $url('/inventory') => $json(['code' => 'sitewright_consent', 'message' => 'off'], 403)]);
+    PiwigoPlugin::handleJob(['site_id' => $id]); eq(PiwigoPlugin::status($id)['last_status'], 'ok');
+    $db->query('UPDATE sw_site_piwigo_plugin SET fetched_at = NULL'); eq(PiwigoPlugin::scheduleDue(), 1); eq(PiwigoPlugin::scheduleDue(), 0);
+    $db->query('TRUNCATE sw_jobs'); $db->query('UPDATE sw_site_piwigo_plugin SET fetched_at = UTC_TIMESTAMP()'); eq(PiwigoPlugin::scheduleDue(), 0, 'just checked: not due');
+});
+
+use Sitewright\Core\{PiwigoController, Remedies};
+test('plugin routes are administrators only; pairing answers 202 with a job and never returns the secret; a short secret is 400; check without pairing is 409; unpair removes it', function () use ($db, $SECRET, $reset) {
+    $routes = require __DIR__ . '/../../config/routes.php'; $want = ['POST /api/sites/{id}/piwigo/plugin', 'DELETE /api/sites/{id}/piwigo/plugin', 'POST /api/sites/{id}/piwigo/plugin/check'];
+    foreach ($want as $w) { [$m, $p] = explode(' ', $w); $hit = array_values(array_filter($routes, fn ($r) => $r[0] === $m && $r[1] === $p)); eq(count($hit), 1, $w); eq($hit[0][3]['role'] ?? null, 'admin', $w); }
+    $id = $reset(); PiwigoPlugin::unpair($id); $c = PiwigoController::class;
+    eq(call($c, 'pluginCheck', [], ['id' => (string)$id])['status'], 409);
+    eq(call($c, 'pluginPair', ['method' => 'POST', 'body' => ['secret' => substr($SECRET, 1)]], ['id' => (string)$id])['status'], 400);
+    $r = call($c, 'pluginPair', ['method' => 'POST', 'body' => ['secret' => " $SECRET\n"]], ['id' => (string)$id]); eq($r['status'], 202); ok($r['json']['data']['job_id'] > 0); ok(!str_contains(json_encode($r), $SECRET));
+    $s = call($c, 'show', [], ['id' => (string)$id]); eq($s['json']['data']['plugin']['paired'], true); ok(!str_contains(json_encode($s), $SECRET));
+    eq(call($c, 'pluginCheck', [], ['id' => (string)$id])['json']['data']['job_id'], $r['json']['data']['job_id'], 'not queued twice');
+    eq(call($c, 'pluginUnpair', ['method' => 'DELETE'], ['id' => (string)$id])['status'], 200); eq(PiwigoPlugin::status($id)['paired'], false);
+});
+test('fix steps: on a Piwigo site the three findings name the plugin and the consent to tick; other platforms keep their steps; there is no fix button for Piwigo', function () {
+    foreach (['social_tags_missing' => 'seo_tags', 'sitemap_missing' => 'sitemap', 'robots_missing_sitemap' => 'sitemap'] as $code => $consent) {
+        $r = Remedies::for($code, ['platform' => 'Piwigo']); ok(count($r['steps']) >= 2, $code); ok(str_contains(implode(' ', $r['steps']), $consent), $code . ' names ' . $consent); eq($r['fix'], null, $code . ': no WordPress fix on Piwigo');
+        ok(Remedies::for($code, ['platform' => 'WordPress'])['steps'] !== $r['steps'], $code . ': WordPress unchanged');
+        eq(Remedies::for($code, [])['steps'], Remedies::for($code, ['platform' => 'Drupal'])['steps'], $code . ': unknown platforms stay generic');
+    }
+});
+
+test('deleting a site removes its plugin pairing; a pairing whose site is gone is never scheduled; an unreachable or failing gallery is not asked again before the interval (no job flood)', function () use ($db, $url, $status, $reset) {
+    $id = $reset(); $del = resp(fn () => (new Sitewright\Core\SiteController())->delete(['id' => (string)$id]));
+    eq($del['status'], 200); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_site_piwigo_plugin')['n'], 0, 'the pairing goes with the site');
+    $id = $reset(); $db->query('DELETE FROM sw_sites'); $db->query('UPDATE sw_site_piwigo_plugin SET fetched_at = NULL'); eq(PiwigoPlugin::scheduleDue(), 0, 'orphan pairing: not scheduled');
+    $id = $reset(); $db->query('UPDATE sw_site_piwigo_plugin SET fetched_at = NULL'); fakeWeb([$url('/status') => [503, [], 'busy']]);
+    throws(JobRetryException::class, fn () => PiwigoPlugin::handleJob(['site_id' => $id])); $db->query('TRUNCATE sw_jobs');
+    eq(PiwigoPlugin::scheduleDue(), 0, 'a gallery that is down is not queued again every minute');
+    $db->query('DELETE FROM sw_site_piwigo_plugin'); eq(PiwigoPlugin::pair($id, str_repeat('ab', 32)), null);
+    throws(JobFailedException::class, fn () => PiwigoPlugin::handleJob(['site_id' => 99999])); eq(PiwigoPlugin::scheduleDue(), 1, 'unrelated: the real pairing is still due');
+});
+
+use Sitewright\Core\{Jobs, SiteAudit};
+test('the audit reads the sitemap the plugin publishes (when paired and its sitemap switch is on): no "no sitemap" finding, and the robots.txt line is still asked for', function () use ($db, $G, $url, $status, $reset) {
+    Config::set('pagespeed.enabled', false); Config::set('sites.rdap_enabled', false); Config::set('limits.crawl_delay_ms', 0);
+    $id = $reset(); $db->query('TRUNCATE sw_audits'); $db->query('TRUNCATE sw_audit_pages'); $db->query('TRUNCATE sw_audit_issues');
+    $page = fn (string $t) => html("<h1>$t</h1><p>" . str_repeat('word ', 80) . '</p>', "<title>$t of the gallery site</title><meta name=\"description\" content=\"A page about $t that is long enough to count as a description for search results here.\">");
+    $web = [$G . '/' => $page('Home'), $G . '/robots.txt' => [200, ['Content-Type' => 'text/plain'], "User-agent: *\nAllow: /\n"],
+        $G . '/plugins/sitewright/sitemap.php' => [200, ['Content-Type' => 'application/xml'], '<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>' . $G . '/</loc></url></urlset>']];
+    $run = function () use ($db, $id, $G, $web) { fakeWeb($web); SiteAudit::start($id, $G . '/', null); while (Jobs::runNext()) {} return json_decode((string)$db->fetchOne('SELECT summary FROM sw_audits ORDER BY id DESC LIMIT 1')['summary'], true); };
+    $before = $run(); ok(($before['by_code']['sitemap_missing'] ?? 0) === 1, 'without the plugin: no sitemap found ' . json_encode($before['by_code']));
+    $db->query('UPDATE sw_site_piwigo_plugin SET features = :f, sitemap_url = :u', ['f' => json_encode(['read' => false, 'sitemap' => true, 'seo_tags' => false]), 'u' => $G . '/plugins/sitewright/sitemap.php']); $db->query('TRUNCATE sw_audits');
+    $after = $run(); ok(!isset($after['by_code']['sitemap_missing']), 'with the plugin sitemap: found ' . json_encode($after['by_code'])); ok(($after['by_code']['robots_missing_sitemap'] ?? 0) === 1, 'robots.txt still has no Sitemap line: ' . json_encode($after['by_code']));
+    $db->query('UPDATE sw_site_piwigo_plugin SET features = :f', ['f' => json_encode(['read' => true, 'sitemap' => false, 'seo_tags' => false])]); $db->query('TRUNCATE sw_audits');
+    ok(($run()['by_code']['sitemap_missing'] ?? 0) === 1, 'sitemap switch off: not used');
+});
