@@ -47,6 +47,13 @@ final class PiwigoPlugin
             'sitemap_url' => $r['sitemap_url'], 'last_status' => $r['last_status'], 'last_error' => $r['last_error'], 'fetched_at' => $r['fetched_at']];
     }
 
+    /** The sitemap the plugin publishes, when the gallery is paired and its `sitemap` switch is on: the audit reads it besides what robots.txt lists. @return list<string> */
+    public static function sitemapsFor(int $siteId): array
+    {
+        $st = self::status($siteId);
+        return $st['paired'] && ($st['features']['sitemap'] ?? false) === true && is_string($st['sitemap_url']) ? [$st['sitemap_url']] : [];
+    }
+
     /** Job handler: payload {site_id}. */
     public static function handleJob(array $p): array
     {
@@ -54,6 +61,7 @@ final class PiwigoPlugin
         $site = $db->fetchOne('SELECT id, name, base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $id]);
         $row = $db->fetchOne('SELECT secret_enc, cursor_seq, last_status FROM `' . $db->t('site_piwigo_plugin') . '` WHERE site_id = :i', ['i' => $id]);
         if (!$site || !$row) { throw new JobFailedException('This site has no Sitewright plugin for Piwigo paired', 404); }
+        self::save($id, ['fetched_at' => gmdate('Y-m-d H:i:s')]);   // the time of this attempt: a gallery that is down or failing is asked again after the interval, not every minute
         try {
             $secret = Crypto::decrypt((string)$row['secret_enc'], 'piwigo_plugin:' . $id);
             $st = self::request($site, $secret, '/status', []);
@@ -144,7 +152,8 @@ final class PiwigoPlugin
     private static function ownUrl(mixed $v, string $base): ?string
     {
         if (!is_string($v) || mb_strlen($v) > 500 || preg_match('#^https?://#i', $v) !== 1) { return null; }
-        return strtolower((string)parse_url($v, PHP_URL_HOST)) === strtolower((string)parse_url($base, PHP_URL_HOST)) ? $v : null;
+        $same = static fn (string $part): bool => strtolower((string)parse_url($v, $part === 'host' ? PHP_URL_HOST : PHP_URL_SCHEME)) === strtolower((string)parse_url($base, $part === 'host' ? PHP_URL_HOST : PHP_URL_SCHEME));
+        return $same('host') && $same('scheme') ? $v : null;   // the scheme too: a gallery behind a proxy that hides https would print http addresses
     }
 
     private static function clean(mixed $v, int $max): string
@@ -162,7 +171,7 @@ final class PiwigoPlugin
     public static function scheduleDue(): int
     {
         $db = Database::getInstance(); $every = max(10, (int)Config::get('sites.piwigo_minutes')); $n = 0;
-        $due = $db->fetchAll('SELECT site_id FROM `' . $db->t('site_piwigo_plugin') . "` WHERE fetched_at IS NULL OR fetched_at < UTC_TIMESTAMP() - INTERVAL $every MINUTE");
+        $due = $db->fetchAll('SELECT p.site_id FROM `' . $db->t('site_piwigo_plugin') . '` p JOIN `' . $db->t('sites') . "` s ON s.id = p.site_id WHERE p.fetched_at IS NULL OR p.fetched_at < UTC_TIMESTAMP() - INTERVAL $every MINUTE");
         foreach ($due as $row) { if (self::openJob((int)$row['site_id']) === null) { Jobs::enqueue('piwigo_plugin_sync', ['site_id' => (int)$row['site_id']], null, 0, 1); $n++; } }
         return $n;
     }

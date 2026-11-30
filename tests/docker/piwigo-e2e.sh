@@ -10,6 +10,9 @@ docker rm -f sw-pwg sw-pwg-db >/dev/null 2>&1
 docker image inspect sw-piwigo:16.5.0 >/dev/null 2>&1 || docker build -q -f tests/docker/Dockerfile.piwigo -t sw-piwigo:16.5.0 tests/docker >/dev/null || exit 2
 docker run -d --name sw-pwg-db --network $NET -e MARIADB_ROOT_PASSWORD=r -e MARIADB_DATABASE=pwg -e MARIADB_USER=pwg -e MARIADB_PASSWORD=pwg mariadb:10.11 >/dev/null
 docker run -d --name sw-pwg --network $NET -v "$PWD/agent/piwigo/sitewright":/var/www/html/plugins/sitewright:ro -v "$PWD/tests/fixtures/piwigo-fakeog":/var/www/html/plugins/fakeog:ro sw-piwigo:16.5.0 >/dev/null
+# Piwigo 16 still runs on PHP 7.4 and the plugin needs 8: on 7.4 it must load without a fatal and do nothing
+got=$(docker run --rm -v "$PWD":/app -w /app php:7.4-cli php tests/e2e/piwigo-php74-stub.php 2>&1)
+[ "$got" = skipped ] && echo "PASS on PHP 7.4 the plugin loads, does nothing and does not break the page" || { echo "FAIL PHP 7.4: $got" | head -c 600; exit 1; }
 echo "waiting for the database and Piwigo... (files in $W)"
 for i in $(seq 1 60); do docker exec sw-pwg-db mariadb -h127.0.0.1 -upwg -ppwg -e 'select 1' pwg >/dev/null 2>&1 && break; sleep 1; done
 C() { docker run --rm --user root --network $NET -v "$W":/w curlimages/curl -s "$@"; }

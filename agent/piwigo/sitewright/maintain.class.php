@@ -6,6 +6,7 @@ class sitewright_maintain extends PluginMaintain
 {
     public function install($plugin_version, &$errors = array())
     {
+        if (PHP_VERSION_ID < 80000) { $errors[] = 'The Sitewright plugin needs PHP 8.0 or newer; this gallery runs PHP ' . PHP_VERSION . '. Ask your host to move the gallery to PHP 8.'; return; }
         $p = $GLOBALS['prefixeTable'];
         pwg_query('CREATE TABLE IF NOT EXISTS `' . $p . 'sitewright_nonce` (`k` CHAR(40) NOT NULL, `expires` INT UNSIGNED NOT NULL, PRIMARY KEY (`k`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
         pwg_query('CREATE TABLE IF NOT EXISTS `' . $p . 'sitewright_404` (
