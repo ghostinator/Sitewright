@@ -210,3 +210,9 @@ test('the 5000-issue cap drops low findings first and keeps the order within a s
     ok($cut); eq(['/b', '/d', '/f', '/c'], array_column($kept, 1));
     eq([$i, false], SiteAudit::capIssues($i, 10));
 });
+test('comparison: robots.txt answering 5xx means the robots phase did not run; 200 and 404 mean it did', function () use ($seq, $pg) {
+    Config::set('pagespeed.enabled', false);
+    $web = fn ($robots) => ['https://c.example/' => $pg('Home'), 'https://c.example/robots.txt' => $robots];
+    [$a, $b, $c] = $seq($web([503, [], 'busy']), $web([404, [], 'x']), $web([200, ['Content-Type' => 'text/plain'], "User-agent: *\nAllow: /\n"]));
+    ok(!in_array('robots', $a['checks'], true)); ok(in_array('robots', $b['checks'], true)); ok(in_array('robots', $c['checks'], true));
+});

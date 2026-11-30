@@ -23,7 +23,7 @@ final class ExportController
                 $db->fetchAll('SELECT url, title, score, word_count, load_ms, inbound, noindex FROM `' . $db->t('audit_pages') . '` WHERE audit_id = :a ORDER BY score IS NULL, score, url LIMIT 100000', ['a' => $id]));
             $this->send('audit-pages', ['Page', 'Title', 'Score', 'Words', 'Fetch time (ms)', 'Linked from', 'Noindex'], $rows);
         }
-        $rows = array_map(static fn (array $r): array => [ucfirst($r['severity']), SiteAudit::CATALOG[$r['code']][1] ?? $r['code'], $r['url'], $r['detail'], implode(' ', Remedies::CATALOG[$r['code']]['steps']['generic'] ?? [])],
+        $rows = array_map(static fn (array $r): array => [ucfirst($r['severity']), SiteAudit::CATALOG[$r['code']][1] ?? $r['code'], $r['url'], $r['detail'], implode(' ', Remedies::for($r['code'], [])['steps'])],
             $db->fetchAll('SELECT code, severity, url, detail FROM `' . $db->t('audit_issues') . "` WHERE audit_id = :a ORDER BY FIELD(severity, 'high', 'medium', 'low'), code, url LIMIT 100000", ['a' => $id]));
         $this->send('audit-issues', ['Priority', 'Problem', 'Page', 'Detail', 'How to fix'], $rows);
     }

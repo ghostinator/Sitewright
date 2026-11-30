@@ -101,14 +101,18 @@ final class AuditFix
             $cand[$path] = [$src, $dst, (string)$row['code']];
             $active[$norm($path)] = true;   // a second finding in this same press that points back at this page must not make a circle
         }
-        $remaining = max(0, count($cand) - self::BATCH);
-        $rules = [];
+        // check in order until a full batch of rules or the time is used up; what was not checked is left for the next press
+        // ponytail: findings that fail the check every time are checked again first on each press; mark them in the audit if that ever crowds out the rest
+        $rules = []; $checked = 0;
         $client = SafeHttpClient::default(); $deadline = microtime(true) + 20;
-        foreach (array_slice($cand, 0, self::BATCH, true) as $path => [$src, $dst, $code]) {
+        foreach ($cand as $path => [$src, $dst, $code]) {
+            if (count($rules) >= self::BATCH || microtime(true) > $deadline - 1) { break; }
+            $checked++;
             $live = self::stillTrue($client, $src, Url::resolve((string)$site['base_url'], $dst) ?? $dst, $code, $deadline);
             if ($live !== null) { $why[$live]++; continue; }
             $rules[(string)$path] = $dst;
         }
+        $remaining = count($cand) - $checked;
         $done = 0; $v = new RedirectionsController();
         foreach ($rules as $path => $dst) {
             try { $rule = $v->validated(['source_url' => (string)$path, 'target_url' => $dst, 'redirect_type' => '301'], true); }
@@ -128,8 +132,8 @@ final class AuditFix
             $why['unreached'] ? $why['unreached'] . ' could not be checked on the site just now' : '',
         ]);
         $msg = $done . ' redirect' . ($done === 1 ? '' : 's') . ' created' . ($skipped ? ', ' . $skipped . ' skipped (' . implode('; ', $parts) . ')' : '') . '.' . ($done ? ' They reach the site at its next sync.' : '');
-        if ($remaining > 0 && $done > 0) { $msg .= ' ' . $remaining . ' more: press again.'; }
-        return ['done' => $done, 'skipped' => $skipped, 'message' => $msg, 'remaining' => $done > 0 ? $remaining : 0];
+        if ($remaining > 0) { $msg .= ' ' . $remaining . ' more: press again.'; }
+        return ['done' => $done, 'skipped' => $skipped, 'message' => $msg, 'remaining' => $remaining];
     }
 
     /**
@@ -140,7 +144,7 @@ final class AuditFix
     {
         $want = Url::normalize($target) ?? $target; $cur = $src;
         for ($hop = 0; $hop < 6; $hop++) {
-            try { $r = $c->get($cur, ['follow' => false, 'timeout' => 5, 'deadline' => $deadline, 'max_bytes' => 262144]); }
+            try { $r = $c->get($cur, ['follow' => false, 'timeout' => 5, 'deadline' => $deadline, 'max_bytes' => (int)Config::get('fetch.max_html_bytes')]); }
             catch (ResponseTooLargeException) { return 'live'; }   // a large page answered: it is not a redirect or a missing page
             catch (FetchException) { return 'unreached'; }
             if ($code === 'broken_link') { return in_array($r['status'], [404, 410], true) ? null : 'live'; }

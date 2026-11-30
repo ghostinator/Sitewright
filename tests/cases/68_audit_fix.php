@@ -248,3 +248,10 @@ test('Review Focus 5: audit finds a chain, the fix makes a rule, the next audit 
     eq(0, (int)$db->fetchOne("SELECT COUNT(*) n FROM sw_audit_issues WHERE audit_id = :a AND code = 'redirect_chain'", ['a' => (int)$second['id']])['n']);
     $s = json_decode((string)$second['summary'], true); eq($s['previous_audit_id'], (int)$first['id']); ok($s['fixed'] >= 1, json_encode($s));
 });
+
+test('redirect without urls: findings that fail the live check do not block the ones after them', function () use ($reset, $issue, $rulesOf, $ed, $live) {
+    [$id, $a] = $reset(); $m = [];
+    for ($n = 0; $n < 60; $n++) { $issue($a, 'redirect_chain', "https://p.example/p$n", "https://p.example/p$n → https://p.example/m$n → https://p.example/final"); $m["/p$n"] = [$n < 50 ? 302 : 301, "/m$n"]; $m["/m$n"] = [301, '/final']; }
+    fakeWeb($live($m));
+    $r = AuditFix::run($a, 'redirect', ['code' => 'redirect_chain'], $ed); eq([$r['done'], $r['skipped'], $r['remaining']], [10, 50, 0], $r['message']);
+});

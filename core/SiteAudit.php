@@ -189,7 +189,7 @@ final class SiteAudit
                 if ($sitemapMax > 0) { $sitemap = SitemapReader::read($client, $origin, $robots['rules']['sitemaps'], $pre, $sitemapMax); }
             } catch (\Throwable $e) { Logger::error('audit_prefetch_failed', ['audit' => $id, 'error' => $e->getMessage()]); $sitemap = ['urls' => [], 'files' => [], 'error' => null, 'skip' => true]; }
         }
-        if ($robots['status'] !== 0) { $checks[] = 'robots'; }
+        if (in_array($robots['status'], [200, 404, 410], true)) { $checks[] = 'robots'; }   // a 5xx or no answer says nothing about the rules
         if (empty($sitemap['skip']) && empty($sitemap['partial'])) { $checks[] = 'sitemap'; }
         foreach ($sitemap['urls'] as $su) { $seeds[] = $su; }
         $out = Crawler::run($base, $max, $deadline, [

@@ -17,6 +17,9 @@ test('every export is a UTF-8 CSV download with a safe fixed file name, a header
     eq($r['rows'][0], ['Priority', 'Problem', 'Page', 'Detail', 'How to fix']);
     eq(count($r['rows']), 3); ok(str_starts_with($r['rows'][1][2], "'=HYPERLINK"), 'formula neutralised: ' . $r['rows'][1][2]); eq($r['rows'][1][3], "Links to a, \"quoted\"\nand a new line", 'quotes, commas and newlines survive');
     eq($r['rows'][1][0], 'High'); eq($r['rows'][1][1], 'Broken internal link');
+    $db->insert('audit_issues', ['audit_id' => $a, 'code' => 'description_length', 'severity' => 'low', 'url' => 'https://a.example/c', 'detail' => '40 characters']);
+    $row = array_values(array_filter($get('audit', ['part' => 'issues'], ['id' => (string)$a])['rows'], fn ($x) => $x[3] === '40 characters'))[0];
+    ok(str_contains($row[4], 'between 120 and 160') && !str_contains($row[4], '{'), 'the how-to text has the settings filled in: ' . $row[4]);
 });
 test('audit export: issues or pages, a bad part is refused, an unknown audit is 404', function () use ($db, $reset, $get) {
     $reset(); $a = (int)$db->insert('audits', ['project_id' => 1, 'base_url' => 'https://a.example', 'status' => 'done']);
