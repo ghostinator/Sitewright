@@ -311,7 +311,7 @@ final class SiteAudit
         // ---- store
         $truncated = count($issues) > self::MAX_ISSUES; $issues = array_slice($issues, 0, self::MAX_ISSUES);
         $byCode = []; $bySev = ['high' => 0, 'medium' => 0, 'low' => 0]; $keys = [];
-        foreach ($issues as $i) { [$code, $url, $detail] = $i; $sev = $i[3] ?? self::CATALOG[$code][0]; $byCode[$code] = ($byCode[$code] ?? 0) + 1; $bySev[$sev]++; $keys[$code . '|' . $url . '|' . $detail] = $sev; }
+        foreach ($issues as $i) { [$code, $url, $detail] = $i; $sev = $i[3] ?? self::CATALOG[$code][0]; $byCode[$code] = ($byCode[$code] ?? 0) + 1; $bySev[$sev]++; $keys[self::issueKey($code, $url, $detail)] = $sev; }
         $db->transaction(function (Database $db) use ($id, $pages, $inbound, $issues): void {
             foreach (array_chunk(array_keys($pages), 200) as $chunk) {
                 $ph = []; $bind = [];
@@ -336,16 +336,23 @@ final class SiteAudit
         $prev = $db->fetchOne('SELECT id FROM `' . $db->t('audits') . "` WHERE project_id = :p AND status = 'done' AND id < :i AND base_url = :b ORDER BY id DESC LIMIT 1", ['p' => $project, 'i' => $id, 'b' => $base]);
         if ($prev) {
             $old = [];
-            foreach ($db->fetchAll('SELECT code, url, detail FROM `' . $db->t('audit_issues') . '` WHERE audit_id = :a', ['a' => (int)$prev['id']]) as $r) { $old[$r['code'] . '|' . $r['url'] . '|' . $r['detail']] = true; }
+            foreach ($db->fetchAll('SELECT code, url, detail FROM `' . $db->t('audit_issues') . '` WHERE audit_id = :a', ['a' => (int)$prev['id']]) as $r) { $old[self::issueKey($r['code'], $r['url'], $r['detail'])] = true; }
             $new = array_diff_key($keys, $old);
             $summary['previous_audit_id'] = (int)$prev['id']; $summary['new'] = count($new); $summary['fixed'] = count(array_diff_key($old, $keys));
-            $summary['new_high'] = count(array_filter($new, static fn (string $sev): bool => $sev === 'high'));
+            $summary['new_high'] = count(array_filter($new, static fn (string $sev, string $k): bool => $sev === 'high' && !str_starts_with($k, 'cert_'), ARRAY_FILTER_USE_BOTH));   // certificate expiry already alerts through SiteExpiry
         }
         $db->update('audits', ['status' => 'done', 'pages' => count($pages), 'stopped_early' => (int)$out['stopped_early'], 'summary' => json_encode($summary), 'finished_at' => gmdate('Y-m-d H:i:s')], ['id' => $id]);
         if ($summary['new_high'] > 0) {
             Alerts::notify('audit_new_issues', 'Audit of ' . $base . ' found ' . $summary['new_high'] . ' new high-priority issue(s) (' . $summary['fixed'] . ' fixed since the last audit). Open Site Audit in Sitewright to see them.', 'warning', 'a' . $project . ':' . $base, $project);
         }
         return ['pages' => count($pages), 'issues' => count($issues)];
+    }
+
+    /** Key used to compare two audits. Figures that change every run (days left, measured ms/CLS) are left out for those codes only. */
+    private static function issueKey(string $code, string $url, string $detail): string
+    {
+        if (in_array($code, ['cert_expiring', 'cwv_lcp', 'cwv_cls', 'cwv_inp'], true)) { $detail = (string)preg_replace('/\d+(\.\d+)?/', '#', $detail); }
+        return $code . '|' . $url . '|' . $detail;
     }
 
     /**

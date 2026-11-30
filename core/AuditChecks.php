@@ -187,7 +187,11 @@ final class AuditChecks
         $out = [];
         foreach (array_slice(array_values(array_unique($urls)), 0, max(0, $max)) as $u) {
             if (microtime(true) > $deadline) { break; }
-            try { $res = $c->request('HEAD', $u, ['timeout' => 8, 'deadline' => $deadline]); } catch (\Throwable) { continue; }
+            try {
+                $res = $c->request('HEAD', $u, ['timeout' => 8, 'deadline' => $deadline]);
+                // some servers refuse HEAD but serve the image: ask once with GET for a single byte before judging
+                if (in_array($res['status'], [403, 405, 501], true)) { $res = $c->request('GET', $u, ['timeout' => 8, 'deadline' => $deadline, 'max_bytes' => 4096, 'headers' => ['Range: bytes=0-0']]); }
+            } catch (\Throwable) { continue; }
             if ($res['status'] >= 400) { $out[] = ['og_image_broken', $u, $u . ' (HTTP ' . $res['status'] . ')']; }
         }
         return $out;

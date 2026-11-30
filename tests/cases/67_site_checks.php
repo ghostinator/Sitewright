@@ -32,6 +32,14 @@ test('ogImages flags a 404 only', function () use ($mkClient) {
     $r = AuditChecks::ogImages($c, ['https://a.example/ok.png', 'https://a.example/gone.png'], 10, microtime(true) + 30);
     eq(['og_image_broken'], array_column($r, 0)); eq('https://a.example/gone.png', $r[0][1]);
 });
+test('ogImages: a HEAD refusal is retried with GET and judged by that answer', function () use ($mkClient) {
+    $t = static function (array $r): array { $GLOBALS['__calls'][] = $r; $ok = str_contains($r['url'], 'ok'); return ['status' => $r['method'] === 'HEAD' ? 405 : ($ok ? 206 : 404), 'headers' => [], 'body' => '']; };
+    $GLOBALS['__calls'] = [];
+    $c = new SafeHttpClient(static fn (string $h): array => ['93.184.216.34'], $t, Config::get('fetch'));
+    $r = AuditChecks::ogImages($c, ['https://a.example/ok.png', 'https://a.example/gone.png'], 10, microtime(true) + 30);
+    eq([['og_image_broken', 'https://a.example/gone.png', 'https://a.example/gone.png (HTTP 404)']], $r);
+    eq(['HEAD', 'GET', 'HEAD', 'GET'], array_column($GLOBALS['__calls'], 'method'));
+});
 test('certificate: 10 days high, 25 days medium, 60 none, CDN-renewed only in the last week, untrusted is invalid', function () {
     $row = fn (int $d, string $state = 'ok', string $detail = '') => ['state' => $state, 'days_left' => $d, 'detail' => $detail];
     eq(['cert_expiring', 'high'], [AuditChecks::certificate($row(10))[0][0], AuditChecks::certificate($row(10))[0][2]]);
@@ -114,4 +122,23 @@ test('audit: certificate read through SiteExpiry for a known site; 10 days is hi
     SiteExpiry::$certReader = fn () => ['expires' => time() + 10 * 86400, 'issuer' => 'Test CA', 'names' => 'c.example', 'trusted' => true, 'problem' => null];
     try { $i = $audit(['https://c.example/' => $pg('Home')], $sid, 'https://c.example'); } finally { SiteExpiry::$certReader = null; }
     eq('high', $i['cert_expiring']['/'][0] ?? null);
+});
+test('audit comparison: changing days-left is neither new nor fixed and raises no new-high alert; other codes still compare by detail', function () use ($db, $pg) {
+    Config::set('pagespeed.enabled', false);
+    $db->query('TRUNCATE sw_site_expiry'); $db->query('TRUNCATE sw_sites');
+    $sid = (int)$db->insert('sites', ['name' => 'C', 'base_url' => 'https://c.example', 'secret_enc' => 'x']);
+    Config::set('limits.crawl_delay_ms', 0); Config::set('sites.rdap_enabled', false);
+    $thin = fn (int $n) => ['https://c.example/' => [200, ['Content-Type' => 'text/html', 'X-Frame-Options' => 'DENY'], '<!doctype html><html lang="en"><head><title>Home</title></head><body><h1>H</h1><p>' . str_repeat('w ', $n) . '</p></body></html>']];
+    $run = function (int $days, int $words) use ($db, $sid, $thin) {
+        $db->query('TRUNCATE sw_site_expiry');
+        SiteExpiry::$certReader = fn () => ['expires' => time() + $days * 86400 + 3600, 'issuer' => 'CA', 'names' => 'c.example', 'trusted' => true, 'problem' => null];
+        fakeWeb($thin($words)); SiteAudit::start($sid, 'https://c.example', null); while (Jobs::runNext()) {}
+        return json_decode((string)$db->fetchOne('SELECT summary FROM sw_audits ORDER BY id DESC LIMIT 1')['summary'], true);
+    };
+    try {
+        $db->query('TRUNCATE sw_audits'); $db->query('TRUNCATE sw_audit_issues');
+        $run(10, 50); $s = $run(9, 50); $t = $run(8, 60);
+    } finally { SiteExpiry::$certReader = null; }
+    eq(0, $s['new'], json_encode($s)); eq(0, $s['fixed']); eq(0, $s['new_high']);
+    ok($t['new'] === 1 && $t['fixed'] === 1 && $t['new_high'] === 0, json_encode($t));   // thin_content word count still differs: new + fixed as before
 });
