@@ -27,10 +27,14 @@ final class PageSpeed
         $key = (string)Config::get('pagespeed.api_key');
         $headers = ['Accept: application/json'];
         $bearer = Gsc::pageSpeedToken();   // the service account's own quota beats a shared key
-        if ($bearer !== null) { $headers[] = 'Authorization: Bearer ' . $bearer; } elseif ($key !== '') { $headers[] = 'X-Goog-Api-Key: ' . $key; }
+        $keyHeader = $key !== '' ? ['X-Goog-Api-Key: ' . $key] : [];
         $base = ['project_id' => $projectId, 'watch_id' => $watchId, 'url' => mb_substr($url, 0, 500), 'strategy' => $strategy];
+        $get = static fn (array $extra) => $client->request('GET', self::API . '?url=' . rawurlencode($url) . '&strategy=' . $strategy . '&category=performance', ['headers' => array_merge($headers, $extra), 'timeout' => 90, 'max_bytes' => 4194304, 'accept' => 'application/json', 'follow' => false]);
         try {
-            $res = $client->request('GET', self::API . '?url=' . rawurlencode($url) . '&strategy=' . $strategy . '&category=performance', ['headers' => $headers, 'timeout' => 90, 'max_bytes' => 4194304, 'accept' => 'application/json', 'follow' => false]);
+            $res = $get($bearer !== null ? ['Authorization: Bearer ' . $bearer] : $keyHeader);
+            if ($bearer !== null && $keyHeader !== [] && in_array($res['status'], [401, 403], true)) {   // e.g. the PageSpeed API is not enabled in the service account's project: the key still works
+                Logger::warn('pagespeed_service_refused', ['status' => $res['status']]); $res = $get($keyHeader);
+            }
         } catch (FetchException $e) {
             return self::record($base, 'error', 'Could not reach Google PageSpeed: ' . $e->getMessage());
         }

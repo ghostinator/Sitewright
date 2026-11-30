@@ -16,7 +16,7 @@ final class Gsc
     private const API = 'https://www.googleapis.com/webmasters/v3';
     public const SCOPE = 'https://www.googleapis.com/auth/webmasters.readonly';
     public const SCOPE_GA = 'https://www.googleapis.com/auth/analytics.readonly';
-    public const SCOPE_PSI = 'https://www.googleapis.com/auth/cloud-platform';   // ponytail: PageSpeed has no scope of its own; confirm Google accepts this live
+    public const SCOPE_PSI = 'openid';   // the only scope Google's PageSpeed v5 description lists
     private const MAX_ROWS = 100000;
 
     public static function configured(): bool

@@ -81,5 +81,7 @@ test('PageSpeed uses the service account: a bearer token for the cloud-platform 
     fakeWeb(['https://oauth2.googleapis.com/token' => [200, [], '{"access_token":"tokSA","expires_in":3599}'], $API => [200, [], json_encode(['lighthouseResult' => ['categories' => ['performance' => ['score' => 0.9]], 'audits' => []]])]]);
     PageSpeed::run('https://a.example/'); $h = end($GLOBALS['__calls'])['headers'];
     ok(in_array('Authorization: Bearer tokSA', $h, true), json_encode($h)); ok(!in_array('X-Goog-Api-Key: KEY-1', $h, true), 'the key is not sent as well');
+    fakeWeb(['https://oauth2.googleapis.com/token' => [200, [], '{"access_token":"tokSA","expires_in":3599}'], $API => function ($r) { return in_array('Authorization: Bearer tokSA', $r['headers'], true) ? [403, [], '{"error":{"message":"API not enabled"}}'] : [200, [], json_encode(['lighthouseResult' => ['categories' => ['performance' => ['score' => 0.9]], 'audits' => []]])]; }]);
+    eq('ok', PageSpeed::run('https://a.example/')['status'], 'service account refused (403): the API key is tried once');
     Config::set('pagespeed.api_key', ''); $reset();
 });
