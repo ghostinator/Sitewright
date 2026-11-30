@@ -116,6 +116,68 @@ final class Remedies
         'nap_phone_varies' => ['steps' => [
             'generic' => ['Choose your main phone number in the site\'s setup guide in Sitewright. Pages using another number are then listed, so you can change them.'],
         ], 'fix' => null],
+        'heading_skip' => ['steps' => [
+            'generic' => ['Open the page and look at its headings in order (H1, then H2, then H3 and so on). The Detail column names the first jump, such as "H2 then H4".', 'Change the lower heading to the next level (H4 becomes H3), or add the missing level in between.', 'Use headings for the outline of the page, not to make text bigger: use styling for that.'],
+            'wordpress' => ['Edit the page. Click the heading named in the Detail column, press the paragraph icon in the block toolbar and pick the level one step below the heading above it (for example H3 instead of H4). Click Update.', 'Block themes: if the heading sits in a template part (header, footer, sidebar), go to Appearance, Editor, open that part, and change the level there.'],
+        ], 'fix' => null],
+        'social_tags_missing' => ['steps' => [
+            'generic' => ['Add these tags inside <head>: <meta property="og:title" content="Page title">, <meta property="og:description" content="Short summary">, <meta property="og:image" content="https://yoursite.com/image.jpg"> and <meta name="twitter:card" content="summary_large_image">.', 'Use an image at least 1200 by 630 pixels. The Detail column lists which of the four are missing.'],
+            'wordpress' => ['WordPress adds no sharing tags itself. Install Rank Math or Yoast SEO (Plugins, Add New), switch on its social settings, then fill in the page\'s social image.', 'Or use the fix button if shown: it adds fallback tags for the whole site.'],
+            'rank_math' => ['Go to Rank Math, Titles & Meta, Global Meta and set a default Open Graph Thumbnail. Make sure Rank Math, General Settings, Social has "Open Graph" enabled.', 'For one page: edit it, Rank Math panel, Social tab, set the Facebook and Twitter title, description and image. Click Update.'],
+            'yoast' => ['Go to Yoast SEO, Settings, Site features and turn on "Open Graph metadata" and "X card data". Under Settings, General, Site basics, set a default social image.', 'For one page: edit it, Yoast SEO box, Social tab, set the image, title and description. Click Update.'],
+        ], 'fix' => ['action' => 'plugin_social', 'label' => 'Add fallback social tags', 'needs' => 'site_fixes'], 'only_seo_plugin' => 'none'],
+        'mixed_content' => ['steps' => [
+            'generic' => ['Open the page, find each address in the Detail column that starts with http:// and change it to https://. If the other site does not support https, host the file yourself.', 'Look in the page content, the theme, and any custom code or plugin that adds scripts and styles.'],
+            'wordpress' => ['Edit the page, click the image or embed and replace its http:// address with https:// (or re-insert it from the Media Library). Click Update.', 'Go to Settings, General and make sure both addresses start with https://. A plugin such as Better Search Replace can change old http:// addresses to https:// in the database (take a backup first).', 'Use the fix button if shown: it tells browsers to upgrade insecure requests for the whole site.'],
+        ], 'fix' => ['action' => 'plugin_upgrade_insecure', 'label' => 'Upgrade insecure requests', 'needs' => 'site_fixes']],
+        'canonical_multiple' => ['steps' => [
+            'generic' => ['View the page source and search for rel="canonical". Keep one line with the full address of the page and delete the others.', 'Usually a theme and an SEO plugin both add one: turn off the one that is not needed.'],
+            'wordpress' => ['Deactivate plugins one at a time in Plugins, Installed Plugins, re-checking the page after each, to find which adds the second canonical. Keep only one SEO plugin active.'],
+            'rank_math' => ['Rank Math adds the canonical itself. Make sure no other SEO plugin, and no custom code in Appearance, Theme File Editor, header.php, also prints one. Per page: Rank Math panel, Advanced tab, Canonical URL.'],
+            'yoast' => ['Yoast SEO adds the canonical itself. Make sure no other SEO plugin, and no custom code in Appearance, Theme File Editor, header.php, also prints one. Per page: Yoast SEO box, Advanced, Canonical URL.'],
+        ], 'fix' => null],
+        'canonical_offsite' => ['steps' => [
+            'generic' => ['If this page really is a copy of a page on another site, ignore this finding.', 'Otherwise change <link rel="canonical"> to the full address of this page itself.'],
+            'wordpress' => ['Edit the page and look in the SEO plugin\'s Canonical URL field (see the SEO plugin steps). Clear it to use the page\'s own address, then click Update.'],
+            'rank_math' => ['Edit the page, Rank Math panel, Advanced tab, Canonical URL: clear it (or paste this page\'s own address). Click Update.'],
+            'yoast' => ['Edit the page, Yoast SEO box, Advanced section, Canonical URL: clear it (or paste this page\'s own address). Click Update.'],
+        ], 'fix' => null],
+        'image_no_dimensions' => ['steps' => [
+            'generic' => ['Add width="800" height="600" (the real pixel size of the image) to each <img> tag, and let CSS scale it down with max-width: 100%.'],
+            'wordpress' => ['WordPress adds sizes to images inserted from the Media Library. Remove and re-insert an image that lacks them (edit the page, click the image, Replace, Media Library). Click Update.', 'For images in your theme or a page builder, ask the author to output the width and height attributes.'],
+        ], 'fix' => null],
+        'image_not_lazy' => ['steps' => [
+            'generic' => ['Add loading="lazy" to every <img> tag except the first one or two at the top of the page.'],
+            'wordpress' => ['WordPress 5.5 and newer adds loading="lazy" by itself. If images lack it, a plugin or theme is removing it: check the lazy-loading settings of your caching or image plugin (WP Rocket: Settings, Media, LazyLoad; LiteSpeed Cache: Page Optimization, Media Settings, Lazy Load Images) and switch it on.'],
+        ], 'fix' => null],
+        'page_heavy' => ['steps' => [
+            'generic' => ['Save the page source and look for what takes the room: inline scripts and styles, huge menus, repeated blocks, embedded base64 images.', 'Move scripts and styles into files, remove unused sections, and split very long pages.'],
+            'wordpress' => ['Deactivate page-builder add-ons and plugins you do not use, and check the page for pasted content from Word (it carries a lot of hidden markup). Use Paste as plain text (Ctrl+Shift+V).', 'Split very long pages into several pages. Turn on "Minify HTML" in your caching plugin.'],
+        ], 'fix' => null],
+        'schema_invalid' => ['steps' => [
+            'generic' => ['Copy the content of the <script type="application/ld+json"> block into a JSON checker (the Schema.org validator at validator.schema.org works) and fix what it flags, usually a missing comma, a stray quote or a trailing comma.'],
+            'wordpress' => ['If you pasted the block by hand (in a custom HTML block or theme code), edit the page and correct it, then click Update. If a plugin produces it, update that plugin or deactivate it and tell its author.'],
+            'rank_math' => ['Edit the page, Rank Math panel, Schema tab: open the schema type listed, check each field, and click Update. Remove any hand-pasted JSON-LD from Custom Schema.'],
+            'yoast' => ['Edit the page, Yoast SEO box, Schema tab: check the page type and article type. Yoast produces valid markup by itself, so remove any hand-pasted JSON-LD from the page or theme.'],
+        ], 'fix' => null],
+        'schema_missing_fields' => ['steps' => [
+            'generic' => ['Add each field named in the Detail column to the structured data of that type (for an Article: headline, image, datePublished, author). Then re-test the page in Google\'s Rich Results Test.'],
+            'wordpress' => ['Edit the page and set the missing items first (a featured image, an author, a title), then update the SEO plugin\'s schema (see the plugin steps).'],
+            'rank_math' => ['Edit the page, Rank Math panel, Schema tab, click the schema type and fill in the fields named in the Detail column. For a business, also go to Rank Math, Titles & Meta, Local SEO. Click Update.'],
+            'yoast' => ['Edit the page, Yoast SEO box, Schema tab, and set the page type. For the organisation, go to Yoast SEO, Settings, Site representation. Set a featured image and author on posts. Click Update.'],
+        ], 'fix' => null],
+        'hreflang_bad_code' => ['steps' => [
+            'generic' => ['Change each wrong hreflang value to a language code like en or fr, optionally with a region (en-GB, fr-CA) or script (zh-Hans), or to x-default.', 'Use a hyphen, not an underscore, and a two-letter region (not a country name).'],
+            'wordpress' => ['Hreflang comes from your multilingual plugin (WPML: WPML, Languages; Polylang: Languages, Settings; TranslatePress: Settings, TranslatePress, General). Open its language list and fix the language code or locale of the one named in the Detail column.'],
+        ], 'fix' => null],
+        'hreflang_no_self' => ['steps' => [
+            'generic' => ['Add a <link rel="alternate" hreflang="xx" href="..."> line for this page itself (its own language and address) alongside the lines for its translations.', 'Every page in the set must list the whole set, including itself.'],
+            'wordpress' => ['In your multilingual plugin (WPML, Polylang, TranslatePress) make sure this page is linked with its translations and that the language switcher output of hreflang is on (WPML: Languages, Language URL format and SEO). Then clear your caches.'],
+        ], 'fix' => null],
+        'hreflang_no_x_default' => ['steps' => [
+            'generic' => ['Add <link rel="alternate" hreflang="x-default" href="https://yoursite.com/"> pointing to the page that should show for visitors whose language you do not cover (often your main language version).'],
+            'wordpress' => ['WPML: Languages, Languages, "SEO options"; Polylang: Languages, Settings, "Hreflang"; or add the line through your SEO plugin if it supports it. Then clear your caches.'],
+        ], 'fix' => null],
     ];
 
     /**

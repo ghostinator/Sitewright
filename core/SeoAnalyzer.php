@@ -68,7 +68,8 @@ final class SeoAnalyzer
             if (Html::isTrackingPixel($img)) { continue; }   // a 1x1 beacon is not a picture on the page
             $alt = trim($img->getAttribute('alt'));
             $withAlt += $alt !== '' ? 1 : 0;
-            $images[] = ['src' => Html::imageSource($img) ?? '', 'alt' => $alt, 'has_alt' => $alt !== ''];
+            $images[] = ['src' => Html::imageSource($img) ?? '', 'alt' => $alt, 'has_alt' => $alt !== '',
+                'has_dims' => trim($img->getAttribute('width')) !== '' && trim($img->getAttribute('height')) !== '', 'lazy' => strtolower(trim($img->getAttribute('loading'))) === 'lazy'];
         }
         $totalImages = count($images);
 
@@ -83,10 +84,29 @@ final class SeoAnalyzer
             strtolower((string)parse_url($abs, PHP_URL_HOST)) === $host ? $internal++ : $external++;
         }
 
-        $schemas = [];
+        $schemas = []; $schemaErrors = 0;
         foreach ($xp->query('//script[@type="application/ld+json"]') ?: [] as $s) {
-            $d = json_decode($s->textContent, true);
-            if (is_array($d)) { $schemas[] = $d; }
+            $d = json_decode(trim($s->textContent, " \t\n\r\0\x0B\xEF\xBB\xBF"), true);
+            if (is_array($d)) { $schemas[] = $d; } else { $schemaErrors++; }
+        }
+
+        $order = [];
+        foreach ($xp->query('//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6]') ?: [] as $h) {
+            if (count($order) >= 300) { break; }
+            $order[] = (int)$h->nodeName[1];
+        }
+        $canonicals = [];
+        foreach ($xp->query('//link[@rel="canonical"]/@href') ?: [] as $c) { $canonicals[] = trim((string)$c->nodeValue); }
+        $mixed = [];
+        if (str_starts_with($final, 'https://')) {
+            foreach ($xp->query('//img[@src] | //script[@src] | //iframe[@src] | //video[@src] | //audio[@src] | //source[@src] | //link[@href][contains(concat(" ", normalize-space(@rel), " "), " stylesheet ")]') ?: [] as $el) {
+                $u = trim($el->getAttribute($el->nodeName === 'link' ? 'href' : 'src'));
+                if (stripos($u, 'http://') === 0 && !in_array($u, $mixed, true)) { $mixed[] = $u; if (count($mixed) >= 20) { break; } }
+            }
+        }
+        $hreflang = [];
+        foreach ($xp->query('//link[contains(concat(" ", normalize-space(@rel), " "), " alternate ")][@hreflang]') ?: [] as $l) {
+            $hreflang[] = ['lang' => trim($l->getAttribute('hreflang')), 'href' => (Url::resolve($final, trim($l->getAttribute('href'))) ?? trim($l->getAttribute('href')))];
         }
 
         $text = Html::visibleText($dom);
@@ -112,7 +132,7 @@ final class SeoAnalyzer
                 'og_image' => $meta['og:image'] ?? '', 'twitter_card' => $meta['twitter:card'] ?? '',
             ],
             'headings' => [
-                'headings' => $headings, 'h1_count' => count($headings['h1']), 'h1_optimal' => count($headings['h1']) === 1,
+                'headings' => $headings, 'h1_count' => count($headings['h1']), 'h1_optimal' => count($headings['h1']) === 1, 'order' => $order,
             ],
             'images' => [
                 'total_images' => $totalImages, 'images_with_alt' => $withAlt, 'images_without_alt' => $totalImages - $withAlt,
@@ -126,6 +146,11 @@ final class SeoAnalyzer
             'viewport' => ['has_viewport' => $viewport !== null, 'viewport_content' => $viewport ? $viewport->getAttribute('content') : ''],
             'security' => ['uses_https' => str_starts_with($final, 'https://')],
             'structured_data' => ['has_schema' => count($schemas) > 0, 'schema_count' => count($schemas), 'schemas' => array_slice($schemas, 0, 10)],
+            'links_canonical' => $canonicals,
+            'mixed' => $mixed,
+            'social' => ['og:title' => ($meta['og:title'] ?? '') !== '', 'og:description' => ($meta['og:description'] ?? '') !== '', 'og:image' => ($meta['og:image'] ?? '') !== '', 'twitter:card' => ($meta['twitter:card'] ?? '') !== ''],
+            'schema_errors' => $schemaErrors,
+            'hreflang' => $hreflang,
             'method' => 'heuristic',
         ];
     }

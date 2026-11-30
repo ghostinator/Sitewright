@@ -40,7 +40,7 @@ final class Config
             'traffic' => ['sync_minutes' => 60, 'keep_days' => 400, 'drop_percent' => 50, 'drop_min_requests' => 700, 'error_percent' => 2],
             'crawl' => ['skip_action_links' => true, 'skip_checkout_links' => true],
             'updates' => ['ignore_plugins' => []],
-            'audit' => ['max_concurrent' => 5, 'max_pages' => 200, 'max_seconds' => 600, 'thin_words' => 200, 'external_links_max' => 50, 'sitemap_urls_max' => 2000, 'repeat_days' => 0, 'keep' => 10],
+            'audit' => ['max_concurrent' => 5, 'max_pages' => 200, 'max_seconds' => 600, 'thin_words' => 200, 'external_links_max' => 50, 'sitemap_urls_max' => 2000, 'repeat_days' => 0, 'keep' => 10, 'html_max_kb' => 500, 'lazy_min_images' => 6],
             'dashboard' => ['window_days' => 30, 'cards' => ['seo', 'keywords', 'impressions', 'clicks']],
             'users' => ['default_role' => 'viewer', 'invite_days' => 7, 'reset_minutes' => 60],
             'content_ai' => ['default_tone' => 'professional', 'tones_enabled' => ['professional', 'casual', 'friendly', 'formal'],

@@ -217,6 +217,8 @@ How often watched pages are checked, and when a change or an outage becomes an a
 | External links to check | `audit.external_links_max` | 50 | 0 to 500 |  | How many different outside links an audit tests for 404/410 (one request each). 0 turns the check off. |
 | Sitemap URLs to check | `audit.sitemap_urls_max` | 2000 | 0 to 50000 |  | How many addresses from the site's XML sitemap an audit reads and compares with the pages it crawled. 0 turns the sitemap check off. |
 | Repeat audits every | `audit.repeat_days` | 0 | 0 to 90 days |  | Audit every site automatically this often, one site per minute at most. 0 means only when you start one. |
+| Heavy page above | `audit.html_max_kb` | 500 | 50 to 5000 KB |  | A page whose HTML is larger than this is reported as heavy (slow to download and parse). |
+| Lazy-loading check from | `audit.lazy_min_images` | 6 | 1 to 100 images |  | Report a page when at least this many images after the first two do not use loading="lazy". |
 | Audits kept per site | `audit.keep` | 10 | 1 to 100 |  | Older audits (with their pages and issues) are deleted. |
 | Web Vitals on watched pages every | `pagespeed.watch_days` | 7 | 1 to 90 days |  | Watched pages that have Web Vitals switched on are measured this often (one measurement per page per period). |
 | Failed health checks in a row before "down" | `health.bad_checks` | 3 | 1 to 10 |  | The health check runs every minute. It reports a problem only after this many bad minutes in a row, so a restart or a blip does not alert. |

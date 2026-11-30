@@ -33,6 +33,19 @@ final class SiteAudit
         'redirected_link'       => ['low',    'Link goes through a redirect', 'Link straight to the final address.'],
         'nap_phone_differs'     => ['medium', 'Phone number differs from yours', 'Use the same number everywhere, or remove the old one. If it is a second line on purpose, ignore this.'],
         'nap_address_differs'   => ['medium', 'Address differs from yours', 'Use the same street and postal code everywhere, including the structured data some plugins add.'],
+        'heading_skip'          => ['low',    'Heading levels skip a step', 'Do not jump from, say, H2 to H4: use the next level down so the outline makes sense.'],
+        'social_tags_missing'   => ['low',    'Social sharing tags missing', 'Add Open Graph (og:title, og:description, og:image) and a twitter:card tag so shared links look right.'],
+        'mixed_content'         => ['high',   'Insecure files on a secure page', 'Load images, scripts and styles over https:// so browsers do not block or warn.'],
+        'canonical_multiple'    => ['medium', 'More than one canonical tag', 'Keep a single canonical link: conflicting ones are ignored by search engines.'],
+        'canonical_offsite'     => ['low',    'Canonical points to another site', 'Intended? Then ignore this. If not, point the canonical at this page\'s own address.'],
+        'image_no_dimensions'   => ['low',    'Images without width and height', 'Give each image width and height attributes so the page does not jump while loading.'],
+        'image_not_lazy'        => ['low',    'Images not lazy-loaded', 'Add loading="lazy" to images further down the page so they load only when needed.'],
+        'page_heavy'            => ['medium', 'Page HTML is very large', 'Cut the amount of markup (page builders, inline scripts and styles) so the page downloads and renders faster.'],
+        'schema_invalid'        => ['medium', 'Structured data is not valid JSON', 'Fix the JSON-LD block so search engines can read it.'],
+        'schema_missing_fields' => ['low',    'Structured data lacks required fields', 'Fill in the listed fields so the markup can qualify for rich results.'],
+        'hreflang_bad_code'     => ['medium', 'Invalid hreflang language code', 'Use codes like en, en-GB, zh-Hans or x-default.'],
+        'hreflang_no_self'      => ['medium', 'Hreflang set does not include this page', 'Every page in a language set must list itself as well as its alternates.'],
+        'hreflang_no_x_default' => ['low',    'No x-default hreflang', 'Add an x-default entry for visitors whose language you do not cover.'],
         'nap_phone_varies'      => ['low',    'Several phone numbers across the site', 'Pick the main number in the setup guide; Sitewright then shows which pages use another one.'],
     ];
     private const SEVERITY_ORDER = ['high' => 0, 'medium' => 1, 'low' => 2];
@@ -150,6 +163,7 @@ final class SiteAudit
                 if ($r['performance']['load_time'] > $slow) { $add('slow_page', $r['performance']['load_time'] . ' s'); }
                 if (!$r['viewport']['has_viewport']) { $add('missing_viewport'); }
                 if ($r['basic']['canonical'] === '') { $add('missing_canonical'); }
+                foreach (AuditChecks::page($r, $res, $dom) as [$c, $d]) { $add($c, $d); }
                 $n = Nap::extract($dom); if ($n['phones'] || $n['addresses']) { $nap[$url] = $n; }
             },
         ]);
