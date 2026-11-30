@@ -81,13 +81,13 @@ final class CloudflareEdit
         return ['id' => (string)($x['id'] ?? ''), 'rules' => is_array($x['rules'] ?? null) ? $x['rules'] : []];
     }
 
-    /** Appends one rule at the END of the phase's ruleset (after any skip rule that is already there). @return array{ruleset_id:string,rule_id:string} */
-    public function addRule(string $zone, string $phase, array $rule): array
+    /** Appends one rule at the END of the phase's ruleset (after any skip rule that is already there), or at the very start when $first (only the skip rule for the owner's own addresses). @return array{ruleset_id:string,rule_id:string} */
+    public function addRule(string $zone, string $phase, array $rule, bool $first = false): array
     {
         $ep = $this->entrypoint($zone, $phase);
         $res = $ep === null
             ? $this->call('PUT', '/zones/' . $zone . '/rulesets/phases/' . rawurlencode($phase) . '/entrypoint', ['rules' => [$rule]])
-            : $this->call('POST', '/zones/' . $zone . '/rulesets/' . $ep['id'] . '/rules', $rule);
+            : $this->call('POST', '/zones/' . $zone . '/rulesets/' . $ep['id'] . '/rules', $first ? $rule + ['position' => ['index' => 1]] : $rule);   // a skip rule goes FIRST so the rules after it are skipped for those addresses
         $set = $res['result'] ?? []; $rules = is_array($set['rules'] ?? null) ? $set['rules'] : [];
         $mine = null; foreach ($rules as $r) { if (($r['description'] ?? '') === ($rule['description'] ?? null)) { $mine = $r; } }   // the last one with our description
         if ($mine === null || !is_string($mine['id'] ?? null)) { throw new CloudflareException('Cloudflare accepted the rule but did not say which one it is; check the zone\'s rules.'); }

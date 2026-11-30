@@ -97,6 +97,15 @@ final class PiwigoController
         Response::success($n . ' back to waiting.', ['unapproved' => $n]);
     }
 
+    /** How the model is asked to write for this gallery, and where the photos were taken. */
+    public function suggestStyle(array $params): never
+    {
+        $id = $this->site($params); $in = Request::json();
+        try { PiwigoSuggest::saveStyle($id, (string)($in['style'] ?? ''), (string)($in['location'] ?? '')); } catch (JobFailedException $e) { Response::error($e->getMessage(), $e->httpStatus >= 400 && $e->httpStatus < 600 ? $e->httpStatus : 502); }
+        Audit::log('piwigo_suggest_style', null, '', 'site #' . $id);
+        Response::success('Saved. New suggestions use it; ones already written are not changed.', PiwigoSuggest::styleFor($id));
+    }
+
     public function dismiss(array $params): never
     {
         $id = $this->site($params); $in = Request::json();

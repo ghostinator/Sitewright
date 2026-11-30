@@ -114,3 +114,19 @@ test('suggest for chosen photos: only those are looked at (even ones skipped or 
     eq($r['data']['made'], 2, 'photo 1 (skipped before) and 4 (never asked); 2 is applied and 999 is not in the gallery'); eq($db->fetchOne('SELECT state s FROM sw_piwigo_suggestions WHERE photo_id = 1')['s'], 'pending'); eq($db->fetchOne('SELECT title t FROM sw_piwigo_suggestions WHERE photo_id = 2')['t'], 'done');
     $a = PiwigoSuggest::queueUnlessOpen($id, null, [4]); $b = PiwigoSuggest::queueUnlessOpen($id, null); eq($a, $b, 'a second press while one is waiting joins it');
 });
+
+test('per-gallery wording: the gallery\'s own instruction replaces the general voice for that gallery only, the location is given to the model, and markup and long text are cleaned', function () use ($reset, $G, $ok, $info, $AZ, $azureAnswer, $db) {
+    $id = $reset(); $other = (int)$db->insert('sites', ['name' => 'Other', 'base_url' => 'https://other.example', 'secret_enc' => '']); $db->query('INSERT INTO sw_site_piwigo (site_id, key_enc) VALUES (:s, :k)', ['s' => $other, 'k' => 'x']);
+    eq(PiwigoSuggest::styleFor($id), ['style' => '', 'location' => '']); ok(str_contains(PiwigoSuggest::instruction($id), 'Write as me, the photographer.'), 'nothing set: the general voice');
+    PiwigoSuggest::saveStyle($id, "  Focus on the <b>main object</b>; say what it is first.\x00 " . str_repeat('x', 2000), '  Pueblo, <i>Colorado</i> ');
+    $st = PiwigoSuggest::styleFor($id); eq(mb_strlen($st['style']), 1000); ok(str_starts_with($st['style'], 'Focus on the main object; say what it is first.') && !str_contains($st['style'], '<b>')); eq($st['location'], 'Pueblo, Colorado');
+    $ins = PiwigoSuggest::instruction($id); ok(str_contains($ins, 'For this gallery: Focus on the main object') && !str_contains($ins, 'Write as me, the photographer.')); ok(str_contains($ins, 'taken at or of: Pueblo, Colorado') && str_contains($ins, 'never invent place names'));
+    ok(str_contains(PiwigoSuggest::instruction($other), 'Write as me, the photographer.') && !str_contains(PiwigoSuggest::instruction($other), 'For this gallery'), 'another gallery keeps the general voice');
+    $sent = []; fakeWeb(["$G/ws.php?format=json&method=pwg.images.getInfo&image_id=1" => $ok($info(1)), "$G/i/1-me.jpg" => [200, ['Content-Type' => 'image/jpeg'], 'J'], "$G/ws.php?format=json&method=pwg.images.getInfo&image_id=2" => $ok($info(2)), "$G/i/2-me.jpg" => [200, ['Content-Type' => 'image/jpeg'], 'J'],
+        $AZ => function ($r) use (&$sent, $azureAnswer) { $sent[] = json_decode($r['body'], true); return $azureAnswer(['title' => 'Amphibious vehicle', 'description' => 'A vehicle.', 'tags' => ['vehicle']]); }]);
+    PiwigoSuggest::handleJob(['site_id' => $id]); ok($sent && str_contains($sent[0]['messages'][0]['content'], 'For this gallery: Focus on the main object') && str_contains($sent[0]['messages'][0]['content'], 'Pueblo, Colorado'), 'the request to the model carries it');
+    PiwigoSuggest::saveStyle($id, '', ''); eq(PiwigoSuggest::styleFor($id), ['style' => '', 'location' => ''], 'empty clears it');
+    $v = PiwigoSuggest::view($id, 'pending', 25, 0); eq(array_keys($v['style']), ['style', 'location', 'presets']); ok(count($v['style']['presets']) >= 3 && str_contains($v['style']['presets'][0]['text'], 'main object'));
+    throws(JobFailedException::class, fn () => PiwigoSuggest::saveStyle(99999, 'x', ''));
+    $routes = require __DIR__ . '/../../config/routes.php'; $m = array_values(array_filter($routes, fn ($r) => str_contains($r[1], 'suggest-style'))); eq(count($m), 1); eq($m[0][3]['role'], 'admin');
+});

@@ -385,7 +385,7 @@
     }
 
     /** What Sitewright can change at Cloudflare for a site (administrators): each fix shows the exact change before it is pressed. d = CloudflareFixes::panel. */
-    const CF_STATUS = { todo: ['To do', ''], done: ['Done', 'badge-ok'], covered: ['Already covered', 'badge-ok'] };
+    const CF_STATUS = { todo: ['To do', ''], done: ['Done', 'badge-ok'], covered: ['Already covered', 'badge-ok'], setup: ['Needs your addresses', ''] };
     function renderCloudflare(container, site, d) {
         const nodes = [el('h4', { text: 'Cloudflare: ' + site.name }), muted('Sitewright changes Cloudflare only when you press a button below, with the separate token for changes. It shows the exact setting or rule first, writes the old value to the Audit Log and lets you undo it. A challenge is the strongest rule it adds; it never edits a rule it did not create.')];
         if (d.error) nodes.push(el('div', { class: 'alert alert-error', text: d.error }));
@@ -395,7 +395,7 @@
             const what = c.setting !== undefined ? el('p', {}, el('code', { text: c.setting }), ' ', fmtCf(c.from), ' \u2192 ', el('strong', { text: fmtCf(c.to) }))
                 : el('div', {}, ...(c.rules || []).map(r => el('p', {}, el('strong', { text: (r.action === 'managed_challenge' ? 'Managed Challenge' : r.action === 'set_cache_settings' ? (r.action_parameters && r.action_parameters.cache ? 'Cache' : 'Do not cache') : r.action) + ': ' }), el('code', { class: 'break-all', text: r.expression }))));
             nodes.push(el('div', { class: 'card' }, el('h5', {}, f.label, ' ', el('span', { class: 'badge ' + st[1], text: st[0] })), muted(f.why),
-                f.status === 'todo' ? el('div', {}, what, el('p', { class: 'alert alert-warn', text: 'Risk: ' + f.risk }), el('p', {}, smallButton('Apply', 'cloudflare-apply', f.id, 'btn-primary'))) : (f.note ? muted(f.note) : null)));
+                f.status === 'todo' ? el('div', {}, f.note ? muted(f.note) : null, what, el('p', { class: 'alert alert-warn', text: 'Risk: ' + f.risk }), el('p', {}, smallButton('Apply', 'cloudflare-apply', f.id, 'btn-primary'))) : (f.note ? muted(f.note) : null)));
         }
         const ch = d.changes || [];
         if (ch.length) nodes.push(el('h5', { text: 'Changes Sitewright made' }), el('ul', {}, ...ch.map(x => el('li', {}, x.label + ' on ' + x.zone + ', ' + x.at + ' UTC by ' + (x.by || 'unknown') + ' ', x.undone_at ? el('span', { class: 'badge', text: 'undone' }) : smallButton('Undo', 'cloudflare-undo', x.id)))));
@@ -425,6 +425,7 @@
             el('p', {}, state.offset > 0 ? smallButton('Previous ' + state.limit, 'piwigo-photos-prev', site.id) : null, ' ', more ? smallButton('Next ' + state.limit, 'piwigo-photos-next', site.id) : null));
     }
 
+    let sgPresets = [];
     const SUGGEST_STATES = [['pending', 'Waiting for you'], ['approved', 'Approved, written in batches'], ['applied', 'Applied'], ['dismissed', 'Skipped'], ['failed', 'No suggestion']];
     /**
      * Suggested titles, descriptions and tags for a gallery's photos (Azure writes them; nothing reaches the gallery until Apply).
@@ -436,6 +437,15 @@
         sel.value = d.state || 'pending';
         const head = [el('h5', { text: 'Suggested titles, descriptions and tags' })];
         if (!d.azure) head.push(muted('To get suggestions, set up Azure OpenAI under Settings, Integrations (endpoint, deployment name and key). Each photo is sent to your Azure resource once, with its album and tag names; the wording is a setting (the default is a plain description of what is shown). Nothing is changed in the gallery until you press Apply.'));
+        const st = d.style || {}; sgPresets = st.presets || [];
+        const presets = el('select', { attrs: { id: 'sg-style-preset', 'aria-label': 'Start from' }, data: { change: 'piwigo-sg-preset' } }, el('option', { text: 'Start from an example…', attrs: { value: '' } }), ...(st.presets || []).map((p, n) => el('option', { text: p.label, attrs: { value: String(n) } })));
+        const ta = el('textarea', { attrs: { id: 'sg-style', rows: '5', maxlength: '1000', placeholder: 'For example: focus on the main object, say what it is first, do not describe the room.' } });
+        const loc = el('input', { attrs: { id: 'sg-location', maxlength: '200', placeholder: 'For example: Pueblo, Colorado' } });
+        ta.value = st.style || ''; loc.value = st.location || '';
+        head.push(el('details', { class: 'sg-style' }, el('summary', { text: 'How the suggestions are written for this gallery' + (st.style || st.location ? ' (set)' : '') }),
+            muted('What the model should focus on for these photos, and where they were taken so the wording is accurate. Leave it empty to use the general voice from Settings. It is told never to invent names, places or dates beyond what you give here. New suggestions use it; ones already written are not changed.'),
+            el('p', {}, presets), el('label', { text: 'Instruction for this gallery ', attrs: { for: 'sg-style' } }, ta), el('label', { text: 'Where the photos were taken (optional) ', attrs: { for: 'sg-location' } }, loc),
+            el('p', {}, smallButton('Save', 'piwigo-sg-style', site.id, 'btn-primary'))));
         const go = el('button', { class: 'btn btn-sm btn-primary', text: 'Suggest for the next photos', attrs: { type: 'button' }, data: { action: 'piwigo-suggest', id: site.id } });
         if (!(d.azure && Number(d.left) > 0)) go.disabled = true;
         head.push(el('p', {}, go, ' ', sel,
@@ -2092,6 +2102,7 @@
     window.addEventListener('beforeunload', e => { if (settingsData && Object.keys(settingsState.edits).length) { e.preventDefault(); e.returnValue = ''; } });
     document.addEventListener('input', e => {
         if (e.target.id === 'settings-search') { settingsState.q = e.target.value.trim(); if (settingsData) drawSettings(); return; }
+        if (e.target.dataset && e.target.dataset.change === 'piwigo-sg-preset') { const p = sgPresets[Number(e.target.value)]; const ta = document.getElementById('sg-style'); if (p && ta) ta.value = p.text; return; }
         if (e.target.dataset && e.target.dataset.change === 'piwigo-sg-state') { piwigoSuggest.state = e.target.value; piwigoSuggest.offset = 0; piwigoSuggest.editing = null; loadPiwigoSuggest(); return; }
         if (e.target.dataset && e.target.dataset.change === 'piwigo-issue') { piwigoPhotos.issue = e.target.value; piwigoPhotos.offset = 0; loadPiwigoPhotos(); return; }
         if (e.target.dataset && e.target.dataset.change === 'sites-pick-all') { for (const c of document.querySelectorAll('#sites-list .site-pick')) c.checked = e.target.checked; return; }
@@ -2179,6 +2190,10 @@
             const ids = [...document.querySelectorAll('#piwigo-suggest [data-action="piwigo-sg-apply"]')].map(b => Number(b.dataset.id));
             if (!ids.length || !confirm('Apply ' + ids.length + ' suggestions to the gallery? Each fills in only what is missing, and Undo puts it back.')) return;
             await applySuggestions(ids);
+        },
+        'piwigo-sg-style': async () => {
+            try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/suggest-style', { style: document.getElementById('sg-style').value, location: document.getElementById('sg-location').value }); showToast(r.message || 'Saved.'); } catch (e) { showToast(e.message, 'error'); }
+            loadPiwigoSuggest();
         },
         'piwigo-sg-approve-all': async t => {
             if (!confirm('Approve every waiting suggestion? A few photos at a time are then written to the gallery on their own, each filling in only what is missing; you can stop the batches and undo any photo.')) return;

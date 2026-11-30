@@ -22,10 +22,38 @@ final class PiwigoSuggest
         return $open ? (int)$open['id'] : Jobs::enqueue('piwigo_suggest', ['site_id' => $siteId] + ($ids ? ['photo_ids' => $ids] : []), $userId, 0, 1);
     }
 
-    /** @return string the instruction every request starts with: the owner's voice setting plus fixed rules that keep the model to what it can see */
-    public static function instruction(): string
+    /** Starting points for the per-gallery instruction; the owner edits them. */
+    public const PRESETS = [
+        'objects' => ['Objects and artifacts (museums, collections)', 'Focus on the main object only. Say what it is first: its type, and its make, model, era or use when that is recognizable from its shape or from markings, labels or placards visible in the photo. Then how it looks (colour, condition, notable parts). Do not describe the room, the lighting, the floor or the visitors unless the object cannot be understood without them.'],
+        'landscape' => ['Landscape photography', 'Name the kind of landscape and its main features (mountains, canyon, river, forest, desert, coast), the light and the time of day or season when they can be seen, and the mood. Use the location given to be accurate, but do not name specific places that are not in the context.'],
+        'people' => ['People and events', 'Say what is happening and the setting in one short sentence. Never name or identify anyone and do not guess ages. Keep it warm and factual.'],
+        'nature' => ['Wildlife, plants and close-ups', 'Name the animal, plant or fungus when it is clearly identifiable, and what it is doing or showing; otherwise describe it generally. Mention the habitat only if it helps identify the subject.'],
+    ];
+
+    /** @return array{style:string,location:string} what the owner set for this gallery */
+    public static function styleFor(int $siteId): array
     {
-        return 'You write the title, description and tags for one photo in a photo gallery. The title is a short plain label and the description simply explains what is shown. ' . trim((string)Config::get('piwigo_ai.voice')) . "\n"
+        $db = Database::getInstance();
+        $r = $siteId > 0 ? $db->fetchOne('SELECT suggest_style, suggest_location FROM `' . $db->t('site_piwigo') . '` WHERE site_id = :s', ['s' => $siteId]) : null;
+        return ['style' => trim((string)($r['suggest_style'] ?? '')), 'location' => trim((string)($r['suggest_location'] ?? ''))];
+    }
+
+    /** Saves the instruction and the location for one gallery (plain text; empty clears it). @throws JobFailedException when the gallery is not connected */
+    public static function saveStyle(int $siteId, string $style, string $location): void
+    {
+        $clean = static fn (string $v, int $max): ?string => ($t = mb_substr(trim((string)preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/u', '', strip_tags($v))), 0, $max)) === '' ? null : $t;
+        $db = Database::getInstance();
+        if (!$db->fetchOne('SELECT 1 x FROM `' . $db->t('site_piwigo') . '` WHERE site_id = :s', ['s' => $siteId])) { throw new JobFailedException('Connect the gallery first (the Piwigo key).', 409); }
+        $db->query('UPDATE `' . $db->t('site_piwigo') . '` SET suggest_style = :a, suggest_location = :l WHERE site_id = :s', ['a' => $clean($style, 1000), 'l' => $clean($location, 200), 's' => $siteId]);
+    }
+
+    /** @return string the instruction every request starts with: the gallery's own instruction (else the global voice) plus fixed rules that keep the model to what it can see */
+    public static function instruction(int $siteId = 0): string
+    {
+        $mine = self::styleFor($siteId);
+        $voice = $mine['style'] !== '' ? 'For this gallery: ' . $mine['style'] : trim((string)Config::get('piwigo_ai.voice'));
+        $where = $mine['location'] !== '' ? "\nThe photos in this gallery were taken at or of: " . $mine['location'] . '. You may use this to make the wording accurate (for example the right region or setting); never add place names beyond it.' : '';
+        return 'You write the title, description and tags for one photo in a photo gallery. The title is a short plain label and the description simply explains what is shown. ' . $voice . $where . "\n"
             . 'Rules: describe only what is visible or given in the context; never invent place names, people\'s names, dates or events that are not in the context; do not identify people. '
             . 'Answer with one JSON object: {"title": a short title of at most 8 words, "description": one or two sentences, "tags": 3 to 6 short lowercase tags}. No markdown.';
     }
@@ -80,7 +108,7 @@ final class PiwigoSuggest
                 $info = Piwigo::get($base, $key, 'pwg.images.getInfo&image_id=' . $pid, $deadline);
                 $info = is_array($info) ? $info : [];
                 [$mime, $bytes] = self::picture($base, $key, $info);
-                [$out, $err] = Azure::describe(self::instruction(), self::context($info), $mime, $bytes);
+                [$out, $err] = Azure::describe(self::instruction($id), self::context($info), $mime, $bytes);
             } catch (JobFailedException $e) { $out = null; $err = $e->getMessage(); }
             if ($out === null) {
                 // a problem with Azure itself (key, deployment, quota) stops the batch; a problem with one photo is recorded and the batch goes on
@@ -127,7 +155,7 @@ final class PiwigoSuggest
             return ['id' => (int)$r['id'], 'photo_id' => (int)$r['photo_id'], 'name' => $r['name'], 'file' => $r['file'], 'issues' => (string)$r['issues'], 'title' => $r['title'], 'description' => $r['description'], 'tags' => (array)json_decode((string)$r['tags'], true), 'state' => (string)$r['state'], 'error' => $r['error'], 'applied_at' => $r['applied_at']];
         }, $db->fetchAll("SELECT s.id, s.photo_id, p.name, p.file, p.issues, s.title, s.description, s.tags, s.state, s.error, s.applied_at FROM `$sg` s LEFT JOIN `$ph` p ON p.site_id = s.site_id AND p.photo_id = s.photo_id WHERE s.site_id = :s AND s.state = :t ORDER BY s.photo_id LIMIT " . max(1, min(100, $limit)) . ' OFFSET ' . max(0, $offset), ['s' => $siteId, 't' => $state]));
         $left = (int)($db->fetchOne("SELECT COUNT(*) n FROM `$ph` p LEFT JOIN `$sg` s ON s.site_id = p.site_id AND s.photo_id = p.photo_id WHERE p.site_id = :s AND p.issues <> '' AND s.photo_id IS NULL", ['s' => $siteId])['n'] ?? 0);
-        return ['counts' => $counts, 'left' => $left, 'items' => $items, 'azure' => Azure::configured(), 'state' => $state];
+        return ['counts' => $counts, 'left' => $left, 'items' => $items, 'azure' => Azure::configured(), 'state' => $state, 'style' => self::styleFor($siteId) + ['presets' => array_map(static fn (array $p): array => ['label' => $p[0], 'text' => $p[1]], array_values(self::PRESETS))]];
     }
 
     /** The person edited a suggestion before applying it (or only fixed a word). */

@@ -31,7 +31,7 @@ $web = function () use ($API, $Z, &$st) {
             if ($r['method'] === 'PUT') { $st['phases'][$ph] = ['id' => md5($ph), 'rules' => []]; foreach (json_decode($r['body'], true)['rules'] as $x) { $x['id'] = md5('r' . ++$st['n']); $st['phases'][$ph]['rules'][] = $x; } return $ok($st['phases'][$ph]); }
             return isset($st['phases'][$ph]) ? $ok($st['phases'][$ph]) : [404, [], '{"success":false,"errors":[{"message":"could not find entrypoint"}]}'];
         };
-        $pages["$API/zones/$Z/rulesets/" . md5($ph) . '/rules'] = function ($r) use (&$st, $ph, $ok) { $x = json_decode($r['body'], true); $x['id'] = md5('r' . ++$st['n']); $st['phases'][$ph]['rules'][] = $x; $st['calls'][] = 'POST rule ' . $ph; return $ok($st['phases'][$ph]); };
+        $pages["$API/zones/$Z/rulesets/" . md5($ph) . '/rules'] = function ($r) use (&$st, $ph, $ok) { $x = json_decode($r['body'], true); $x['id'] = md5('r' . ++$st['n']); $pos = $x['position']['index'] ?? null; unset($x['position']); if ($pos === 1) { array_unshift($st['phases'][$ph]['rules'], $x); } else { $st['phases'][$ph]['rules'][] = $x; } $st['calls'][] = 'POST rule ' . $ph; return $ok($st['phases'][$ph]); };
         for ($i = 1; $i <= 12; $i++) { $rid = md5('r' . $i); $pages["$API/zones/$Z/rulesets/" . md5($ph) . "/rules/$rid"] = function ($r) use (&$st, $ph, $rid, $ok) { $st['phases'][$ph]['rules'] = array_values(array_filter($st['phases'][$ph]['rules'], fn ($x) => $x['id'] !== $rid)); $st['calls'][] = 'DELETE rule'; return $ok(['id' => $rid]); }; }
     }
     fakeWeb($pages);
@@ -40,9 +40,9 @@ $fix = fn (array $p, string $id) => array_values(array_filter($p['fixes'], fn ($
 $skip = ['id' => md5('skip'), 'action' => 'skip', 'enabled' => true, 'description' => 'SkipSec for HQ', 'expression' => '(ip.src eq 192.0.2.1)'];
 
 test('panel: without the token it says so and touches nothing; with it, the zone is found and each fix says todo, done or covered with the exact change', function () use ($db, $reset, $web, $fix, &$st) {
-    $id = $reset(); Config::set('cloudflare.write_token', ''); $p = CloudflareFixes::panel($id); eq($p['configured'], false); ok($p['error'] !== null && $p['fixes'] === []);
+    $id = $reset(); Config::set('cloudflare.skip_ips', ''); Config::set('cloudflare.write_token', ''); $p = CloudflareFixes::panel($id); eq($p['configured'], false); ok($p['error'] !== null && $p['fixes'] === []);
     Config::set('cloudflare.write_token', 'cf_' . str_repeat('x', 40)); $web(); $p = CloudflareFixes::panel($id);
-    eq([$p['zone']['name'], $p['platform']], ['shop.example', 'wordpress']); eq(array_column($p['fixes'], 'id'), ['shield', 'cache', 'hsts', 'always_https', 'min_tls', 'early_hints', 'brotli', 'http3']);
+    eq([$p['zone']['name'], $p['platform']], ['shop.example', 'wordpress']); eq(array_column($p['fixes'], 'id'), ['skip_ips', 'shield', 'cache', 'hsts', 'always_https', 'min_tls', 'early_hints', 'brotli', 'http3']);
     eq([$fix($p, 'shield')['status'], $fix($p, 'hsts')['status'], $fix($p, 'min_tls')['status'], $fix($p, 'brotli')['status']], ['todo', 'todo', 'todo', 'done']);
     eq($fix($p, 'min_tls')['change'], ['setting' => 'min_tls_version', 'from' => '1.0', 'to' => '1.2']); ok(str_contains($fix($p, 'shield')['change']['rules'][0]['expression'], '/wp-login.php'));
     ok(!array_filter($st['calls'], fn ($c) => str_starts_with($c, 'PATCH') || str_starts_with($c, 'POST') || str_starts_with($c, 'PUT') || str_starts_with($c, 'DELETE')), 'viewing changes nothing');
@@ -90,4 +90,20 @@ test('the Cloudflare routes are for administrators only, the sites list says whe
     $id = $reset(); $d = resp(fn () => (new Sitewright\Core\SiteController())->list([])); eq($d['json']['data']['cloudflare_ready'], true);
     $db->insert('cloudflare_changes', ['site_id' => $id, 'zone_id' => str_repeat('a', 32), 'zone_name' => 'z', 'fix' => 'brotli', 'kind' => 'setting', 'target' => 'brotli']);
     resp(fn () => (new Sitewright\Core\SiteController())->delete(['id' => (string)$id])); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_cloudflare_changes')['n'], 0);
+});
+
+test('own addresses skip security: nothing without addresses; bad and wide ones are refused; the rule goes FIRST with the same skips the owner uses; a changed list replaces only our rule; a zone whose own skip rule already has them is covered', function () use ($db, $reset, $web, $fix, $ed, $skip, &$st) {
+    [$ok, $bad] = CloudflareFixes::parseIps("203.0.113.5, 198.51.100.0/24\n2001:DB8::1  0.0.0.0/0 10.0.0.0/8 203.0.113.5 999.1.1.1 2001:db8::/16 1.2.3.4/abc"); eq($ok, ['203.0.113.5', '198.51.100.0/24', '2001:db8::1']); eq($bad, ['0.0.0.0/0', '10.0.0.0/8', '999.1.1.1', '2001:db8::/16', '1.2.3.4/abc']);
+    eq(count(CloudflareFixes::parseIps(implode(' ', array_map(fn ($i) => "203.0.113.$i", range(1, 40))))[0]), 20, 'at most 20');
+    $id = $reset(); Config::set('cloudflare.skip_ips', ''); $web(); $f = $fix(CloudflareFixes::panel($id), 'skip_ips'); eq($f['status'], 'setup'); throws(ResponseException::class, fn () => CloudflareFixes::apply($id, 'skip_ips', false, $ed));
+    Config::set('cloudflare.skip_ips', '203.0.113.5 198.51.100.7'); $st['phases']['http_request_firewall_custom'] = ['id' => md5('http_request_firewall_custom'), 'rules' => [['id' => md5('c1'), 'action' => 'managed_challenge', 'enabled' => true, 'description' => 'Login', 'expression' => '(http.request.uri.path contains "/wp-login.php")']]]; $web();
+    eq($fix(CloudflareFixes::panel($id), 'skip_ips')['status'], 'todo'); CloudflareFixes::apply($id, 'skip_ips', false, $ed); $r = $st['phases']['http_request_firewall_custom']['rules'];
+    eq([$r[0]['action'], $r[0]['expression'], $r[0]['action_parameters']['ruleset'], $r[1]['action']], ['skip', '(ip.src in {203.0.113.5 198.51.100.7})', 'current', 'managed_challenge'], 'first, before the challenge'); ok(in_array('waf', $r[0]['action_parameters']['products'], true) && in_array('http_ratelimit', $r[0]['action_parameters']['phases'], true));
+    eq($fix(CloudflareFixes::panel($id), 'skip_ips')['status'], 'done');
+    Config::set('cloudflare.skip_ips', '203.0.113.5 198.51.100.7 192.0.2.9'); $f = $fix(CloudflareFixes::panel($id), 'skip_ips'); eq($f['status'], 'todo'); ok(str_contains($f['note'], 'changed'));
+    CloudflareFixes::apply($id, 'skip_ips', false, $ed); $r = $st['phases']['http_request_firewall_custom']['rules']; eq(count($r), 2, 'the old rule of ours is gone, nothing else touched'); ok(str_contains($r[0]['expression'], '192.0.2.9') && $r[1]['description'] === 'Login');
+    eq((int)$db->fetchOne("SELECT COUNT(*) n FROM sw_cloudflare_changes WHERE fix = 'skip_ips' AND undone_at IS NULL")['n'], 1);
+    $c = $db->fetchOne("SELECT id FROM sw_cloudflare_changes WHERE fix = 'skip_ips' AND undone_at IS NULL"); CloudflareFixes::undo($id, (int)$c['id'], $ed); eq(array_column($st['phases']['http_request_firewall_custom']['rules'], 'description'), ['Login']);
+    $id = $reset(); Config::set('cloudflare.skip_ips', '203.0.113.10 203.0.113.11'); $st['phases']['http_request_firewall_custom'] = ['id' => md5('http_request_firewall_custom'), 'rules' => [['id' => md5('s'), 'action' => 'skip', 'enabled' => true, 'description' => 'SkipSec for HQ', 'expression' => '(ip.src eq 203.0.113.10) or (ip.src eq 203.0.113.11) or (ip.src eq 203.0.113.12)']]]; $web();
+    $f = $fix(CloudflareFixes::panel($id), 'skip_ips'); eq($f['status'], 'covered'); ok(str_contains($f['note'], 'SkipSec for HQ')); Config::set('cloudflare.skip_ips', '');
 });

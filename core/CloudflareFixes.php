@@ -6,7 +6,7 @@ namespace Sitewright\Core;
 /**
  * What Sitewright can change at Cloudflare for a site, one fix at a time: shown first (the exact setting or rule and what it replaces), applied only on a press by an administrator,
  * logged with the previous value, and undoable. Rules are only ever APPENDED to the end of a ruleset and carry the description prefix "Sitewright: "; Sitewright never edits or removes a rule it did not create,
- * never creates a skip rule, and a challenge is the strongest action it takes. The token for changes is separate from the read-only traffic and DNS tokens.
+ * creates a skip rule only for the addresses the owner lists in Settings (never anyone else's), and a challenge is the strongest action it takes. The token for changes is separate from the read-only traffic and DNS tokens.
  */
 final class CloudflareFixes
 {
@@ -15,6 +15,7 @@ final class CloudflareFixes
 
     /** Fix catalog: id => [label, why, kind setting|rules, platforms (empty = all), risk]. The change itself is worked out per site in change(). */
     private const FIXES = [
+        'skip_ips' => ['Let my own addresses skip Cloudflare security', 'Your own addresses (listed in Settings, Integrations) are never challenged, rate limited or caught by the firewall on this zone, including the login challenge. The rule goes first so the rules after it do not apply to them.', 'rules', [], 'Anyone on those addresses skips the protections, so list only addresses that are yours and not shared with strangers (an office, a home line, your servers). A wide range or a shared address weakens the zone.'],
         'shield' => ['Challenge visitors at the login and admin pages', 'Bots hammer the login and admin addresses of almost every site. A Managed Challenge lets real visitors through after a moment and stops most bots, and it is never a block.', 'rules', [], 'Someone who fails the challenge cannot sign in until they pass it; scripts that call the admin address (not the usual API paths) will be challenged too.'],
         'cache' => ['Cache public pages at Cloudflare', 'Pages are kept at Cloudflare for as long as the site allows, so visitors get them without waiting for the site. Logged-in visitors, carts, checkout and the admin are never cached.', 'rules', ['wordpress'], 'A change you publish can take until the cache expires to show; purge the cache in Cloudflare to show it at once.'],
         'hsts' => ['Turn on HSTS (6 months)', 'Tells browsers to use https only for this site, which closes a downgrade attack and clears the audit\'s HSTS finding. Also sends X-Content-Type-Options: nosniff.', 'setting', [], 'Browsers remember it for 6 months, so every page and subdomain-free address of the site must work on https first. Press only when the whole site does.'],
@@ -75,7 +76,12 @@ final class CloudflareFixes
                 [$sid, $want] = self::SETTINGS[$fix]; $before = $cf->setting($zone['id'], $sid); $cf->setSetting($zone['id'], $sid, $want); $after = $want; $target = $sid; $ids = null;
             } else {
                 $ids = []; $target = $fix;
-                foreach ($st['change']['rules'] as $rule) { $ids[] = $cf->addRule($zone['id'], (string)$st['change']['phase'], $rule); }
+                if (!empty($st['change']['replace'])) {   // the list of addresses changed: the earlier Sitewright rule goes first
+                    $old = $db->fetchOne('SELECT id, after_json FROM `' . $db->t('cloudflare_changes') . '` WHERE site_id = :s AND fix = :f AND undone_at IS NULL ORDER BY id DESC LIMIT 1', ['s' => $siteId, 'f' => $fix]);
+                    foreach ((array)(json_decode((string)($old['after_json'] ?? ''), true)['rules'] ?? []) as $r) { $cf->deleteRule($zone['id'], (string)($r['ruleset_id'] ?? ''), (string)($r['rule_id'] ?? '')); }
+                    if ($old) { $db->update('cloudflare_changes', ['undone_at' => gmdate('Y-m-d H:i:s')], ['id' => (int)$old['id']]); }
+                }
+                foreach ($st['change']['rules'] as $rule) { $ids[] = $cf->addRule($zone['id'], (string)$st['change']['phase'], $rule, !empty($st['change']['first'])); }
                 $after = $st['change']['rules'];
             }
         } catch (CloudflareException $e) { Response::error($e->getMessage(), 502); }
@@ -120,6 +126,25 @@ final class CloudflareFixes
             $fine = match ($fix) { 'hsts' => ($cur['strict_transport_security']['enabled'] ?? false) === true, 'min_tls' => in_array((string)$cur, ['1.2', '1.3'], true), default => $cur === $want };
             return $fine ? ['status' => 'done', 'note' => $mine ? 'Done by Sitewright.' : 'Already set at Cloudflare.', 'change' => $change] : ['status' => 'todo', 'note' => '', 'change' => $change];
         }
+        if ($fix === 'skip_ips') {
+            [$ips, $bad] = self::parseIps((string)Config::get('cloudflare.skip_ips'));
+            $rule = ['action' => 'skip', 'description' => self::PREFIX . 'skip security for my addresses', 'enabled' => true, 'expression' => '(ip.src in {' . implode(' ', $ips) . '})',
+                'action_parameters' => ['ruleset' => 'current', 'phases' => ['http_ratelimit', 'http_request_firewall_managed', 'http_request_sbfm'], 'products' => ['bic', 'hot', 'rateLimit', 'securityLevel', 'uaBlock', 'waf', 'zoneLockdown']]];
+            $change = ['phase' => 'http_request_firewall_custom', 'first' => true, 'rules' => [$rule], 'addresses' => $ips];
+            if (!$ips) { return ['status' => 'setup', 'note' => 'Add your addresses first (Settings, Integrations: "Cloudflare: addresses that skip security").' . ($bad ? ' Not accepted: ' . implode(', ', array_slice($bad, 0, 5)) . '.' : ''), 'change' => $change]; }
+            $ep = $cf->entrypoint($zone, 'http_request_firewall_custom');
+            if ($mine) {
+                $was = json_decode((string)($db->fetchOne('SELECT after_json FROM `' . $db->t('cloudflare_changes') . '` WHERE id = :i', ['i' => $mine['id']])['after_json'] ?? ''), true)['value'][0]['expression'] ?? null;
+                if ($was === $rule['expression']) { return ['status' => 'done', 'note' => 'Done by Sitewright.' . ($bad ? ' Not accepted: ' . implode(', ', array_slice($bad, 0, 5)) . '.' : ''), 'change' => $change]; }
+                return ['status' => 'todo', 'note' => 'The list of addresses changed since this rule was added. Applying replaces the earlier Sitewright rule.', 'change' => $change + ['replace' => true]];
+            }
+            foreach (($ep['rules'] ?? []) as $r) {
+                if (($r['enabled'] ?? true) !== true || ($r['action'] ?? '') !== 'skip') { continue; }
+                $x = (string)($r['expression'] ?? ''); $all = true; foreach ($ips as $ip) { if (!str_contains($x, $ip)) { $all = false; } }
+                if ($all) { return ['status' => 'covered', 'note' => 'These addresses already skip security through the rule "' . mb_substr((string)($r['description'] ?? 'unnamed'), 0, 80) . '".', 'change' => $change]; }
+            }
+            return ['status' => 'todo', 'note' => $bad ? 'Not accepted and left out: ' . implode(', ', array_slice($bad, 0, 5)) . '.' : '', 'change' => $change];
+        }
         if ($fix === 'shield') {
             $sh = self::shieldFor($platform, $site); $ep = $cf->entrypoint($zone, 'http_request_firewall_custom');
             $change = ['phase' => 'http_request_firewall_custom', 'rules' => [['action' => 'managed_challenge', 'description' => self::PREFIX . 'login and admin shield', 'expression' => $sh['expression'], 'enabled' => true]]];
@@ -141,6 +166,25 @@ final class CloudflareFixes
         $ep = $cf->entrypoint($zone, 'http_request_cache_settings');
         foreach (($ep['rules'] ?? []) as $r) { if (($r['enabled'] ?? true) === true && ($r['action'] ?? '') === 'set_cache_settings' && ($r['action_parameters']['cache'] ?? null) === true) { return ['status' => 'covered', 'note' => 'This zone already has a cache rule ("' . mb_substr((string)($r['description'] ?? 'unnamed'), 0, 80) . '"). Sitewright does not add a second one.', 'change' => $change]; } }
         return ['status' => 'todo', 'note' => '', 'change' => $change];
+    }
+
+    /**
+     * The addresses the owner listed (commas, spaces or new lines): IPv4 or IPv6, with an optional /prefix. Wide ranges are refused (no IPv4 wider than /16, no IPv6 wider than /32) because a skip rule for a
+     * wide range lets strangers past every protection. @return array{0:list<string>,1:list<string>} accepted, refused
+     */
+    public static function parseIps(string $raw): array
+    {
+        $ok = []; $bad = [];
+        foreach (preg_split('/[\s,;]+/', trim($raw), -1, PREG_SPLIT_NO_EMPTY) ?: [] as $t) {
+            $ip = $t; $len = null;
+            if (str_contains($t, '/')) { [$ip, $l] = explode('/', $t, 2); if (!ctype_digit($l)) { $bad[] = mb_substr($t, 0, 60); continue; } $len = (int)$l; }
+            $v4 = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false; $v6 = !$v4 && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false;
+            if (!$v4 && !$v6) { $bad[] = mb_substr($t, 0, 60); continue; }
+            if ($len !== null && ($v4 ? ($len < 16 || $len > 32) : ($len < 32 || $len > 128))) { $bad[] = mb_substr($t, 0, 60); continue; }
+            $n = $v6 ? strtolower($ip) . ($len === null ? '' : '/' . $len) : $ip . ($len === null ? '' : '/' . $len);
+            if (!in_array($n, $ok, true)) { $ok[] = $n; }
+        }
+        return [array_slice($ok, 0, 20), $bad];
     }
 
     /** The challenge rule for a platform: the expression and the paths another rule must already cover to count as protection. @return ?array{expression:string,needles:list<string>} */
