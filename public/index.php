@@ -192,7 +192,7 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
 
                 <div class="view cols" id="view-site-audit"><div class="card">
                     <h3>Site audit</h3>
-                    <p class="text-muted">Crawls a whole site politely, checks every page and lists what to fix: broken links, missing titles and descriptions, duplicates, thin pages, slow pages, pages nothing links to. Each audit is compared with the previous one, and new high-priority problems raise an alert.</p>
+                    <p class="text-muted">Crawls a whole site politely, checks every page and lists what to fix: broken links, missing titles and descriptions, duplicates, thin pages, slow pages, pages nothing links to. Each audit is compared with the previous one, and new high-priority problems raise an alert. Every problem type has a How to fix list of exact steps, and a button that makes the change for you where that is safe (redirects, or fixes through the WordPress plugin).</p>
                     <?php if ($user && $user['role'] !== 'viewer'): ?>
                     <form id="audit-form" class="form form-inline" autocomplete="off">
                         <div class="form-group"><label for="audit-url">Site address</label><input type="url" id="audit-url" placeholder="https://example.com" required maxlength="500"></div>

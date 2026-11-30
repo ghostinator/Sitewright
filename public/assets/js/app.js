@@ -107,6 +107,7 @@
             section('Basics', resultRow('HTTPS (final URL)', yn(r.security.uses_https)), resultRow('Viewport meta tag present', yn(r.viewport.has_viewport)),
                 resultRow('Structured data (JSON-LD)', yn(r.structured_data.has_schema)), resultRow('Word count', r.basic.word_count),
                 resultRow('Canonical', r.basic.canonical || 'none'), resultRow('Language', r.basic.lang || 'not set'), resultRow('noindex', yn(r.basic.noindex))),
+            data.findings && data.findings.length ? section('More findings', ...data.findings.map(f => el('div', { class: 'finding' }, sevBadge(f.severity), ' ', el('strong', { text: f.title }), f.detail ? el('div', {}, el('small', { class: 'text-muted break-all', text: f.detail })) : null, howTo(f.remedy)))) : null,
             muted('Heuristic checks based on one server-side fetch.'),
             el('p', { class: 'no-print' }, printButton('SEO analysis: ' + data.url)),
             opts && opts.canWatch ? el('p', {}, el('button', { class: 'btn btn-secondary', text: 'Watch this page', attrs: { type: 'button' }, data: { action: 'watch-add', url: data.url } }),
@@ -863,11 +864,29 @@
             smallButton('Run on selected sites', 'sites-bulk', '', 'btn-primary'), ' ', smallButton('Run on all sites', 'sites-bulk-all', ''), el('div', { class: 'list-area', attrs: { id: 'bulk-result' } }));
     }
 
+    /** The manual steps for a finding, as plain text in a collapsed list. Server text is never HTML. */
+    function howTo(remedy) {
+        const steps = (remedy && remedy.steps) || [];
+        return steps.length ? el('details', { class: 'how-to' }, el('summary', { text: 'How to fix' }), el('ol', {}, ...steps.map(x => el('li', { text: String(x) })))) : null;
+    }
+
+    /** The one-click fix for a finding type: a button when it can run, the reason when it cannot; viewers only get a note. */
+    function fixControl(remedy, auditId, code, canEdit) {
+        const f = remedy && remedy.fix;
+        if (!f) return null;
+        if (!canEdit) return el('div', { class: 'fix-row' }, el('small', { class: 'text-muted', text: 'A one-click fix exists (' + f.label + '); editors can press it.' }));
+        if (!f.available) return el('div', { class: 'fix-row' }, el('small', { class: 'text-muted', text: f.why_not || 'This fix is not available right now.' }));
+        return el('div', { class: 'fix-row' }, el('button', { class: 'btn btn-secondary btn-sm', text: f.label, attrs: { type: 'button' },
+            data: Object.assign({ action: 'audit-fix', audit: auditId, fix: f.action, code }, f.confirm ? { confirm: '1' } : {}) }), ' ', el('span', { class: 'fix-msg', attrs: { 'aria-live': 'polite' } }));
+    }
+
     function renderSiteAuditReport(container, data, canEdit = true) {
         const a = data.audit, s = a.summary || {};
+        const empty = Number(a.pages) === 0;   // nothing was read (robots.txt blocked the site): no score, and every old issue must not be called fixed
         const lines = [el('p', { class: 'no-print' }, exportLink('/audit/' + a.id + '?part=issues', 'Download issues (CSV)'), ' ', exportLink('/audit/' + a.id + '?part=pages', 'Download pages (CSV)'), ' ', printButton('Site audit: ' + a.base_url)),
-            el('p', {}, el('strong', { text: a.base_url }), ' ' + a.pages + ' pages checked, average score ' + (s.avg_score === null || s.avg_score === undefined ? '–' : s.avg_score) + '/100.'
+            empty ? el('p', {}, el('strong', { text: a.base_url })) : el('p', {}, el('strong', { text: a.base_url }), ' ' + a.pages + ' pages checked, average score ' + (s.avg_score === null || s.avg_score === undefined ? '–' : s.avg_score) + '/100.'
             + (s.new !== null && s.new !== undefined ? ' Since the previous audit: ' + s.new + ' new, ' + s.fixed + ' fixed.' : ' This is the first audit of this site, so there is nothing to compare with yet.'))];
+        if (s.note) lines.push(el('div', { class: 'alert alert-warn', text: String(s.note) }));
         if (Number(a.stopped_early)) lines.push(el('div', { class: 'alert alert-warn', text: 'The audit stopped early at its page or time limit, so some pages were not checked. Raise the limits under Settings → Monitoring to cover more.' }));
         if (s.issues_truncated) lines.push(muted('There were more issues than are stored; the list shows the first 5,000.'));
         if (Number(s.actions_skipped) > 0) lines.push(muted(fmtInt(s.actions_skipped) + ' link' + (Number(s.actions_skipped) === 1 ? '' : 's') + ' that trigger an action (share buttons, add to cart, log out) were left out: they are not pages.'));
@@ -887,7 +906,7 @@
         }
         const types = data.types || [];
         if (!types.length) { lines.push(el('div', { class: 'alert alert-info', text: 'No issues found.' })); return setContent(container, ...lines); }
-        const rows = types.map(t => el('tr', {}, el('td', {}, sevBadge(t.severity)), el('td', {}, el('strong', { text: t.title }), el('br'), el('small', { class: 'text-muted', text: t.advice })), el('td', { text: String(t.count) }),
+        const rows = types.map(t => el('tr', {}, el('td', {}, sevBadge(t.severity)), el('td', { class: 'audit-problem' }, el('strong', { text: t.title }), el('br'), el('small', { class: 'text-muted', text: t.advice }), howTo(t.remedy), fixControl(t.remedy, a.id, t.code, canEdit)), el('td', { text: String(t.count) }),
             el('td', {}, el('button', { class: 'btn btn-secondary btn-sm', text: 'Show pages', attrs: { type: 'button' }, data: { action: 'audit-issues', id: a.id, code: t.code } }))));
         setContent(container, ...lines, tableOf(['Priority', 'Problem', 'Count', ''], rows));
     }
@@ -2203,6 +2222,24 @@
         'redirect-accept': async t => {
             await apiRequest('POST', '/redirections', { source_url: t.dataset.uri, target_url: t.dataset.target, redirect_type: '301', project_id: Number(t.dataset.project) || 0 });
             showToast('Redirect created: ' + t.dataset.uri + ' → ' + t.dataset.target); load404();
+        },
+        'audit-fix': async t => {
+            const row = t.closest('.fix-row'), msg = row.querySelector('.fix-msg'), isHsts = t.dataset.confirm === '1';
+            if (isHsts && !confirm('Browsers will then insist on https for this site for a year. Only do this if the whole site works over https and the certificate renews itself.')) return;
+            t.disabled = true; setContent(msg, null);
+            try {
+                const params = { code: t.dataset.code };
+                if (t.dataset.fix === 'redirect') {
+                    const d = await apiRequest('GET', '/site-audits/' + encodeURIComponent(t.dataset.audit) + '/issues?code=' + encodeURIComponent(t.dataset.code) + '&limit=50');
+                    params.urls = [...new Set((d.issues || []).map(i => i.url))].slice(0, 50);
+                }
+                if (isHsts) { params.hsts = true; params.confirm_hsts = true; }
+                const r = await apiRequest('POST', '/site-audits/' + encodeURIComponent(t.dataset.audit) + '/fix', { action: t.dataset.fix, params });
+                setContent(msg, el('span', { text: (r.message || 'Done.') + ' Run the audit again to confirm.' }));   // stays disabled: pressing twice would only repeat it
+            } catch (err) {
+                t.disabled = false;
+                setContent(msg, el('div', { class: 'alert alert-error', attrs: { role: 'alert' }, text: err.message }));
+            }
         },
         'alerts-pause': async t => { const site = document.getElementById('alerts-pause-site'); await apiRequest('POST', '/alerts/mute', { project_id: Number(site && site.value) || 0, hours: Number(t.dataset.hours) }); showToast('Alerts paused'); loadAlerts(); },
         'alerts-resume': async t => { await apiRequest('DELETE', '/alerts/mute/' + encodeURIComponent(t.dataset.id)); showToast('Alerts resumed'); loadAlerts(); },

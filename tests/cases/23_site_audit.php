@@ -171,3 +171,18 @@ test('audit: starting addresses saved from an older crawl that are share or add-
     $r = $run('https://aud.example/', $id); foreach (array_column($GLOBALS['__calls'], 'url') as $u) { ok(!str_contains($u, 'share=') && !str_contains($u, 'add-to-cart'), "an action address was fetched: $u"); }
     eq((int)$db->fetchOne("SELECT COUNT(*) n FROM sw_audit_issues WHERE audit_id = :a AND code = 'orphan_page'", ['a' => $r['audit_id']])['n'], 0);
 });
+test('audit type summary uses the highest severity actually stored for that type, not the catalog default', function () use ($db, $reset) {
+    $reset(); $id = (int)$db->insert('audits', ['project_id' => 0, 'base_url' => 'https://sev.example/', 'status' => 'done', 'pages' => 1, 'summary' => json_encode(['by_code' => ['cert_expiring' => 1]])]);
+    $db->insert('audit_issues', ['audit_id' => $id, 'code' => 'cert_expiring', 'severity' => 'low', 'url' => 'https://sev.example/']);
+    $t = call(SiteAuditController::class, 'show', ['method' => 'GET'], ['id' => (string)$id])['json']['data']['types'];
+    eq($t[0]['severity'], 'low', 'the stored row says low even though the catalog says high');
+    $db->insert('audit_issues', ['audit_id' => $id, 'code' => 'cert_expiring', 'severity' => 'medium', 'url' => 'https://sev.example/b']);
+    eq(call(SiteAuditController::class, 'show', ['method' => 'GET'], ['id' => (string)$id])['json']['data']['types'][0]['severity'], 'medium');
+});
+test('single-page analysis returns findings with steps and no fix, and keeps the old keys', function () use ($db) {
+    fakeWeb(['https://find.example/' => [200, ['Content-Type' => 'text/html'], '<!doctype html><html lang="en"><head><title>A fine page title that is long enough ok</title></head><body><h1>a</h1><h3>b</h3></body></html>']]);
+    $r = Sitewright\Core\SeoAnalyzer::run('https://find.example/');
+    ok(isset($r['score'], $r['results'], $r['url'], $r['id']) && is_array($r['findings']));
+    $f = array_column($r['findings'], null, 'code'); ok(isset($f['heading_skip']), 'H1 then H3 is reported');
+    ok($f['heading_skip']['remedy']['steps'] !== [] && $f['heading_skip']['remedy']['fix'] === null && $f['heading_skip']['title'] !== '' && $f['heading_skip']['detail'] !== '');
+});

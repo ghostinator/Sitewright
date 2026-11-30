@@ -1185,3 +1185,40 @@ test('piwigo suggestions: waiting ones can be applied, edited or skipped; applie
   SW.renderPiwigoSuggestions(box, site, { azure: true, counts: { failed: 1 }, left: 0, state: 'failed', items: [item(4, 'failed', { error: 'Azure\'s content filter declined this photo.' })] });
   assert.match(box.textContent, /content filter declined/); assert.equal(box.querySelector('[data-action="piwigo-sg-apply"]'), null);
 });
+
+const auditWith = (types, extra = {}) => ({ audit: { id: 5, base_url: 'https://h.example', status: 'done', pages: 4, stopped_early: 0, summary: { pages: 4, avg_score: 80, new: 1, fixed: 2, by_severity: { high: 0, medium: 0, low: 0 }, ...extra } }, types });
+const typeRow = (remedy, code = 'redirect_chain') => ({ code, severity: 'medium', title: 'T', advice: 'A', count: 2, remedy });
+test('audit report: how-to steps are a list of text; a script in a step stays text', () => {
+  const { SW, box } = load();
+  SW.renderSiteAuditReport(box, auditWith([typeRow({ steps: ['One', 'Two <b>x</b>', '<script>alert(1)</script>'], fix: null })]), true);
+  const d = box.querySelector('details.how-to'); assert.ok(d); assert.match(d.querySelector('summary').textContent, /How to fix/);
+  const li = [...d.querySelectorAll('ol > li')]; assert.equal(li.length, 3); assert.equal(li[2].textContent, '<script>alert(1)</script>');
+  assert.equal(box.querySelector('[data-action="audit-fix"]'), null); assertInert(box, 'steps', 'how-to');
+});
+test('audit report: fix button when available (with its data), reason text when not, note only for viewers', () => {
+  const { SW, box } = load();
+  const fix = (o = {}) => ({ steps: ['s'], fix: { action: 'redirect', label: 'Create a redirect', available: true, why_not: null, ...o } });
+  SW.renderSiteAuditReport(box, auditWith([typeRow(fix())]), true);
+  const b = box.querySelector('[data-action="audit-fix"]'); assert.ok(b); assert.equal(b.disabled, false); assert.equal(b.textContent, 'Create a redirect');
+  assert.equal(b.dataset.audit, '5'); assert.equal(b.dataset.fix, 'redirect'); assert.equal(b.dataset.code, 'redirect_chain'); assert.equal(b.dataset.confirm, undefined);
+  box.replaceChildren(); SW.renderSiteAuditReport(box, auditWith([typeRow(fix({ action: 'plugin_headers', confirm: true }), 'no_hsts')]), true);
+  assert.equal(box.querySelector('[data-action="audit-fix"]').dataset.confirm, '1');
+  box.replaceChildren(); SW.renderSiteAuditReport(box, auditWith([typeRow(fix({ available: false, why_not: 'Connect the WordPress plugin first <i>' }))]), true);
+  assert.equal(box.querySelector('[data-action="audit-fix"]'), null); assert.match(box.textContent, /Connect the WordPress plugin first <i>/); assert.equal(box.querySelector('i'), null);
+  box.replaceChildren(); SW.renderSiteAuditReport(box, auditWith([typeRow(fix())]), false);
+  assert.equal(box.querySelector('[data-action="audit-fix"]'), null); assert.ok(box.querySelector('details.how-to')); assert.match(box.textContent, /editors can press/);
+  assertInert(box, 'fix', 'fix row');
+});
+test('audit report: a 0-page audit shows the note, no score line and no comparison', () => {
+  const { SW, box } = load();
+  const d = auditWith([], { note: 'robots.txt blocked the whole site, so no page could be read.' }); d.audit.pages = 0; d.audit.summary.avg_score = 0;
+  SW.renderSiteAuditReport(box, d, true);
+  assert.match(box.querySelector('.alert').textContent, /robots\.txt blocked/); assert.doesNotMatch(box.textContent, /pages checked|average score|fixed\./);
+});
+test('single-page analysis lists more findings with how-to steps and no fix button', () => {
+  const { SW, box } = load();
+  const data = { ...seoData('https://x.example/'), findings: [{ code: 'heading_skip', severity: 'low', title: 'Skipped heading level', detail: 'H1 then H3', remedy: { steps: ['Fix <b>it</b>'], fix: { action: 'redirect', label: 'x', available: true, why_not: null } } }] };
+  SW.renderSeoResults(box, data); assert.match(box.textContent, /More findings/); assert.match(box.textContent, /Skipped heading level/); assert.match(box.textContent, /H1 then H3/);
+  assert.equal(box.querySelectorAll('details.how-to li').length, 1); assert.equal(box.querySelector('[data-action="audit-fix"]'), null); assert.equal(box.querySelector('b'), null);
+  box.replaceChildren(); SW.renderSeoResults(box, seoData('https://x.example/')); assert.doesNotMatch(box.textContent, /More findings/);
+});

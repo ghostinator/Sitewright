@@ -682,3 +682,10 @@ select:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 
 .profile-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .profile-edit { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .profile-edit input { min-width: 12rem; flex: 1 1 12rem; }
+
+/* audit how-to steps and one-click fixes */
+details.how-to { margin: 6px 0 0; } details.how-to summary { font-size: .9em; }
+details.how-to ol { margin: 6px 0 0; padding-left: 20px; } details.how-to li { margin: 3px 0; overflow-wrap: anywhere; }
+.fix-row { margin-top: 8px; } .fix-msg { font-size: .9em; } .fix-msg .alert { margin: 6px 0 0; }
+.finding { padding: 6px 0; border-top: 1px solid var(--border, #e2e2e2); } .finding:first-of-type { border-top: 0; }
+.audit-problem { min-width: 240px; }   /* the table scrolls inside its wrapper on a phone; the steps stay readable */

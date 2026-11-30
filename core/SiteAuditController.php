@@ -51,11 +51,17 @@ final class SiteAuditController
         $a = $this->find(Validator::id($params['id'] ?? null));
         $s = json_decode((string)$a['summary'], true) ?: [];
         $types = [];
+        $order = ['high' => 0, 'medium' => 1, 'low' => 2];
+        $db = Database::getInstance();
+        $worst = [];   // the highest severity actually stored per type: rows of cert_expiring and cwv_* carry their own, which can differ from the catalog's
+        foreach ($db->fetchAll('SELECT DISTINCT code, severity FROM `' . $db->t('audit_issues') . '` WHERE audit_id = :a', ['a' => $a['id']]) as $r) {
+            if (isset($order[$r['severity']]) && (!isset($worst[$r['code']]) || $order[$r['severity']] < $order[$worst[$r['code']]])) { $worst[$r['code']] = $r['severity']; }
+        }
         foreach (($s['by_code'] ?? []) as $code => $n) {
             [$sev, $title, $advice] = SiteAudit::CATALOG[$code] ?? ['low', $code, ''];
+            $sev = $worst[$code] ?? $sev;
             $types[] = ['code' => $code, 'severity' => $sev, 'title' => $title, 'advice' => $advice, 'count' => (int)$n];
         }
-        $order = ['high' => 0, 'medium' => 1, 'low' => 2];
         usort($types, static fn (array $x, array $y): int => [$order[$x['severity']], -$x['count']] <=> [$order[$y['severity']], -$y['count']]);
         $ctx = Remedies::contextFor((int)($a['project_id'] ?? 0), $this->role());
         foreach ($types as &$t) { $t['remedy'] = Remedies::for($t['code'], $ctx); }

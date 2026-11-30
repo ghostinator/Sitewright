@@ -34,7 +34,33 @@ final class SeoAnalyzer
             'url' => mb_substr($res['final_url'], 0, 500), 'analysis_type' => $type === 'competitor' ? 'competitor' : 'site',
             'score' => $score, 'results' => json_encode($results, JSON_INVALID_UTF8_SUBSTITUTE),
         ]);
-        return ['id' => (int)$id, 'url' => $res['final_url'], 'requested_url' => $url, 'score' => $score, 'results' => $results];
+        return ['id' => (int)$id, 'url' => $res['final_url'], 'requested_url' => $url, 'score' => $score, 'results' => $results, 'findings' => self::findings($results, $res, $projectId, $url)];
+    }
+
+    /**
+     * The audit's per-page checks for this one page, each with its how-to steps (no fix buttons here). A failing check only omits findings.
+     * @return list<array{code:string,severity:string,title:string,detail:string,remedy:array}>
+     */
+    private static function findings(array $results, array $res, int $projectId, string $url): array
+    {
+        try {
+            $db = Database::getInstance();
+            $host = strtolower((string)parse_url($res['final_url'], PHP_URL_HOST));
+            $site = 0;
+            foreach ($db->fetchAll('SELECT id, base_url FROM `' . $db->t('sites') . '`') as $s) {
+                if ($host !== '' && strtolower((string)parse_url((string)$s['base_url'], PHP_URL_HOST)) === $host) { $site = (int)$s['id']; break; }
+            }
+            $ctx = Remedies::contextFor($site, 'viewer');   // viewer role: steps only, never a fix button on this page
+            $out = [];
+            foreach (AuditChecks::page($results, $res, Html::load($res['body'], (string)($res['headers']['content-type'] ?? ''))) as [$code, $detail]) {
+                [$sev, $title] = SiteAudit::CATALOG[$code] ?? ['low', $code];
+                $out[] = ['code' => $code, 'severity' => $sev, 'title' => $title, 'detail' => $detail, 'remedy' => Remedies::for($code, $ctx)];
+            }
+            return $out;
+        } catch (\Throwable $e) {
+            Logger::error('analysis_findings_failed', ['url' => $url, 'error' => $e->getMessage()]);
+            return [];
+        }
     }
 
     /** @param array{final_url:string,status:int,headers:array,body:string,bytes:int,elapsed_ms:int,redirects:array} $res */
