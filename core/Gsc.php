@@ -16,6 +16,7 @@ final class Gsc
     private const API = 'https://www.googleapis.com/webmasters/v3';
     public const SCOPE = 'https://www.googleapis.com/auth/webmasters.readonly';
     public const SCOPE_GA = 'https://www.googleapis.com/auth/analytics.readonly';
+    public const SCOPE_PSI = 'https://www.googleapis.com/auth/cloud-platform';   // ponytail: PageSpeed has no scope of its own; confirm Google accepts this live
     private const MAX_ROWS = 100000;
 
     public static function configured(): bool
@@ -206,14 +207,30 @@ final class Gsc
     }
 
     /** The access token a service account key earns: a signed request (RS256) that Google exchanges for a token. @throws GscException */
-    private static function serviceToken(array $key): string
+    private static function serviceToken(array $key, ?string $scope = null): string
     {
         $b64 = static fn (string $x): string => rtrim(strtr(base64_encode($x), '+/', '-_'), '=');
         $now = time();
-        $in = $b64((string)json_encode(['alg' => 'RS256', 'typ' => 'JWT'])) . '.' . $b64((string)json_encode(['iss' => $key['client_email'], 'scope' => self::SCOPE . ' ' . self::SCOPE_GA, 'aud' => self::TOKEN, 'iat' => $now, 'exp' => $now + 3000]));
+        $in = $b64((string)json_encode(['alg' => 'RS256', 'typ' => 'JWT'])) . '.' . $b64((string)json_encode(['iss' => $key['client_email'], 'scope' => $scope ?? self::SCOPE . ' ' . self::SCOPE_GA, 'aud' => self::TOKEN, 'iat' => $now, 'exp' => $now + 3000]));
         $pk = @openssl_pkey_get_private((string)$key['private_key']);
         if ($pk === false || !openssl_sign($in, $sig, $pk, OPENSSL_ALGO_SHA256)) { throw new GscException('The stored service account key cannot be used; add it again.'); }
         return (string)self::tokenRequest(['grant_type' => 'urn:ietf:params:oauth:grant-type:jwt-bearer', 'assertion' => $in . '.' . $b64($sig)])['access_token'];
+    }
+
+    /** A bearer token for Google PageSpeed from the service account (its Google Cloud project supplies the quota), or null when none is added or Google refuses. */
+    public static function pageSpeedToken(): ?string
+    {
+        static $cache = [0, 0, null];   // [expiry, connection id, token]: a token minted per hour, not per measurement
+        $db = Database::getInstance();
+        $row = $db->fetchOne('SELECT id, refresh_token_enc FROM `' . $db->t('gsc_connections') . "` WHERE account_id IS NULL AND google_sub LIKE 'sa:%' ORDER BY id LIMIT 1");
+        if (!$row) { return null; }
+        if ($cache[1] === (int)$row['id'] && $cache[0] > time()) { return $cache[2]; }
+        try {
+            $key = json_decode(Crypto::decrypt((string)$row['refresh_token_enc'], 'gsc:' . $row['id']), true);
+            if (!is_array($key) || !isset($key['client_email'], $key['private_key'])) { return null; }
+            $cache = [time() + 2700, (int)$row['id'], self::serviceToken($key, self::SCOPE_PSI)];
+            return $cache[2];
+        } catch (\Throwable $e) { Logger::error('pagespeed_service_token_failed', ['error' => $e->getMessage()]); return null; }
     }
 
     public const REAUTH = 'Google access was revoked or expired; connect again.';

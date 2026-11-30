@@ -1,5 +1,5 @@
 <?php
-use Sitewright\Core\{Config, Crypto, Gsc, GscException, GoogleAnalytics};
+use Sitewright\Core\{Config, Crypto, Gsc, GscException, GoogleAnalytics, PageSpeed};
 
 // A Google service account (a robot identity with a key file) read instead of a signed-in person. The fake Google below checks the signed request for real
 // (RS256 signature against the key's public half, issuer, scope, audience, expiry); it is still a fake: nothing here was accepted by the real Google.
@@ -70,4 +70,16 @@ test('replacing the key re-keys the site links made from it; a refused key marks
     throws(GscException::class, fn () => Gsc::accessTokenFor($link));
     eq([$db->fetchOne('SELECT last_status s FROM sw_gsc_connections WHERE id = :i', ['i' => $svc])['s'], $db->fetchOne('SELECT last_status s FROM sw_gsc_connections WHERE id = :i', ['i' => $link])['s']], ['reauth', 'reauth']);
     $m = array_map(fn ($r) => json_decode($r['payload'], true)['message'], $db->fetchAll("SELECT payload FROM sw_jobs WHERE type = 'alert'")); eq(count($m), 1); ok(str_contains($m[0], 'service account') && str_contains($m[0], 'create a new key') && !str_contains($m[0], 'press Allow'), $m[0]);
+});
+
+test('PageSpeed uses the service account: a bearer token for the cloud-platform scope, no API key header; with no service account the key is used as before', function () use ($db, $google, $keyFile, $reset, &$claims) {
+    $reset(); $google(); Config::set('pagespeed', ['enabled' => true, 'api_key' => 'KEY-1', 'strategy' => 'mobile', 'watch_days' => 7]);
+    $API = 'https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=' . rawurlencode('https://a.example/') . '&strategy=mobile&category=performance';
+    fakeWeb([$API => [200, [], json_encode(['lighthouseResult' => ['categories' => ['performance' => ['score' => 0.9]], 'audits' => []]])]]);
+    PageSpeed::run('https://a.example/'); $h = end($GLOBALS['__calls'])['headers']; ok(in_array('X-Goog-Api-Key: KEY-1', $h, true), 'no service account: the key');
+    $google(); Gsc::addServiceAccount($keyFile(), 1);
+    fakeWeb(['https://oauth2.googleapis.com/token' => [200, [], '{"access_token":"tokSA","expires_in":3599}'], $API => [200, [], json_encode(['lighthouseResult' => ['categories' => ['performance' => ['score' => 0.9]], 'audits' => []]])]]);
+    PageSpeed::run('https://a.example/'); $h = end($GLOBALS['__calls'])['headers'];
+    ok(in_array('Authorization: Bearer tokSA', $h, true), json_encode($h)); ok(!in_array('X-Goog-Api-Key: KEY-1', $h, true), 'the key is not sent as well');
+    Config::set('pagespeed.api_key', ''); $reset();
 });

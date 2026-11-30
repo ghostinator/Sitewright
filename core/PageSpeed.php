@@ -26,7 +26,8 @@ final class PageSpeed
         $strategy = Config::get('pagespeed.strategy') === 'desktop' ? 'desktop' : 'mobile';
         $key = (string)Config::get('pagespeed.api_key');
         $headers = ['Accept: application/json'];
-        if ($key !== '') { $headers[] = 'X-Goog-Api-Key: ' . $key; }
+        $bearer = Gsc::pageSpeedToken();   // the service account's own quota beats a shared key
+        if ($bearer !== null) { $headers[] = 'Authorization: Bearer ' . $bearer; } elseif ($key !== '') { $headers[] = 'X-Goog-Api-Key: ' . $key; }
         $base = ['project_id' => $projectId, 'watch_id' => $watchId, 'url' => mb_substr($url, 0, 500), 'strategy' => $strategy];
         try {
             $res = $client->request('GET', self::API . '?url=' . rawurlencode($url) . '&strategy=' . $strategy . '&category=performance', ['headers' => $headers, 'timeout' => 90, 'max_bytes' => 4194304, 'accept' => 'application/json', 'follow' => false]);
