@@ -17,6 +17,14 @@ final class Consents
         return $out;
     }
 
+    /** The settings form: a box ticked is `consent[name]=1`; anything else is off. @return array<string,bool> */
+    public static function fromPost(array $post): array
+    {
+        $c = is_array($post['consent'] ?? null) ? $post['consent'] : [];
+        $out = []; foreach (self::NAMES as $n) { $out[$n] = isset($c[$n]) && $c[$n] !== '' && $c[$n] !== '0'; }
+        return $out;
+    }
+
     /** @param array<string,bool> $map @return ?array{code:string,message:string} null when on, else the body of the 403 */
     public static function require(array $map, string $name): ?array
     {
