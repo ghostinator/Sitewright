@@ -145,6 +145,83 @@ final class AuditChecks
     }
 
     /** URL identity that ignores scheme, www. and a trailing slash. */
+    /**
+     * Security headers of the start page as the crawler received them. HSTS only counts on https. X-Frame-Options or a CSP frame-ancestors satisfies the frame check.
+     * @param array<string,string|list<string>> $responseHeaders
+     * @return list<array{0:string,1:string}> [code, detail]
+     */
+    public static function headers(array $responseHeaders, string $finalUrl): array
+    {
+        $h = [];
+        foreach ($responseHeaders as $k => $v) { $h[strtolower((string)$k)] = is_array($v) ? implode(', ', $v) : (string)$v; }
+        $out = [];
+        if (str_starts_with(strtolower($finalUrl), 'https://') && empty($h['strict-transport-security'])) { $out[] = ['hdr_hsts', 'No Strict-Transport-Security header']; }
+        if (strtolower(trim($h['x-content-type-options'] ?? '')) !== 'nosniff') { $out[] = ['hdr_nosniff', 'No X-Content-Type-Options: nosniff header']; }
+        if (empty($h['x-frame-options']) && !preg_match('/(^|;)\s*frame-ancestors\b/i', $h['content-security-policy'] ?? '')) { $out[] = ['hdr_frame', 'No X-Frame-Options header and no frame-ancestors in a Content-Security-Policy']; }
+        if (empty($h['referrer-policy'])) { $out[] = ['hdr_referrer', 'No Referrer-Policy header']; }
+        return $out;
+    }
+
+    /**
+     * HEAD each image (at most $maxChecks requests) and flag those whose Content-Length is over $maxKb. A missing length, a failed request or a passed deadline skips the image.
+     * @param list<string> $imageUrls @return list<array{0:string,1:string,2:string}> [code, image url, detail]
+     */
+    public static function imageSizes(SafeHttpClient $c, array $imageUrls, int $maxKb, int $maxChecks, float $deadline): array
+    {
+        $out = [];
+        foreach (array_slice(array_values(array_unique($imageUrls)), 0, max(0, $maxChecks)) as $u) {
+            if (microtime(true) > $deadline) { break; }
+            try { $res = $c->request('HEAD', $u, ['timeout' => 8, 'deadline' => $deadline]); } catch (\Throwable) { continue; }
+            $len = $res['headers']['content-length'] ?? null;
+            if ($res['status'] >= 400 || !is_numeric($len) || (int)$len <= $maxKb * 1024) { continue; }
+            $name = basename((string)parse_url($u, PHP_URL_PATH)) ?: $u;
+            $size = (int)$len >= 1048576 ? number_format((int)$len / 1048576, 1) . ' MB' : (int)round((int)$len / 1024) . ' KB';
+            $out[] = ['image_too_large', $u, mb_substr($name, 0, 120) . ', ' . $size];
+        }
+        return $out;
+    }
+
+    /** HEAD each social-sharing image (at most $max); a 4xx or 5xx is og_image_broken. Unreachable images are not judged. @param list<string> $urls @return list<array{0:string,1:string,2:string}> [code, image url, detail] */
+    public static function ogImages(SafeHttpClient $c, array $urls, int $max, float $deadline): array
+    {
+        $out = [];
+        foreach (array_slice(array_values(array_unique($urls)), 0, max(0, $max)) as $u) {
+            if (microtime(true) > $deadline) { break; }
+            try { $res = $c->request('HEAD', $u, ['timeout' => 8, 'deadline' => $deadline]); } catch (\Throwable) { continue; }
+            if ($res['status'] >= 400) { $out[] = ['og_image_broken', $u, $u . ' (HTTP ' . $res['status'] . ')']; }
+        }
+        return $out;
+    }
+
+    /**
+     * Judge a stored certificate row (SiteExpiry::view, kind "cert"). A certificate a CDN renews by itself is flagged only in its last 7 days, as SiteExpiry warns.
+     * @param array{state?:string,days_left?:?int,detail?:?string} $row @return list<array{0:string,1:string,2:string}> [code, detail, severity]
+     */
+    public static function certificate(array $row): array
+    {
+        $state = (string)($row['state'] ?? 'unknown'); $days = $row['days_left'] ?? null; $detail = (string)($row['detail'] ?? '');
+        if ($state === 'problem') { return [['cert_invalid', $detail !== '' ? $detail : 'The certificate is not trusted', 'high']]; }
+        if ($state !== 'ok' || $days === null) { return []; }
+        $cdn = str_contains($detail, 'Served through');
+        if ($days <= 0) { return [['cert_expiring', 'The certificate has expired', 'high']]; }
+        if ($days <= ($cdn ? 7 : 30)) { return [['cert_expiring', 'Expires in ' . $days . ' day' . ($days === 1 ? '' : 's'), $days <= 14 ? 'high' : 'medium']]; }
+        return [];
+    }
+
+    /**
+     * Core Web Vitals problems of one PageSpeed result row. INP only from field data.
+     * @param array<string,mixed> $r PageSpeed::run() row @return list<array{0:string,1:string,2:string}> [code, detail, severity]
+     */
+    public static function vitals(array $r): array
+    {
+        $out = [];
+        $sev = static fn (float $v, float $m, float $h): ?string => $v > $h ? 'high' : ($v > $m ? 'medium' : null);
+        if (isset($r['lcp_ms']) && ($x = $sev((float)$r['lcp_ms'], 2500, 4000)) !== null) { $out[] = ['cwv_lcp', 'LCP ' . (int)$r['lcp_ms'] . ' ms (good is under 2500)', $x]; }
+        if (isset($r['cls']) && ($x = $sev((float)$r['cls'], 0.1, 0.25)) !== null) { $out[] = ['cwv_cls', 'CLS ' . (float)$r['cls'] . ' (good is under 0.1)', $x]; }
+        if (isset($r['field_inp_ms']) && ($x = $sev((float)$r['field_inp_ms'], 200, 500)) !== null) { $out[] = ['cwv_inp', 'INP ' . (int)$r['field_inp_ms'] . ' ms from real visitors (good is under 200)', $x]; }
+        return $out;
+    }
+
     private static function key(string $u): string
     {
         return self::host($u) . '|' . rtrim((string)parse_url($u, PHP_URL_PATH), '/') . '|' . (string)parse_url($u, PHP_URL_QUERY);

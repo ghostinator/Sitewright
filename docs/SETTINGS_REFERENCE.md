@@ -219,6 +219,9 @@ How often watched pages are checked, and when a change or an outage becomes an a
 | Repeat audits every | `audit.repeat_days` | 0 | 0 to 90 days |  | Audit every site automatically this often, one site per minute at most. 0 means only when you start one. |
 | Heavy page above | `audit.html_max_kb` | 500 | 50 to 5000 KB |  | A page whose HTML is larger than this is reported as heavy (slow to download and parse). |
 | Lazy-loading check from | `audit.lazy_min_images` | 6 | 1 to 100 images |  | Report a page when at least this many images after the first two do not use loading="lazy". |
+| Large image above | `audit.image_max_kb` | 300 | 20 to 10000 KB |  | An image file bigger than this is reported as too large (slow to load). Only images an audit samples are checked. |
+| Images to check per audit | `audit.image_checks_max` | 60 | 0 to 500 |  | How many different images an audit asks the server about (one small request each) to find oversized files. 0 turns the check off. |
+| Pages measured for Core Web Vitals | `audit.psi_pages` | 3 | 0 to 10 |  | When PageSpeed measurements are on (Settings, Integrations), an audit measures the start page and the weakest pages up to this number. 0 leaves Core Web Vitals out of audits. |
 | Audits kept per site | `audit.keep` | 10 | 1 to 100 |  | Older audits (with their pages and issues) are deleted. |
 | Web Vitals on watched pages every | `pagespeed.watch_days` | 7 | 1 to 90 days |  | Watched pages that have Web Vitals switched on are measured this often (one measurement per page per period). |
 | Failed health checks in a row before "down" | `health.bad_checks` | 3 | 1 to 10 |  | The health check runs every minute. It reports a problem only after this many bad minutes in a row, so a restart or a blip does not alert. |

@@ -61,6 +61,17 @@ final class SiteAudit
         'indexable_not_in_sitemap' => ['low', 'Indexable page missing from the sitemap', 'Add the page to the sitemap, or check why your sitemap tool leaves it out.'],
         'robots_blocks_all'     => ['high',   'robots.txt blocks the whole site', 'Remove the rule "Disallow: /" so search engines may crawl the site.'],
         'robots_missing_sitemap' => ['low',   'robots.txt does not name the sitemap', 'Add a line "Sitemap: https://yoursite.com/sitemap.xml" to robots.txt.'],
+        'hdr_hsts'              => ['medium', 'HSTS security header missing', 'Send a Strict-Transport-Security header so browsers always use https for your site.'],
+        'hdr_nosniff'           => ['low',    'X-Content-Type-Options header missing', 'Send "X-Content-Type-Options: nosniff" so browsers do not guess file types.'],
+        'hdr_frame'             => ['low',    'Clickjacking protection header missing', 'Send an X-Frame-Options header (or a Content-Security-Policy with frame-ancestors) so other sites cannot embed yours in a frame.'],
+        'hdr_referrer'          => ['low',    'Referrer-Policy header missing', 'Send a Referrer-Policy header (for example strict-origin-when-cross-origin) to control what visitors\' browsers tell other sites.'],
+        'cert_expiring'         => ['high',   'HTTPS certificate expires soon', 'Renew the certificate before it ends, or visitors see a security warning.'],
+        'cert_invalid'          => ['high',   'HTTPS certificate is not trusted', 'Install a valid certificate that covers this domain name, with its full chain.'],
+        'image_too_large'       => ['medium', 'Image file is very large', 'Compress the image or save it at the size it is shown, ideally as WebP, so pages load faster.'],
+        'og_image_broken'       => ['medium', 'Social sharing image does not load', 'The og:image address returns an error, so shared links show no picture. Point it at an image that exists.'],
+        'cwv_lcp'               => ['medium', 'Main content loads slowly (LCP)', 'The largest element takes too long to appear: shrink the top image, speed up the server and remove render-blocking files.'],
+        'cwv_cls'               => ['medium', 'Page layout jumps while loading (CLS)', 'Give images, ads and embeds fixed sizes so content does not shift as it loads.'],
+        'cwv_inp'               => ['medium', 'Page reacts slowly to clicks (INP)', 'Reduce heavy JavaScript (chat widgets, trackers, sliders) so taps and clicks respond quickly.'],
     ];
     private const SEVERITY_ORDER = ['high' => 0, 'medium' => 1, 'low' => 2];
     private const MAX_ISSUES = 5000;
@@ -144,7 +155,7 @@ final class SiteAudit
         set_time_limit($budget + 120);
         $thin = (int)Config::get('audit.thin_words'); $slow = (float)Config::get('seo.load_ok');
 
-        $pages = []; $issues = []; $nap = []; $fetches = []; $linksFrom = []; $external = []; $lastTouch = 0;
+        $pages = []; $issues = []; $nap = []; $startRes = null; $imgFrom = []; $ogFrom = []; $psiNote = null; $fetches = []; $linksFrom = []; $external = []; $lastTouch = 0;
         $seeds = array_column($db->fetchAll('SELECT url FROM `' . $db->t('sitemaps') . '` WHERE project_id = :p ORDER BY id LIMIT 500', ['p' => $project]), 'url');
         // every published page the site's owner let the plugin list (Settings, Sitewright: "Page list"): they are crawled too, so a page that no link reaches is found, not missed
         if ($project > 0) {
@@ -172,8 +183,11 @@ final class SiteAudit
                 $linksFrom[$url] = $internal;
                 foreach ($ext as $e) { if (count($external) < 2000 || isset($external[$e])) { $external[$e] ??= $url; } }
             },
-            'on_page' => static function (string $url, array $res, \DOMDocument $dom) use (&$pages, &$issues, &$nap, $thin, $slow): void {
+            'on_page' => static function (string $url, array $res, \DOMDocument $dom) use (&$pages, &$issues, &$nap, &$startRes, &$imgFrom, &$ogFrom, $thin, $slow): void {
                 $r = SeoAnalyzer::analyseHtml($res);
+                $startRes ??= ['url' => $url, 'headers' => (array)($res['headers'] ?? []), 'final' => (string)($res['final_url'] ?? $url)];   // the first page read is the start page
+                foreach ($r['images']['images'] as $im) { $src = (string)($im['src'] ?? ''); if ($src !== '' && !str_starts_with($src, 'data:') && count($imgFrom) < 2000) { $abs = Url::resolve($url, $src); if ($abs !== null) { $imgFrom[$abs] ??= $url; } } }
+                if (($r['meta']['og_image'] ?? '') !== '') { $abs = Url::resolve($url, (string)$r['meta']['og_image']); if ($abs !== null) { $ogFrom[$abs] ??= $url; } }
                 $score = SeoAnalyzer::calculateScore($r);
                 $title = $r['basic']['title']; $desc = $r['meta']['description'];
                 $pages[$url] = ['title' => $title, 'title_len' => $r['basic']['title_length'], 'desc' => $desc, 'desc_len' => $r['meta']['description_length'], 'h1' => $r['headings']['h1_count'],
@@ -248,6 +262,41 @@ final class SiteAudit
         }
         try { foreach (AuditChecks::crossPage($pages, $fetches, $sitemap, $robots, $base) as $i) { if (!$siteBlocked || $i[0] === 'robots_blocks_all') { $issues[] = $i; } } }
         catch (\Throwable $e) { Logger::error('audit_crosspage_failed', ['audit' => $id, 'error' => $e->getMessage()]); }
+        // ---- site-level checks: security headers (as the crawler saw them), certificate, image sizes, Core Web Vitals. Each one only omits its own findings when it fails.
+        if (!$siteBlocked && $startRes !== null) {
+            $startUrl = $startRes['url'];
+            try { foreach (AuditChecks::headers($startRes['headers'], $startRes['final']) as [$c, $d]) { $issues[] = [$c, $startUrl, $d]; } }
+            catch (\Throwable $e) { Logger::error('audit_headers_failed', ['audit' => $id, 'error' => $e->getMessage()]); }
+            try {
+                if ($project > 0 && str_starts_with(strtolower($startRes['final']), 'https://')) {
+                    $cert = static fn (): ?array => array_values(array_filter(SiteExpiry::view($project), static fn (array $r): bool => $r['kind'] === 'cert'))[0] ?? null;
+                    $row = $cert();
+                    if ($row === null || $row['state'] === 'unknown') { SiteExpiry::check($project); $row = $cert(); }
+                    if ($row !== null) { foreach (AuditChecks::certificate($row) as [$c, $d, $sv]) { $issues[] = [$c, $startUrl, $d, $sv]; } }
+                }
+            } catch (\Throwable $e) { Logger::error('audit_cert_failed', ['audit' => $id, 'error' => $e->getMessage()]); }
+            try {
+                $client = SafeHttpClient::default(); $imgDeadline = microtime(true) + min(90, $budget);
+                $imgMax = (int)Config::get('audit.image_checks_max');
+                if ($imgMax > 0) { foreach (AuditChecks::imageSizes($client, array_keys($imgFrom), (int)Config::get('audit.image_max_kb'), $imgMax, $imgDeadline) as [$c, $img, $d]) { $issues[] = [$c, $imgFrom[$img] ?? $startUrl, $d]; } }
+                $og = array_keys($ogFrom); $startOg = array_values(array_filter($og, static fn (string $u): bool => $ogFrom[$u] === $startUrl));
+                foreach (AuditChecks::ogImages($client, array_values(array_unique(array_merge($startOg, $og))), 10, $imgDeadline) as [$c, $img, $d]) { $issues[] = [$c, $ogFrom[$img] ?? $startUrl, $d]; }
+            } catch (\Throwable $e) { Logger::error('audit_images_failed', ['audit' => $id, 'error' => $e->getMessage()]); }
+            try {
+                $psiMax = (int)Config::get('audit.psi_pages');
+                if ($psiMax > 0 && PageSpeed::enabled()) {
+                    $weak = $pages; unset($weak[$startUrl]); uasort($weak, static fn (array $x, array $y): int => $x['score'] <=> $y['score']);
+                    $psiDeadline = microtime(true) + min(240, $budget);
+                    foreach (array_merge([$startUrl], array_slice(array_keys($weak), 0, $psiMax - 1)) as $pu) {
+                        if (microtime(true) > $psiDeadline) { break; }
+                        Jobs::touch();
+                        $r = PageSpeed::run($pu, $project);
+                        if ($r['status'] !== 'ok') { $psiNote ??= (string)$r['error']; if ($r['status'] === 'rate_limited') { break; } continue; }
+                        foreach (AuditChecks::vitals($r) as [$c, $d, $sv]) { $issues[] = [$c, $pu, $d, $sv]; }
+                    }
+                }
+            } catch (\Throwable $e) { Logger::error('audit_psi_failed', ['audit' => $id, 'error' => $e->getMessage()]); }
+        }
         $cap = (int)Config::get('audit.external_links_max');
         if ($cap > 0 && $external !== []) {
             $client = SafeHttpClient::default(); $delay = (int)Config::get('limits.crawl_delay_ms') * 1000; $extDeadline = microtime(true) + min(180, $budget);
@@ -262,7 +311,7 @@ final class SiteAudit
         // ---- store
         $truncated = count($issues) > self::MAX_ISSUES; $issues = array_slice($issues, 0, self::MAX_ISSUES);
         $byCode = []; $bySev = ['high' => 0, 'medium' => 0, 'low' => 0]; $keys = [];
-        foreach ($issues as [$code, $url, $detail]) { $sev = self::CATALOG[$code][0]; $byCode[$code] = ($byCode[$code] ?? 0) + 1; $bySev[$sev]++; $keys[$code . '|' . $url . '|' . $detail] = $sev; }
+        foreach ($issues as $i) { [$code, $url, $detail] = $i; $sev = $i[3] ?? self::CATALOG[$code][0]; $byCode[$code] = ($byCode[$code] ?? 0) + 1; $bySev[$sev]++; $keys[$code . '|' . $url . '|' . $detail] = $sev; }
         $db->transaction(function (Database $db) use ($id, $pages, $inbound, $issues): void {
             foreach (array_chunk(array_keys($pages), 200) as $chunk) {
                 $ph = []; $bind = [];
@@ -275,13 +324,13 @@ final class SiteAudit
             }
             foreach (array_chunk($issues, 200) as $chunk) {
                 $ph = []; $bind = [];
-                foreach ($chunk as $n => [$code, $url, $detail]) { $ph[] = "(:a$n, :c$n, :v$n, :u$n, :d$n)"; $bind += ["a$n" => $id, "c$n" => $code, "v$n" => self::CATALOG[$code][0], "u$n" => mb_substr($url, 0, 500), "d$n" => mb_substr($detail, 0, 500)]; }
+                foreach ($chunk as $n => $i) { [$code, $url, $detail] = $i; $ph[] = "(:a$n, :c$n, :v$n, :u$n, :d$n)"; $bind += ["a$n" => $id, "c$n" => $code, "v$n" => $i[3] ?? self::CATALOG[$code][0], "u$n" => mb_substr($url, 0, 500), "d$n" => mb_substr($detail, 0, 500)]; }
                 $db->query('INSERT INTO `' . $db->t('audit_issues') . '` (audit_id, code, severity, url, detail) VALUES ' . implode(',', $ph), $bind);
             }
         });
         $fixOnce = self::fixOnce($groups, $pages, $finalOf);
         $summary = ['pages' => count($pages), 'actions_skipped' => (int)($out['actions_skipped'] ?? 0), 'fix_once' => $fixOnce, 'fetched' => $out['fetched'], 'stopped_early' => $out['stopped_early'], 'issues_truncated' => $truncated, 'by_severity' => $bySev, 'by_code' => $byCode,
-            'avg_score' => $pages ? (int)round(array_sum(array_column($pages, 'score')) / count($pages)) : 0, 'robots_blocked' => $siteBlocked, 'note' => $siteBlocked ? 'robots.txt blocked the whole site, so no page could be read.' : null, 'previous_audit_id' => null, 'new' => null, 'fixed' => null, 'new_high' => 0];
+            'avg_score' => $pages ? (int)round(array_sum(array_column($pages, 'score')) / count($pages)) : 0, 'psi_note' => $psiNote, 'robots_blocked' => $siteBlocked, 'note' => $siteBlocked ? 'robots.txt blocked the whole site, so no page could be read.' : null, 'previous_audit_id' => null, 'new' => null, 'fixed' => null, 'new_high' => 0];
 
         // ---- compare with the previous audit of the same site and alert about NEW high-priority problems
         $prev = $db->fetchOne('SELECT id FROM `' . $db->t('audits') . "` WHERE project_id = :p AND status = 'done' AND id < :i AND base_url = :b ORDER BY id DESC LIMIT 1", ['p' => $project, 'i' => $id, 'b' => $base]);

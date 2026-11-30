@@ -246,6 +246,50 @@ final class Remedies
             'generic' => ['Add a line "Sitemap: https://yoursite.com/sitemap.xml" (your real sitemap address) to the end of robots.txt.'],
             'wordpress' => ['WordPress adds this line by itself unless a plugin or a real robots.txt file replaces it. Check your SEO plugin\'s robots.txt editor, or use the fix button if shown.'],
         ], 'fix' => ['action' => 'plugin_robots_sitemap', 'label' => 'Add the sitemap to robots.txt', 'needs' => 'site_fixes']],
+        'hdr_hsts' => ['steps' => [
+            'generic' => ['Make sure the whole site works on https:// first, because HSTS is hard to undo: browsers remember it for months.', 'In your host\'s control panel, or the server settings, add the header: Strict-Transport-Security: max-age=31536000', 'If your site is behind Cloudflare, open the Cloudflare dashboard, SSL/TLS, Edge Certificates, and turn on HTTP Strict Transport Security (HSTS).'],
+            'wordpress' => ['Make sure every page loads on https:// first, because HSTS is hard to undo: browsers remember it for months.', 'Use the fix button if shown (it adds the header from the Sitewright plugin), or ask your host to add: Strict-Transport-Security: max-age=31536000', 'A security plugin you already use may have an HSTS option; look in its settings for "HSTS" or "Strict Transport Security".'],
+        ], 'fix' => ['action' => 'plugin_headers', 'label' => 'Add the HSTS header', 'needs' => 'site_fixes', 'confirm' => true]],
+        'hdr_nosniff' => ['steps' => [
+            'generic' => ['Add the response header X-Content-Type-Options: nosniff in your host\'s control panel or server settings.', 'On Apache add to .htaccess: Header set X-Content-Type-Options "nosniff". On nginx add: add_header X-Content-Type-Options "nosniff" always;', 'Behind Cloudflare, add it with a Transform Rule (Rules, Transform Rules, Modify Response Header).'],
+            'wordpress' => ['Use the fix button if shown, or ask your host to add the header X-Content-Type-Options: nosniff.', 'Or add this line to the .htaccess file in the site\'s main folder (Apache hosting): Header set X-Content-Type-Options "nosniff"'],
+        ], 'fix' => ['action' => 'plugin_headers', 'label' => 'Add the missing security headers', 'needs' => 'site_fixes']],
+        'hdr_frame' => ['steps' => [
+            'generic' => ['Add the response header X-Frame-Options: SAMEORIGIN in your host\'s control panel or server settings (use DENY if nothing should ever embed your pages).', 'On Apache add to .htaccess: Header always set X-Frame-Options "SAMEORIGIN". On nginx add: add_header X-Frame-Options "SAMEORIGIN" always;', 'Alternatively send Content-Security-Policy: frame-ancestors \'self\'.'],
+            'wordpress' => ['Use the fix button if shown, or ask your host to add the header X-Frame-Options: SAMEORIGIN.', 'Or add to the .htaccess file in the site\'s main folder (Apache hosting): Header always set X-Frame-Options "SAMEORIGIN"'],
+        ], 'fix' => ['action' => 'plugin_headers', 'label' => 'Add the missing security headers', 'needs' => 'site_fixes']],
+        'hdr_referrer' => ['steps' => [
+            'generic' => ['Add the response header Referrer-Policy: strict-origin-when-cross-origin in your host\'s control panel or server settings.', 'On Apache add to .htaccess: Header set Referrer-Policy "strict-origin-when-cross-origin". On nginx add: add_header Referrer-Policy "strict-origin-when-cross-origin" always;'],
+            'wordpress' => ['Use the fix button if shown, or ask your host to add the header Referrer-Policy: strict-origin-when-cross-origin.', 'Or add to the .htaccess file in the site\'s main folder (Apache hosting): Header set Referrer-Policy "strict-origin-when-cross-origin"'],
+        ], 'fix' => ['action' => 'plugin_headers', 'label' => 'Add the missing security headers', 'needs' => 'site_fixes']],
+        'cert_expiring' => ['steps' => [
+            'generic' => ['Log in to your hosting control panel and look for "SSL/TLS", "Let\'s Encrypt" or "Free SSL". Choose Renew (or Reissue) for this domain.', 'If your host renews automatically but the date is still close, ask their support to run the renewal now.', 'If the site is behind Cloudflare, check SSL/TLS, Edge Certificates in the Cloudflare dashboard, and check the certificate on your own server too.', 'If you bought the certificate, renew it with the company you bought it from and install the new files.'],
+        ], 'fix' => null],
+        'cert_invalid' => ['steps' => [
+            'generic' => ['Open the site in a browser and click the padlock or warning next to the address to see the reason (expired, wrong name, or incomplete).', 'In your hosting control panel (SSL/TLS or Let\'s Encrypt) issue a new free certificate that includes both yoursite.com and www.yoursite.com.', 'If it says the chain is incomplete, install the "full chain" or "bundle" file your certificate provider gives you, not only the single certificate.', 'If the site is behind Cloudflare, set SSL/TLS mode to Full (strict) only after the origin server has a valid certificate.'],
+        ], 'fix' => null],
+        'image_too_large' => ['steps' => [
+            'generic' => ['Open the image in any editor (for example the free squoosh.app website) and save it at the size it is shown on the page, not larger.', 'Save photos as WebP or high-quality JPEG; the file is often 70 percent smaller.', 'Upload the smaller file in place of the old one.'],
+            'wordpress' => ['Go to Media, Library, click the image, press Edit Image, and use Scale Image to shrink it (for example to 1600 pixels wide). Click Scale, then Save.', 'Or use an image plugin that compresses uploads and converts them to WebP, such as ShortPixel, Imagify or EWWW Image Optimizer. Set it to optimise existing images too.', 'Also check the picture is not inserted at "Full size" when a smaller size would do.'],
+        ], 'fix' => null],
+        'og_image_broken' => ['steps' => [
+            'generic' => ['Open the og:image address from the Detail column in a browser. If it shows an error, upload the picture again or choose another.', 'Set the page\'s social sharing image (the og:image tag) to an address that opens, ideally 1200 by 630 pixels.'],
+            'wordpress' => ['Edit the page and check the Featured Image: set one that exists in Media, Library.', 'If an SEO plugin sets a separate social image, open its social settings for the page and choose the picture again.'],
+            'rank_math' => ['Edit the page, open the Rank Math panel, Social tab, Facebook, and choose the Thumbnail again. Click Update.'],
+            'yoast' => ['Edit the page, Yoast SEO box, Social tab, and choose the image again. Click Update.'],
+        ], 'fix' => null],
+        'cwv_lcp' => ['steps' => [
+            'generic' => ['Compress and resize the large image at the top of the page, and do not lazy-load it.', 'Turn on page caching and a CDN so the server answers fast.', 'Remove or delay scripts and styles that block the first paint (sliders, chat widgets, many fonts).', 'Run the page through pagespeed.web.dev to see which element is the largest and what holds it back.'],
+            'wordpress' => ['Check the top image of the page is a compressed file, not the original upload (see the image size steps).', 'Use a caching plugin (for example WP Rocket, LiteSpeed Cache or W3 Total Cache) and turn on its page cache and file optimisation options.', 'Deactivate plugins you do not need and use pagespeed.web.dev to find the slow element.'],
+        ], 'fix' => null],
+        'cwv_cls' => ['steps' => [
+            'generic' => ['Give every image, video and embed fixed width and height attributes so space is kept for it.', 'Reserve space for ads, cookie banners and late-loading widgets.', 'Avoid inserting content above what the visitor is already reading.'],
+            'wordpress' => ['WordPress adds image sizes by itself for images in the editor; check your theme or page builder is not removing them.', 'Reserve space for banners and pop-ups in their plugin settings (a fixed height), and check fonts: choose "swap" or load fonts locally.'],
+        ], 'fix' => null],
+        'cwv_inp' => ['steps' => [
+            'generic' => ['Remove or delay JavaScript that is not needed (chat widgets, tracking scripts, sliders).', 'Break up heavy scripts, or load them only after the first click or scroll.', 'Test the page on a phone and note which button or menu feels slow, then look at what script it runs.'],
+            'wordpress' => ['Deactivate plugins that add scripts to every page but are not needed, one at a time, and test again.', 'In your caching plugin, turn on "delay JavaScript execution" and test the site carefully afterwards.'],
+        ], 'fix' => null],
     ];
 
     /**
@@ -267,7 +311,7 @@ final class Remedies
         if (empty($ctx['connected'])) { $why = 'Connect the WordPress plugin first'; }
         elseif (($fix['needs'] ?? '') === 'site_fixes' && empty($ctx['features']['site_fixes'])) { $why = "The site owner has not ticked 'Site fixes' in WordPress, Settings, Sitewright"; }
         elseif ((Accounts::ROLES[$role] ?? 0) < Accounts::ROLES['editor']) { $why = 'Your role cannot make changes'; }
-        return ['steps' => $steps, 'fix' => ['action' => $fix['action'], 'label' => $fix['label'], 'available' => $why === null, 'why_not' => $why]];
+        return ['steps' => $steps, 'fix' => ['action' => $fix['action'], 'label' => $fix['label'], 'available' => $why === null, 'why_not' => $why] + (empty($fix['confirm']) ? [] : ['confirm' => true])];
     }
 
     /** The context for one site (0 or unknown: nothing known, no plugin). @return array{platform:?string,seo_plugin:?string,connected:bool,features:array<string,bool>,role:string} */
