@@ -11,13 +11,21 @@ defined('PHPWG_ROOT_PATH') or die('Hacking attempt!');
 
 define('SITEWRIGHT_PIWIGO_VERSION', '1.0.0');
 define('SITEWRIGHT_PIWIGO_DIR', dirname(__FILE__) . '/');
-foreach (array('Signature', 'Consents', 'NotFoundLog', 'Api', 'Visibility') as $c) { require_once SITEWRIGHT_PIWIGO_DIR . 'include/' . $c . '.php'; }
+foreach (array('Signature', 'Consents', 'NotFoundLog', 'Api', 'Visibility', 'Sitemap', 'Tags') as $c) { require_once SITEWRIGHT_PIWIGO_DIR . 'include/' . $c . '.php'; }
 
 /** @return array<string,bool> what the administrator allowed (all false until ticked) */
 function sitewright_consents()
 {
     global $conf;
     return \SitewrightPiwigo\Consents::normalize(isset($conf['sitewright_consents']) ? $conf['sitewright_consents'] : null);
+}
+
+/** A Piwigo address (made relative to wherever the current script runs) as an absolute address on the gallery. */
+function sitewright_abs_url($rel)
+{
+    $root = get_root_url();
+    if (preg_match('#^https?://#i', $rel)) { return $rel; }
+    return get_absolute_root_url() . ltrim(substr($rel, 0, strlen($root)) === $root ? substr($rel, strlen($root)) : $rel, '/');
 }
 
 function sitewright_sitemap_url()
@@ -46,3 +54,53 @@ function sitewright_log_404()
 
 $sitewright_consents = sitewright_consents();
 if ($sitewright_consents['read'] && !defined('IN_ADMIN')) { register_shutdown_function('sitewright_log_404'); }
+
+// ---- seo_tags: the block is worked out when the page header is built (the database is open then) and added to the finished page only where the page lacks it.
+function sitewright_tags_begin()
+{
+    try { ob_start('sitewright_tags_flush'); } catch (\Throwable $e) { error_log('sitewright plugin: ' . $e->getMessage()); }
+}
+
+function sitewright_tags_prepare()
+{
+    global $page, $conf;
+    $GLOBALS['sitewright_block'] = '';
+    try {
+        $p = PREFIX_TABLE; $site = isset($conf['gallery_title']) ? (string)$conf['gallery_title'] : '';
+        if (!empty($page['image_id'])) {
+            $r = query2array('SELECT i.* FROM `' . $p . 'images` i WHERE i.id = ' . (int)$page['image_id'] . ' AND ' . \SitewrightPiwigo\Visibility::publicPhotoCondition($p));
+            if (!$r) { return; }
+            $row = $r[0]; $img = ''; $w = 0; $h = 0;
+            try { $d = new DerivativeImage(IMG_MEDIUM, new SrcImage($row)); $img = sitewright_abs_url($d->get_url()); $s = $d->get_size(); $w = (int)$s[0]; $h = (int)$s[1]; } catch (\Throwable $e) { $img = ''; }
+            $title = (string)($row['name'] !== null && $row['name'] !== '' ? $row['name'] : $row['file']);
+            $GLOBALS['sitewright_block'] = \SitewrightPiwigo\Tags::forPhoto(array('url' => sitewright_abs_url(make_picture_url(array('image_id' => $row['id'], 'image_file' => $row['file']))), 'title' => $title,
+                'description' => (string)$row['comment'], 'image' => $img, 'image_w' => $w, 'image_h' => $h, 'site_name' => $site));
+        } elseif (!empty($page['category']['id']) && isset($page['section']) && $page['section'] === 'categories') {
+            $r = query2array('SELECT c.* FROM `' . $p . 'categories` c WHERE c.id = ' . (int)$page['category']['id'] . ' AND ' . \SitewrightPiwigo\Visibility::publicAlbumCondition($p, 'c'));
+            if (!$r) { return; }
+            $c = $r[0];
+            $GLOBALS['sitewright_block'] = \SitewrightPiwigo\Tags::forAlbum(array('url' => sitewright_abs_url(make_index_url(array('category' => array('id' => $c['id'], 'name' => $c['name'], 'permalink' => $c['permalink'])))),
+                'title' => (string)$c['name'], 'description' => (string)$c['comment'], 'site_name' => $site));
+        }
+    } catch (\Throwable $e) {
+        $GLOBALS['sitewright_block'] = ''; error_log('sitewright plugin: ' . $e->getMessage());
+    }
+}
+
+function sitewright_tags_flush($buffer)
+{
+    try {
+        $b = isset($GLOBALS['sitewright_block']) ? (string)$GLOBALS['sitewright_block'] : '';
+        if ($b === '') { return $buffer; }
+        if (getenv('SITEWRIGHT_TEST_FAULT') === 'tags') { throw new \RuntimeException('test fault'); }   // only the end-to-end run sets this, to prove a fault leaves the page alone
+        return \SitewrightPiwigo\Tags::inject($buffer, \SitewrightPiwigo\Tags::missingOnly($buffer, $b));
+    } catch (\Throwable $e) {
+        error_log('sitewright plugin: ' . $e->getMessage());
+        return $buffer;   // a fault never costs the visitor the page
+    }
+}
+
+if ($sitewright_consents['seo_tags'] && !defined('IN_ADMIN')) {
+    add_event_handler('loc_begin_page_header', 'sitewright_tags_begin');
+    add_event_handler('loc_end_page_header', 'sitewright_tags_prepare');
+}

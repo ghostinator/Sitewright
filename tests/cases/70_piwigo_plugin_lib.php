@@ -1,6 +1,6 @@
 <?php
 use Sitewright\Core\SiteSync;
-use SitewrightPiwigo\{Api, Consents, NotFoundLog, Signature, Sitemap, Visibility};
+use SitewrightPiwigo\{Api, Consents, NotFoundLog, Signature, Sitemap, Tags, Visibility};
 
 // The Piwigo plugin's own classes (agent/piwigo/sitewright/include) are plain PHP with no Piwigo calls, so they run here; the parts that need a real Piwigo run in tests/docker/piwigo-e2e.sh.
 foreach (glob(__DIR__ . '/../../agent/piwigo/sitewright/include/*.php') ?: [] as $f) { require_once $f; }
@@ -101,4 +101,30 @@ test('public means level 0 and in a public album with no private parent: a priva
     eq(array_map(fn ($r) => (int)$r['id'], $db->fetchAll('SELECT i.id FROM `' . $p . 'images` i WHERE ' . Visibility::publicPhotoCondition($p) . ' ORDER BY i.id')), [10, 12]);
     eq(array_map(fn ($r) => (int)$r['id'], $db->fetchAll(Sitemap::publicAlbumSql($p))), [1], 'private album 2 and its child 3 are out');
     foreach (['images', 'categories', 'image_category'] as $t) { $db->query("DROP TABLE `$p$t`"); }
+});
+
+$photo = ['url' => 'https://g.example/picture.php?/12', 'title' => 'Fish "market"', 'description' => 'Early <b>morning</b> & busy', 'image' => 'https://g.example/_data/i/12-me.jpg', 'image_w' => 800, 'image_h' => 600, 'site_name' => 'Gallery'];
+$ld = function (string $block): array { preg_match_all('#<script type="application/ld\+json">(.*?)</script>#s', $block, $m); return array_map(fn ($j) => json_decode($j, true), $m[1]); };
+test('seo tags for a photo: Open Graph, Twitter and one ImageObject with the exact keys; never a description or canonical (Piwigo prints those)', function () use ($photo, $ld) {
+    $b = Tags::forPhoto($photo);
+    foreach (['og:title', 'og:url', 'og:image', 'og:image:width', 'og:site_name', 'og:type', 'og:description', 'twitter:card', 'twitter:image'] as $k) { ok(str_contains($b, '"' . $k . '"'), $k); }
+    ok(!str_contains($b, 'name="description"') && !str_contains($b, 'rel="canonical"') && !str_contains($b, 'name="keywords"'));
+    $j = $ld($b); eq(count($j), 1); eq($j[0]['@type'], 'ImageObject'); eq($j[0]['contentUrl'], $photo['image']); eq($j[0]['url'], $photo['url']); eq($j[0]['name'], 'Fish "market"'); eq($j[0]['description'], 'Early morning & busy');
+    ok(str_contains($b, 'content="Fish &quot;market&quot;"'), 'attribute values are escaped'); ok(!str_contains($b, '<b>'), 'tags in the description are stripped');
+});
+test('seo tags: a title that tries to close the script or a tag cannot; an empty description leaves description and og:description out; an album is a CollectionPage', function () use ($photo, $ld) {
+    $b = Tags::forPhoto(['title' => '</script><script>alert(1)</script>', 'description' => ''] + $photo);
+    eq(substr_count(strtolower($b), '</script>'), 1, 'only our own closing tag'); eq($ld($b)[0]['name'], '</script><script>alert(1)</script>'); ok(!str_contains($b, 'og:description') && !isset($ld($b)[0]['description']));
+    $a = Tags::forAlbum(['url' => 'https://g.example/index.php?/category/2', 'title' => 'Mountains', 'description' => 'Peaks', 'image' => 'https://g.example/_data/i/x.jpg', 'image_w' => 0, 'image_h' => 0, 'site_name' => 'Gallery']);
+    eq($ld($a)[0]['@type'], 'CollectionPage'); eq($ld($a)[0]['name'], 'Mountains'); ok(!str_contains($a, 'og:image:width'), 'unknown size: no size tags');
+});
+test('seo tags: only the groups the page lacks are added, once; a page without a head is left alone', function () use ($photo, $ld) {
+    $b = Tags::forPhoto($photo); $head = '<html><head><title>x</title></head><body></body></html>';
+    $once = Tags::inject($head, Tags::missingOnly($head, $b)); eq(substr_count($once, 'property="og:title"'), 1); eq(count($ld($once)), 1);
+    $twice = Tags::inject($once, Tags::missingOnly($once, $b)); eq($twice, $once, 'running it again adds nothing');
+    $og = '<html><head><meta property="og:title" content="Theirs"></head></html>'; $r = Tags::inject($og, Tags::missingOnly($og, $b));
+    eq(substr_count($r, 'og:title'), 1); eq(count($ld($r)), 1, 'their og group is kept, our JSON-LD still added'); ok(str_contains($r, 'name="twitter:card"'));
+    $theirLd = '<head><script type="application/ld+json">{"@context":"https://schema.org", "@type" : "ImageObject","name":"T"}</script></head>'; $r = Tags::inject($theirLd, Tags::missingOnly($theirLd, $b)); eq(count($ld($r)), 1, 'their ImageObject is kept, ours skipped'); ok(str_contains($r, 'og:title'));
+    $none = '<p>no head here</p>'; eq(Tags::inject($none, $b), $none);
+    eq(Tags::missingOnly('<head><meta name="twitter:card" content="x"><meta property="og:title" content="y"><script type="application/ld+json">{"@type":"ImageObject"}</script></head>', $b), '', 'everything already there: nothing to add');
 });

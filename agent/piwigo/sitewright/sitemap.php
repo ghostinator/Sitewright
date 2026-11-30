@@ -4,8 +4,8 @@ define('PHPWG_ROOT_PATH', '../../');
 include_once(PHPWG_ROOT_PATH . 'include/common.inc.php');
 if (!defined('SITEWRIGHT_PIWIGO_VERSION') || !sitewright_consents()['sitemap']) { http_response_code(404); exit; }
 try {
-    $p = PREFIX_TABLE; $abs = get_absolute_root_url(); $root = get_root_url();
-    $absolute = function ($rel) use ($abs, $root) { return preg_match('#^https?://#i', $rel) ? $rel : $abs . ltrim(substr($rel, 0, strlen($root)) === $root ? substr($rel, strlen($root)) : $rel, '/'); };
+    $p = PREFIX_TABLE;
+    $absolute = 'sitewright_abs_url';
     $albums = query2array(\SitewrightPiwigo\Sitemap::publicAlbumSql($p));
     $photos = query2array(\SitewrightPiwigo\Sitemap::publicPhotoSql($p));
     $total = count($albums) + count($photos); $pages = \SitewrightPiwigo\Sitemap::pages($total);
