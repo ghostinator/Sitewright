@@ -82,6 +82,19 @@ final class SiteAuditController
         Response::success('Issues', ['issues' => $rows, 'remedy' => $remedy]);
     }
 
+    /** POST /api/site-audits/{id}/fix {action, params}: carry out a one-click fix for findings of this audit (an explicit button press; role checked in AuditFix). */
+    public function fix(array $params): never
+    {
+        $id = $this->find(Validator::id($params['id'] ?? null))['id'];
+        $in = Request::json();
+        $action = Validator::str($in, 'action', 40, true);
+        $p = $in['params'] ?? [];
+        if (!is_array($p)) { Validator::fail('params', 'must be an object'); }
+        $user = Auth::user() ?? (PHP_SAPI === 'cli' ? ['role' => 'admin', 'username' => 'cli'] : []);   // the command line has no session
+        $r = AuditFix::run($id, $action, $p, $user);
+        Response::success($r['message'], $r);
+    }
+
     public function pages(array $params): never
     {
         $id = $this->find(Validator::id($params['id'] ?? null))['id'];

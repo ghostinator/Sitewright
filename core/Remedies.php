@@ -129,7 +129,7 @@ final class Remedies
         'mixed_content' => ['steps' => [
             'generic' => ['Open the page, find each address in the Detail column that starts with http:// and change it to https://. If the other site does not support https, host the file yourself.', 'Look in the page content, the theme, and any custom code or plugin that adds scripts and styles.'],
             'wordpress' => ['Edit the page, click the image or embed and replace its http:// address with https:// (or re-insert it from the Media Library). Click Update.', 'Go to Settings, General and make sure both addresses start with https://. A plugin such as Better Search Replace can change old http:// addresses to https:// in the database (take a backup first).', 'Use the fix button if shown: it tells browsers to upgrade insecure requests for the whole site.'],
-        ], 'fix' => ['action' => 'plugin_upgrade_insecure', 'label' => 'Upgrade insecure requests', 'needs' => 'site_fixes']],
+        ], 'fix' => ['action' => 'plugin_upgrade_insecure', 'label' => 'Upgrade insecure requests', 'needs' => 'site_fixes', 'https_only' => true]],
         'canonical_multiple' => ['steps' => [
             'generic' => ['View the page source and search for rel="canonical". Keep one line with the full address of the page and delete the others.', 'Usually a theme and an SEO plugin both add one: turn off the one that is not needed.'],
             'wordpress' => ['Deactivate plugins one at a time in Plugins, Installed Plugins, re-checking the page after each, to find which adds the second canonical. Keep only one SEO plugin active.'],
@@ -249,7 +249,7 @@ final class Remedies
         'hdr_hsts' => ['steps' => [
             'generic' => ['Make sure the whole site works on https:// first, because HSTS is hard to undo: browsers remember it for months.', 'In your host\'s control panel, or the server settings, add the header: Strict-Transport-Security: max-age=31536000', 'If your site is behind Cloudflare, open the Cloudflare dashboard, SSL/TLS, Edge Certificates, and turn on HTTP Strict Transport Security (HSTS).'],
             'wordpress' => ['Make sure every page loads on https:// first, because HSTS is hard to undo: browsers remember it for months.', 'Use the fix button if shown (it adds the header from the Sitewright plugin), or ask your host to add: Strict-Transport-Security: max-age=31536000', 'A security plugin you already use may have an HSTS option; look in its settings for "HSTS" or "Strict Transport Security".'],
-        ], 'fix' => ['action' => 'plugin_headers', 'label' => 'Add the HSTS header', 'needs' => 'site_fixes', 'confirm' => true]],
+        ], 'fix' => ['action' => 'plugin_headers', 'label' => 'Add the HSTS header', 'needs' => 'site_fixes', 'confirm' => true, 'https_only' => true]],
         'hdr_nosniff' => ['steps' => [
             'generic' => ['Add the response header X-Content-Type-Options: nosniff in your host\'s control panel or server settings.', 'On Apache add to .htaccess: Header set X-Content-Type-Options "nosniff". On nginx add: add_header X-Content-Type-Options "nosniff" always;', 'Behind Cloudflare, add it with a Transform Rule (Rules, Transform Rules, Modify Response Header).'],
             'wordpress' => ['Use the fix button if shown, or ask your host to add the header X-Content-Type-Options: nosniff.', 'Or add this line to the .htaccess file in the site\'s main folder (Apache hosting): Header set X-Content-Type-Options "nosniff"'],
@@ -309,19 +309,24 @@ final class Remedies
         $role = (string)($ctx['role'] ?? 'viewer');
         $why = null;
         if (empty($ctx['connected'])) { $why = 'Connect the WordPress plugin first'; }
+        elseif (!empty($fix['https_only']) && ($ctx['https'] ?? true) === false) { $why = 'This site is not served over https, so this fix would break it'; }
         elseif (($fix['needs'] ?? '') === 'site_fixes' && empty($ctx['features']['site_fixes'])) { $why = "The site owner has not ticked 'Site fixes' in WordPress, Settings, Sitewright"; }
         elseif ((Accounts::ROLES[$role] ?? 0) < Accounts::ROLES['editor']) { $why = 'Your role cannot make changes'; }
         return ['steps' => $steps, 'fix' => ['action' => $fix['action'], 'label' => $fix['label'], 'available' => $why === null, 'why_not' => $why] + (empty($fix['confirm']) ? [] : ['confirm' => true])];
     }
 
-    /** The context for one site (0 or unknown: nothing known, no plugin). @return array{platform:?string,seo_plugin:?string,connected:bool,features:array<string,bool>,role:string} */
+    /** The context for one site (0 or unknown: nothing known, no plugin). @return array{platform:?string,seo_plugin:?string,connected:bool,features:array<string,bool>,role:string,https:bool} */
     public static function contextFor(int $siteId, string $role): array
     {
-        $ctx = ['platform' => null, 'seo_plugin' => null, 'connected' => false, 'features' => [], 'role' => $role];   // features: not stored locally (asked of the site live), so every consent counts as not ticked here
+        $ctx = ['platform' => null, 'seo_plugin' => null, 'connected' => false, 'features' => [], 'role' => $role, 'https' => false];   // features: the consent map from the site's last sync; unknown (never synced) counts as nothing ticked
         if ($siteId <= 0) { return $ctx; }
         $db = Database::getInstance();
-        $s = $db->fetchOne('SELECT sync_enabled, secret_enc FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]);
+        $s = $db->fetchOne('SELECT sync_enabled, secret_enc, features, base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]);
         $ctx['connected'] = $s !== null && (int)$s['sync_enabled'] === 1 && (string)$s['secret_enc'] !== '';
+        if ($s === null) { return $ctx; }
+        $ctx['https'] = strtolower((string)parse_url((string)$s['base_url'], PHP_URL_SCHEME)) === 'https';
+        $f = $s['features'] === null ? null : json_decode((string)$s['features'], true);
+        if (is_array($f)) { foreach ($f as $k => $v) { if ($v === true) { $ctx['features'][(string)$k] = true; } } }
         $p = $db->fetchOne('SELECT value, found FROM `' . $db->t('site_profile') . "` WHERE site_id = :s AND field = 'platform'", ['s' => $siteId]);
         $ctx['platform'] = $p === null ? null : ((string)($p['value'] ?? '') !== '' ? (string)$p['value'] : ((string)($p['found'] ?? '') ?: null));
         $r = $db->fetchOne('SELECT data FROM `' . $db->t('site_remote') . "` WHERE site_id = :s AND kind = 'seo' AND state = 'ok'", ['s' => $siteId]);

@@ -156,6 +156,7 @@ return [
     ['POST',   '/api/site-audits',               $C . 'SiteAuditController@start',  ['role' => 'editor', 'limit' => 'fetch']],
     ['GET',    '/api/site-audits/{id}',          $C . 'SiteAuditController@show',   ['role' => 'viewer']],
     ['GET',    '/api/site-audits/{id}/issues',   $C . 'SiteAuditController@issues', ['role' => 'viewer']],
+    ['POST',   '/api/site-audits/{id}/fix',      $C . 'SiteAuditController@fix',    ['role' => 'editor', 'limit' => 'fetch']],
     ['GET',    '/api/site-audits/{id}/pages',    $C . 'SiteAuditController@pages',  ['role' => 'viewer']],
     ['DELETE', '/api/site-audits/{id}',          $C . 'SiteAuditController@delete', ['role' => 'editor']],
 

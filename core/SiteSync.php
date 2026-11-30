@@ -31,7 +31,7 @@ final class SiteSync
             $out['pulled'] = self::pull($site, $secret);
             $out['pushed'] = self::push($site, $secret, !empty($p['force']));
             SiteRemote::run($site, $secret, $status, !empty($p['force']));   // optional, owner-approved extras; never fails the sync
-            $db->query('UPDATE `' . $db->t('sites') . "` SET last_sync_at = NOW(), last_status = 'ok', last_error = NULL, sync_requested = 0, plugin_version = :v WHERE id = :i", ['v' => mb_substr((string)($status['plugin_version'] ?? ''), 0, 20), 'i' => $id]);
+            $db->query('UPDATE `' . $db->t('sites') . "` SET last_sync_at = NOW(), last_status = 'ok', last_error = NULL, sync_requested = 0, plugin_version = :v, features = :f WHERE id = :i", ['f' => self::featuresJson($status), 'v' => mb_substr((string)($status['plugin_version'] ?? ''), 0, 20), 'i' => $id]);
             return ['message' => 'Synced', 'data' => $out];
         } catch (JobRetryException | JobFailedException | ConfigException $e) {
             $db->query('UPDATE `' . $db->t('sites') . "` SET last_sync_at = NOW(), last_status = 'error', last_error = :e, sync_requested = 0 WHERE id = :i", ['e' => mb_substr($e->getMessage(), 0, 250), 'i' => $id]);
@@ -108,6 +108,15 @@ final class SiteSync
         $data = json_decode((string)$res['body'], true);
         if (!is_array($data)) { throw new JobFailedException('The site returned something that is not JSON', 502); }
         return $data;
+    }
+
+    /** The owner's consent map as the plugin reported it (booleans only), kept so the app can tell which fixes are on offer without asking the site. */
+    private static function featuresJson(array $status): ?string
+    {
+        if (!is_array($status['features'] ?? null)) { return null; }
+        $f = [];
+        foreach ($status['features'] as $k => $v) { if (is_string($k) && is_bool($v)) { $f[mb_substr($k, 0, 40)] = $v; } }
+        return (string)json_encode($f);
     }
 
     private static function cleanText(mixed $v, int $max): string

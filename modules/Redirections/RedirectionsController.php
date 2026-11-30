@@ -153,7 +153,7 @@ class RedirectionsController
     }
 
     /** @return array<string,mixed> validated columns (all of them when $full) */
-    private function validated(array $in, bool $full, bool $quiet = false): array
+    public function validated(array $in, bool $full, bool $quiet = false): array
     {
         $out = [];
         $type = Validator::enum($in, 'redirect_type', self::TYPES, $full ? (string)Config::get('redirects.default_type') : null);
