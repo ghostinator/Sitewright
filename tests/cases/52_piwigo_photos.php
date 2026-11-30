@@ -72,3 +72,20 @@ test('scan: a gallery that answers the tag list as a bare list (older versions) 
     $gallery([1 => $img(1, 'Real title', 'a.jpg', 'desc'), 2 => $img(2, 'Other', 'b.jpg', 'desc')], [10 => [1]], ["$G/ws.php?format=json&method=pwg.tags.getList" => $ok([['id' => 10, 'name' => 't', 'counter' => 1]])]);
     $r = Piwigo::handleScanJob(['site_id' => $id]); eq($r['data']['tags_known'], true); $x = $rows(); eq([$x[1]['issues'], $x[2]['issues']], ['', 'tags']);
 });
+
+test('scan: the albums (with where they sit) and which albums each photo is in are kept; the owner\'s wording on an album survives the next scan; an album that left the gallery goes; the worklist can be narrowed to an album and the albums below it', function () use ($reset, $gallery, $img, $G, $ok, $db) {
+    $id = $reset(); foreach (['piwigo_albums', 'piwigo_photo_album'] as $t) { $db->query("TRUNCATE sw_$t"); }
+    $in = fn (int $a) => ['categories' => [['id' => $a, 'url' => "$G/index.php?/category/$a"]]];
+    $images = [1 => $img(1, 'DSC_0001', 'DSC_0001.jpg') + $in(9), 2 => $img(2, 'DSC_0002', 'DSC_0002.jpg') + $in(20), 3 => $img(3, 'DSC_0003', 'DSC_0003.jpg') + ['categories' => [['id' => 8], ['id' => 20]]]];
+    $cats = [['id' => 1, 'name' => 'Museums', 'uppercats' => '1', 'total_nb_images' => 2], ['id' => 8, 'name' => 'Museums / Vehicles', 'uppercats' => '1,8', 'total_nb_images' => 2, 'nb_images' => 1], ['id' => 9, 'name' => 'Museums / Vehicles / Hall A', 'uppercats' => '1,8,9', 'total_nb_images' => 1], ['id' => 20, 'name' => 'Parks', 'uppercats' => '20', 'total_nb_images' => 2]];
+    $list = "$G/ws.php?format=json&method=pwg.categories.getList&recursive=true&fullname=true";
+    $gallery($images, [], [$list => $ok(['categories' => $cats])]); Piwigo::handleScanJob(['site_id' => $id]);
+    eq(array_column($db->fetchAll('SELECT album_id FROM sw_piwigo_albums ORDER BY album_id'), 'album_id'), [1, 8, 9, 20]); eq($db->fetchOne('SELECT uppercats, nb_images FROM sw_piwigo_albums WHERE album_id = 9'), ['uppercats' => '1,8,9', 'nb_images' => 1]);
+    eq($db->fetchAll('SELECT photo_id, album_id FROM sw_piwigo_photo_album ORDER BY photo_id, album_id'), [['photo_id' => 1, 'album_id' => 9], ['photo_id' => 2, 'album_id' => 20], ['photo_id' => 3, 'album_id' => 8], ['photo_id' => 3, 'album_id' => 20]]);
+    eq(array_column(Piwigo::photos($id, 'any', 50, 0, 8), 'id'), [1, 3], 'album 8 includes Hall A below it'); eq(array_column(Piwigo::photos($id, 'any', 50, 0, 20), 'id'), [2, 3]); eq(array_column(Piwigo::photos($id, 'any', 50, 0, 9), 'id'), [1]); eq(count(Piwigo::photos($id, 'any', 50, 0, 0)), 3);
+    $db->query("UPDATE sw_piwigo_albums SET style = 'Name the object.', location = 'Dubois, Wyoming' WHERE album_id = 8");
+    array_pop($cats); $images[3]['categories'] = [['id' => 8]]; $gallery($images, [], [$list => $ok(['categories' => $cats])]); Piwigo::handleScanJob(['site_id' => $id]);
+    eq($db->fetchOne('SELECT style, location FROM sw_piwigo_albums WHERE album_id = 8'), ['style' => 'Name the object.', 'location' => 'Dubois, Wyoming'], 'the wording survives a scan'); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_piwigo_albums WHERE album_id = 20')['n'], 0, 'an album that left the gallery is dropped');
+    eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_piwigo_photo_album WHERE album_id = 20')['n'], 1, 'photo 2 still says album 20 in this fake (its own listing), the album row is what went');
+    $gallery($images, [], [$list => [500, [], 'down']]); Piwigo::handleScanJob(['site_id' => $id]); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_piwigo_albums')['n'], 3, 'a failed album list changes nothing');
+});

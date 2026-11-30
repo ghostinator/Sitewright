@@ -15,10 +15,10 @@ final class Azure
     }
 
     /**
-     * One request: a system instruction, some text and one image; the model must answer with a JSON object.
+     * One request: a system instruction, some text and (optionally) one image; the model must answer with a JSON object.
      * @return array{0:?array<string,mixed>,1:?string} the decoded object, or null and a sentence saying what to fix
      */
-    public static function describe(string $system, string $text, string $mime, string $bytes): array
+    public static function describe(string $system, string $text, ?string $mime = null, ?string $bytes = null): array
     {
         if (!self::configured()) { return [null, 'Azure is not set up (Settings, Integrations: endpoint, deployment name and key).']; }
         $key = (string)Config::get('azure.api_key');
@@ -29,7 +29,7 @@ final class Azure
         $url = $ver === 'v1' || $ver === '' ? $base . '/openai/v1/chat/completions' : $base . '/openai/deployments/' . rawurlencode($dep) . '/chat/completions?api-version=' . rawurlencode($ver);
         $payload = ['messages' => [
             ['role' => 'system', 'content' => $system],
-            ['role' => 'user', 'content' => [['type' => 'text', 'text' => $text], ['type' => 'image_url', 'image_url' => ['url' => 'data:' . $mime . ';base64,' . base64_encode($bytes), 'detail' => 'auto']]]],
+            ['role' => 'user', 'content' => $bytes === null ? $text : [['type' => 'text', 'text' => $text], ['type' => 'image_url', 'image_url' => ['url' => 'data:' . $mime . ';base64,' . base64_encode($bytes), 'detail' => 'auto']]]],
         ], 'max_completion_tokens' => 4000, 'response_format' => ['type' => 'json_object']];
         if ($ver === 'v1' || $ver === '') { $payload = ['model' => $dep] + $payload; }
         $body = json_encode($payload, JSON_UNESCAPED_SLASHES);

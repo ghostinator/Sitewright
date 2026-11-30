@@ -1318,3 +1318,20 @@ test('renderCloudflare: a to-do fix shows the exact change, its risk and an Appl
     assertInert(box, p, 'renderCloudflare');
   }
 });
+
+test('renderPiwigoSuggestions and renderPiwigoPhotos: the album picker lists the albums with their size and whether wording is set, the wording form shows the chosen album and what it inherits, the location lookup only appears for a real album; hostile album text stays inert', () => {
+  const { SW, box } = load(); const site = { id: 3, name: 'Gallery', base_url: 'https://g.example' };
+  const albums = [{ id: 8, name: 'Museums / Vehicles', count: 80, set: true }, { id: 20, name: 'Parks', count: 12, set: false }];
+  const presets = [{ label: 'Objects', text: 'Focus on the main object.' }];
+  SW.renderPiwigoSuggestions(box, site, { azure: true, counts: { pending: 1 }, left: 4, state: 'pending', items: [], album: 8, albums, style: { style: 'Name the object.', location: 'Dubois, Wyoming', from: { style: null, location: null }, presets } });
+  const sel = box.querySelector('select[data-change="piwigo-album"]'); assert.ok(sel); assert.equal(sel.value, '8'); assert.equal(sel.options.length, 3); assert.match(sel.options[1].textContent, /Museums \/ Vehicles \(80\).*wording set/); assert.doesNotMatch(sel.options[2].textContent, /wording set/);
+  assert.equal(box.querySelector('#sg-style').value, 'Name the object.'); assert.equal(box.querySelector('#sg-location').value, 'Dubois, Wyoming'); assert.match(box.querySelector('summary').textContent, /Museums \/ Vehicles/); assert.ok(box.querySelector('[data-action="piwigo-sg-locate"]'));
+  box.replaceChildren(); SW.renderPiwigoSuggestions(box, site, { azure: true, counts: { pending: 0 }, left: 0, state: 'pending', items: [], album: 0, albums, style: { style: '', location: '', from: { style: 'Museums / Vehicles', location: null }, presets } });
+  assert.equal(box.querySelector('[data-action="piwigo-sg-locate"]'), null, 'no lookup for all albums'); assert.match(box.textContent, /inherited/); assert.match(box.textContent, /Now using the wording of "Museums \/ Vehicles"/);
+  box.replaceChildren(); SW.renderPiwigoPhotos(box, site, { summary: { total: 3, title: 1, description: 1, tags: 1, tags_known: true, scanned_at: '2026-11-30 10:00:00' }, items: [], albums, album: 20 }, { issue: 'any', offset: 0, limit: 50 });
+  assert.equal(box.querySelector('select[data-change="piwigo-album"]').value, '20');
+  for (const p of PAYLOADS) {
+    box.replaceChildren(); SW.renderPiwigoSuggestions(box, site, { azure: true, counts: { pending: 0 }, left: 0, state: 'pending', items: [], album: 1, albums: [{ id: 1, name: p, count: 1, set: true }], style: { style: p, location: p, from: { style: p, location: p }, presets: [{ label: p, text: p }] } });
+    box.querySelectorAll('textarea,input,select').forEach(f => f.remove()); assertInert(box, p, 'renderPiwigoSuggestions album');   // the wording form is a legitimate control
+  }
+});

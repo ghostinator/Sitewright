@@ -194,13 +194,14 @@ final class Piwigo
         $base = rtrim((string)$site['base_url'], '/'); $host = preg_replace('/^www\./', '', strtolower((string)parse_url($base, PHP_URL_HOST)));
         $deadline = microtime(true) + self::SCAN_SECONDS; $requests = 0;
         $get = static function (string $m, bool $required) use ($base, $key, $deadline, &$requests): mixed { $requests++; Jobs::touch(); return self::api($base, $key, $m, $deadline, $required); };
-        $photos = []; $complete = false;
+        $photos = []; $links = []; $complete = false;
         try {
             for ($page = 0; $requests < self::SCAN_MAX_REQUESTS && count($photos) < self::SCAN_MAX_PHOTOS; $page++) {
                 $r = $get('pwg.categories.getImages&recursive=true&order=id&per_page=' . self::SCAN_PAGE . '&page=' . $page, true);
                 $list = is_array($r['images'] ?? null) ? $r['images'] : [];
                 foreach ($list as $im) {
                     if (!is_array($im) || !is_int($im['id'] ?? null) || $im['id'] <= 0) { continue; }
+                    foreach ((array)($im['categories'] ?? []) as $cat) { if (is_array($cat) && is_numeric($cat['id'] ?? null) && (int)$cat['id'] > 0) { $links[$im['id']][(int)$cat['id']] = true; } }
                     $pu = is_string($im['page_url'] ?? null) ? Url::normalize($im['page_url']) : null;
                     $photos[$im['id']] = ['name' => SiteProfile::clean($im['name'] ?? null, 200), 'file' => SiteProfile::clean($im['file'] ?? null, 200), 'comment' => trim((string)(SiteProfile::clean(strip_tags((string)($im['comment'] ?? '')), 500) ?? '')) !== '',
                         'url' => $pu !== null && strlen($pu) <= 500 && preg_replace('/^www\./', '', strtolower((string)parse_url($pu, PHP_URL_HOST))) === $host ? $pu : null];
@@ -241,6 +242,24 @@ final class Piwigo
             $db->query("INSERT INTO `$t` (site_id, photo_id, name, file, has_comment, tag_count, issues, page_url, scanned_at) VALUES " . implode(',', $ph)
                 . ' ON DUPLICATE KEY UPDATE name = VALUES(name), file = VALUES(file), has_comment = VALUES(has_comment), tag_count = VALUES(tag_count), issues = VALUES(issues), page_url = VALUES(page_url), scanned_at = VALUES(scanned_at)', $bind);
         }
+        // albums and which albums each photo is in (for the per-album wording and the album filter); the owner's wording survives every scan
+        $am = $db->t('piwigo_albums'); $pa = $db->t('piwigo_photo_album'); $cats = $get('pwg.categories.getList&recursive=true&fullname=true', false); $cats = is_array($cats) && isset($cats['categories']) ? $cats['categories'] : $cats;
+        if (is_array($cats) && array_is_list($cats)) {
+            $seenAlbums = [];
+            foreach (array_slice($cats, 0, 3000) as $c) {
+                if (!is_array($c) || !is_numeric($c['id'] ?? null) || (int)$c['id'] <= 0) { continue; } $aid = (int)$c['id']; $seenAlbums[] = $aid;
+                $up = preg_match('/^[0-9,]{1,200}$/D', (string)($c['uppercats'] ?? '')) === 1 ? (string)$c['uppercats'] : (string)$aid;
+                $db->query("INSERT INTO `$am` (site_id, album_id, name, uppercats, nb_images, scanned_at) VALUES (:s, :a, :n, :u, :c, :t) ON DUPLICATE KEY UPDATE name = VALUES(name), uppercats = VALUES(uppercats), nb_images = VALUES(nb_images), scanned_at = VALUES(scanned_at)",
+                    ['s' => $id, 'a' => $aid, 'n' => (string)(SiteProfile::clean(strip_tags((string)($c['name'] ?? '')), 250) ?? ''), 'u' => $up, 'c' => max(0, min(2000000000, (int)($c['total_nb_images'] ?? $c['nb_images'] ?? 0))), 't' => $now]);
+            }
+            if ($seenAlbums) { $db->query("DELETE FROM `$am` WHERE site_id = :s AND album_id NOT IN (" . implode(',', $seenAlbums) . ')', ['s' => $id]); }
+        }
+        if ($complete) { $db->query("DELETE FROM `$pa` WHERE site_id = :s", ['s' => $id]); }
+        $linkRows = []; foreach ($links as $pid => $set) { foreach (array_keys($set) as $aid) { $linkRows[] = [$pid, $aid]; } }
+        foreach (array_chunk($linkRows, 400) as $chunk) {
+            $ph = []; $bind = []; foreach ($chunk as $n => [$pid, $aid]) { $ph[] = "(:s$n, :p$n, :a$n)"; $bind += ["s$n" => $id, "p$n" => $pid, "a$n" => $aid]; }
+            $db->query("INSERT IGNORE INTO `$pa` (site_id, photo_id, album_id) VALUES " . implode(',', $ph), $bind);
+        }
         if ($complete) {   // photos that are gone from the gallery
             $gone = array_values(array_filter(array_map('intval', array_column($db->fetchAll("SELECT photo_id FROM `$t` WHERE site_id = :s", ['s' => $id]), 'photo_id')), static fn (int $i): bool => !isset($photos[$i])));
             foreach (array_chunk($gone, 500) as $chunk) { $db->query("DELETE FROM `$t` WHERE site_id = :s AND photo_id IN (" . implode(',', $chunk) . ')', ['s' => $id]); }
@@ -258,12 +277,21 @@ final class Piwigo
     }
 
     /** @return list<array<string,mixed>> photos with a given issue (or any issue), lowest id first */
-    public static function photos(int $siteId, string $issue, int $limit, int $offset): array
+    public static function photos(int $siteId, string $issue, int $limit, int $offset, int $albumId = 0): array
     {
         $db = Database::getInstance();
-        $w = in_array($issue, ['title', 'description', 'tags'], true) ? ' AND FIND_IN_SET(:i, issues) > 0' : " AND issues <> ''";
-        $q = ['s' => $siteId] + ($w !== " AND issues <> ''" ? ['i' => $issue] : []);
-        return $db->fetchAll('SELECT photo_id id, name, file, issues, page_url FROM `' . $db->t('piwigo_photos') . "` WHERE site_id = :s$w ORDER BY photo_id LIMIT " . max(1, min(200, $limit)) . ' OFFSET ' . max(0, $offset), $q);
+        $w = in_array($issue, ['title', 'description', 'tags'], true) ? ' AND FIND_IN_SET(:i, p.issues) > 0' : " AND p.issues <> ''";
+        $q = ['s' => $siteId] + ($w !== " AND p.issues <> ''" ? ['i' => $issue] : []);
+        $w .= self::inAlbum($siteId, $albumId, 'p.photo_id');
+        return $db->fetchAll('SELECT p.photo_id id, p.name, p.file, p.issues, p.page_url FROM `' . $db->t('piwigo_photos') . "` p WHERE p.site_id = :s$w ORDER BY p.photo_id LIMIT " . max(1, min(200, $limit)) . ' OFFSET ' . max(0, $offset), $q);
+    }
+
+    /** SQL that keeps only photos in an album or below it (an album id of 0 keeps all). The column is the photo id column of the statement's table. */
+    public static function inAlbum(int $siteId, int $albumId, string $photoCol): string
+    {
+        if ($albumId <= 0) { return ''; }
+        $db = Database::getInstance(); $a = (int)$albumId; $s = (int)$siteId;
+        return " AND EXISTS (SELECT 1 FROM `" . $db->t('piwigo_photo_album') . "` pa JOIN `" . $db->t('piwigo_albums') . "` al ON al.site_id = pa.site_id AND al.album_id = pa.album_id WHERE pa.site_id = $s AND pa.photo_id = $photoCol AND FIND_IN_SET($a, al.uppercats) > 0)";
     }
 
     public static function queueScanUnlessOpen(int $siteId, ?int $userId): int

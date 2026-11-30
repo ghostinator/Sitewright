@@ -53,7 +53,8 @@ final class PiwigoController
     {
         $id = $this->site($params);
         $issue = (string)Request::query('issue', 'any');
-        Response::success('Photos', ['summary' => Piwigo::photoSummary($id), 'items' => Piwigo::photos($id, $issue, Request::queryInt('limit', 50, 1, 200), Request::queryInt('offset', 0, 0, 1000000))]);
+        $album = Request::queryInt('album', 0, 0, PHP_INT_MAX);
+        Response::success('Photos', ['albums' => PiwigoSuggest::albums($id), 'album' => $album, 'summary' => Piwigo::photoSummary($id), 'items' => Piwigo::photos($id, $issue, Request::queryInt('limit', 50, 1, 200), Request::queryInt('offset', 0, 0, 1000000), $album)]);
     }
 
     public function suggest(array $params): never
@@ -62,13 +63,13 @@ final class PiwigoController
         if (!Piwigo::status($id)['connected']) { Response::error('This site has no Piwigo key yet', 409); }
         if (!Azure::configured()) { Response::error('Azure is not set up. Settings, Integrations: endpoint, deployment name and key.', 409); }
         $in = Request::json(); $ids = is_array($in['photo_ids'] ?? null) ? $in['photo_ids'] : [];
-        Response::success('Writing suggestions', ['job_id' => PiwigoSuggest::queueUnlessOpen($id, self::uid(), $ids)], 202);
+        Response::success('Writing suggestions', ['job_id' => PiwigoSuggest::queueUnlessOpen($id, self::uid(), $ids, max(0, (int)($in['album_id'] ?? 0)))], 202);
     }
 
     public function suggestions(array $params): never
     {
         $id = $this->site($params);
-        Response::success('Suggestions', PiwigoSuggest::view($id, (string)Request::query('state', 'pending'), Request::queryInt('limit', 25, 1, 100), Request::queryInt('offset', 0, 0, 1000000)));
+        Response::success('Suggestions', PiwigoSuggest::view($id, (string)Request::query('state', 'pending'), Request::queryInt('limit', 25, 1, 100), Request::queryInt('offset', 0, 0, 1000000), Request::queryInt('album', 0, 0, PHP_INT_MAX)));
     }
 
     /** Writes the chosen suggestions to the gallery (the only call here that changes it). */
@@ -101,9 +102,17 @@ final class PiwigoController
     public function suggestStyle(array $params): never
     {
         $id = $this->site($params); $in = Request::json();
-        try { PiwigoSuggest::saveStyle($id, (string)($in['style'] ?? ''), (string)($in['location'] ?? '')); } catch (JobFailedException $e) { Response::error($e->getMessage(), $e->httpStatus >= 400 && $e->httpStatus < 600 ? $e->httpStatus : 502); }
-        Audit::log('piwigo_suggest_style', null, '', 'site #' . $id);
-        Response::success('Saved. New suggestions use it; ones already written are not changed.', PiwigoSuggest::styleFor($id));
+        $album = max(0, (int)($in['album_id'] ?? 0));
+        try { PiwigoSuggest::saveStyle($id, $album, (string)($in['style'] ?? ''), (string)($in['location'] ?? '')); } catch (JobFailedException $e) { Response::error($e->getMessage(), $e->httpStatus >= 400 && $e->httpStatus < 600 ? $e->httpStatus : 502); }
+        Audit::log('piwigo_suggest_style', null, '', 'site #' . $id . ', ' . ($album > 0 ? 'album ' . $album : 'gallery default'));
+        Response::success('Saved. New suggestions use it; ones already written are not changed.', ['album' => $album]);
+    }
+
+    /** The model's reading of where an album's photos were taken, from its name; only offered to the person to check, never saved by itself. */
+    public function suggestLocation(array $params): never
+    {
+        $id = $this->site($params); $in = Request::json();
+        try { Response::success('Location', PiwigoSuggest::lookupLocation($id, max(0, (int)($in['album_id'] ?? 0)))); } catch (JobFailedException $e) { Response::error($e->getMessage(), $e->httpStatus >= 400 && $e->httpStatus < 600 ? $e->httpStatus : 502); }
     }
 
     public function dismiss(array $params): never

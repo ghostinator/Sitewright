@@ -14,12 +14,12 @@ final class PiwigoSuggest
     private const SECONDS = 420;
 
     /** @param list<int> $photoIds when given, only these photos (chosen by a person); otherwise the next photos that have an issue and no suggestion */
-    public static function queueUnlessOpen(int $siteId, ?int $userId, array $photoIds = []): int
+    public static function queueUnlessOpen(int $siteId, ?int $userId, array $photoIds = [], int $albumId = 0): int
     {
         $db = Database::getInstance();
         $open = $db->fetchOne('SELECT id FROM `' . $db->t('jobs') . "` WHERE type = 'piwigo_suggest' AND status IN ('queued','running') AND payload LIKE :p", ['p' => '{"site_id":' . $siteId . '%']);
         $ids = array_slice(array_values(array_unique(array_filter(array_map('intval', $photoIds), static fn (int $i): bool => $i > 0))), 0, 100);
-        return $open ? (int)$open['id'] : Jobs::enqueue('piwigo_suggest', ['site_id' => $siteId] + ($ids ? ['photo_ids' => $ids] : []), $userId, 0, 1);
+        return $open ? (int)$open['id'] : Jobs::enqueue('piwigo_suggest', ['site_id' => $siteId] + ($ids ? ['photo_ids' => $ids] : []) + ($albumId > 0 ? ['album_id' => $albumId] : []), $userId, 0, 1);
     }
 
     /** Starting points for the per-gallery instruction; the owner edits them. */
@@ -30,29 +30,93 @@ final class PiwigoSuggest
         'nature' => ['Wildlife, plants and close-ups', 'Name the animal, plant or fungus when it is clearly identifiable, and what it is doing or showing; otherwise describe it generally. Mention the habitat only if it helps identify the subject.'],
     ];
 
-    /** @return array{style:string,location:string} what the owner set for this gallery */
-    public static function styleFor(int $siteId): array
+    /** @return array{style:string,location:string} what the owner set for the whole gallery (the default for albums that have nothing of their own) */
+    public static function galleryStyle(int $siteId): array
     {
         $db = Database::getInstance();
         $r = $siteId > 0 ? $db->fetchOne('SELECT suggest_style, suggest_location FROM `' . $db->t('site_piwigo') . '` WHERE site_id = :s', ['s' => $siteId]) : null;
         return ['style' => trim((string)($r['suggest_style'] ?? '')), 'location' => trim((string)($r['suggest_location'] ?? ''))];
     }
 
-    /** Saves the instruction and the location for one gallery (plain text; empty clears it). @throws JobFailedException when the gallery is not connected */
-    public static function saveStyle(int $siteId, string $style, string $location): void
+    /**
+     * The wording that applies to one photo: for the style and for the location separately, the album the photo is in (or one above it) that has one, the deepest first; else the gallery default.
+     * @return array{style:string,location:string,style_from:?string,location_from:?string}
+     */
+    public static function styleForPhoto(int $siteId, int $photoId): array
     {
-        $clean = static fn (string $v, int $max): ?string => ($t = mb_substr(trim((string)preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/u', '', strip_tags($v))), 0, $max)) === '' ? null : $t;
-        $db = Database::getInstance();
-        if (!$db->fetchOne('SELECT 1 x FROM `' . $db->t('site_piwigo') . '` WHERE site_id = :s', ['s' => $siteId])) { throw new JobFailedException('Connect the gallery first (the Piwigo key).', 409); }
-        $db->query('UPDATE `' . $db->t('site_piwigo') . '` SET suggest_style = :a, suggest_location = :l WHERE site_id = :s', ['a' => $clean($style, 1000), 'l' => $clean($location, 200), 's' => $siteId]);
+        $db = Database::getInstance(); $am = $db->t('piwigo_albums'); $pa = $db->t('piwigo_photo_album');
+        return self::resolve($siteId, array_column($db->fetchAll("SELECT al.uppercats FROM `$pa` pa JOIN `$am` al ON al.site_id = pa.site_id AND al.album_id = pa.album_id WHERE pa.site_id = :s AND pa.photo_id = :p", ['s' => $siteId, 'p' => $photoId]), 'uppercats'));
     }
 
-    /** @return string the instruction every request starts with: the gallery's own instruction (else the global voice) plus fixed rules that keep the model to what it can see */
-    public static function instruction(int $siteId = 0): string
+    /** The wording that applies to an album (its own, else the nearest album above it that has some, else the gallery's). @return array{style:string,location:string,style_from:?string,location_from:?string} */
+    public static function styleForAlbum(int $siteId, int $albumId): array
     {
-        $mine = self::styleFor($siteId);
-        $voice = $mine['style'] !== '' ? 'For this gallery: ' . $mine['style'] : trim((string)Config::get('piwigo_ai.voice'));
-        $where = $mine['location'] !== '' ? "\nThe photos in this gallery were taken at or of: " . $mine['location'] . '. You may use this to make the wording accurate (for example the right region or setting); never add place names beyond it.' : '';
+        $db = Database::getInstance(); $r = $db->fetchOne('SELECT uppercats FROM `' . $db->t('piwigo_albums') . '` WHERE site_id = :s AND album_id = :a', ['s' => $siteId, 'a' => $albumId]);
+        return self::resolve($siteId, $r ? [(string)$r['uppercats']] : []);
+    }
+
+    /** @param list<string> $ups the uppercats ("1,8,12": the album and the ones above it) of the albums concerned */
+    private static function resolve(int $siteId, array $ups): array
+    {
+        $out = self::galleryStyle($siteId) + ['style_from' => null, 'location_from' => null]; $db = Database::getInstance(); $am = $db->t('piwigo_albums');
+        $ids = []; foreach ($ups as $u) { foreach (explode(',', (string)$u) as $x) { if ((int)$x > 0) { $ids[(int)$x] = true; } } }
+        $best = ['style' => [-1, null, null], 'location' => [-1, null, null]];   // depth, value, album name
+        if ($ids) {
+            foreach ($db->fetchAll("SELECT album_id, name, uppercats, style, location FROM `$am` WHERE site_id = :s AND album_id IN (" . implode(',', array_keys($ids)) . ') ORDER BY album_id', ['s' => $siteId]) as $a) {
+                $depth = substr_count((string)$a['uppercats'], ',');
+                foreach (['style', 'location'] as $f) { if (trim((string)$a[$f]) !== '' && $depth > $best[$f][0]) { $best[$f] = [$depth, trim((string)$a[$f]), (string)$a['name']]; } }
+            }
+        }
+        foreach (['style', 'location'] as $f) { if ($best[$f][1] !== null) { $out[$f] = $best[$f][1]; $out[$f . '_from'] = $best[$f][2]; } elseif ($out[$f] !== '') { $out[$f . '_from'] = 'the gallery'; } }
+        return $out;
+    }
+
+    /** Saves the instruction and the location for one album (album 0: the whole gallery, the default). Plain text; empty clears it. @throws JobFailedException when the album or the gallery is not known */
+    public static function saveStyle(int $siteId, int $albumId, string $style, string $location): void
+    {
+        $clean = static fn (string $v, int $max): ?string => ($t = mb_substr(trim((string)preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/u', '', strip_tags($v))), 0, $max)) === '' ? null : $t;
+        $db = Database::getInstance(); $bind = ['a' => $clean($style, 1000), 'l' => $clean($location, 200), 's' => $siteId];
+        if ($albumId <= 0) {
+            if (!$db->fetchOne('SELECT 1 x FROM `' . $db->t('site_piwigo') . '` WHERE site_id = :s', ['s' => $siteId])) { throw new JobFailedException('Connect the gallery first (the Piwigo key).', 409); }
+            $db->query('UPDATE `' . $db->t('site_piwigo') . '` SET suggest_style = :a, suggest_location = :l WHERE site_id = :s', $bind); return;
+        }
+        if (!$db->fetchOne('SELECT 1 x FROM `' . $db->t('piwigo_albums') . '` WHERE site_id = :s AND album_id = :i', ['s' => $siteId, 'i' => $albumId])) { throw new JobFailedException('That album is not in the last scan; read the photos again.', 409); }
+        $db->query('UPDATE `' . $db->t('piwigo_albums') . '` SET style = :a, location = :l WHERE site_id = :s AND album_id = :i', $bind + ['i' => $albumId]);
+    }
+
+    /** @return list<array{id:int,name:string,count:int,set:bool}> the gallery's albums for the picker (fullest name path first), with whether each has wording of its own */
+    public static function albums(int $siteId): array
+    {
+        $db = Database::getInstance();
+        return array_map(static fn (array $r): array => ['id' => (int)$r['album_id'], 'name' => (string)$r['name'], 'count' => (int)$r['nb_images'], 'set' => trim((string)$r['style']) !== '' || trim((string)$r['location']) !== ''],
+            $db->fetchAll('SELECT album_id, name, nb_images, style, location FROM `' . $db->t('piwigo_albums') . '` WHERE site_id = :s ORDER BY name LIMIT 500', ['s' => $siteId]));
+    }
+
+    /**
+     * Asks the model where an album's photos were most likely taken, from the album's name and the names above it (text only, no photos). The answer is only ever offered to a person to edit and save;
+     * it is empty unless the name clearly names a specific place. @return array{location:string,note:string}
+     * @throws JobFailedException
+     */
+    public static function lookupLocation(int $siteId, int $albumId): array
+    {
+        if (!Azure::configured()) { throw new JobFailedException('Azure is not set up (Settings, Integrations).', 409); }
+        $db = Database::getInstance();
+        $a = $db->fetchOne('SELECT name FROM `' . $db->t('piwigo_albums') . '` WHERE site_id = :s AND album_id = :i', ['s' => $siteId, 'i' => $albumId]) ?? throw new JobFailedException('That album is not in the last scan; read the photos again.', 409);
+        $site = $db->fetchOne('SELECT name FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]);
+        [$out, $err] = Azure::describe('You help label photo albums. Given the name of an album (the names of the albums above it are joined with " / "), say where the photos were most likely taken. Answer only when the name clearly names a specific place, such as a museum, park, trail, town or landmark; otherwise leave the location empty. Never guess. '
+            . 'Answer with one JSON object: {"location": "place, region, country" or "", "confidence": "high" or "low"}. No markdown.', 'Album: ' . (string)SiteProfile::clean((string)$a['name'], 250) . "\nGallery: " . (string)SiteProfile::clean((string)($site['name'] ?? ''), 100));
+        if ($out === null) { throw new JobFailedException((string)$err, 502); }
+        $loc = is_string($out['location'] ?? null) ? mb_substr(trim((string)preg_replace('/\s+/u', ' ', strip_tags($out['location']))), 0, 200) : '';
+        if (($out['confidence'] ?? '') !== 'high' || $loc === '') { return ['location' => '', 'note' => 'The album name does not clearly name a place, so nothing was guessed. Type it in.']; }
+        return ['location' => $loc, 'note' => 'The model read this from the album name. Check it before saving.'];
+    }
+
+    /** @return string the instruction every request starts with: the wording for this photo's album (else the gallery's, else the general voice) plus fixed rules that keep the model to what it can see */
+    public static function instruction(int $siteId = 0, int $photoId = 0): string
+    {
+        $mine = self::styleForPhoto($siteId, $photoId);
+        $voice = $mine['style'] !== '' ? 'For these photos: ' . $mine['style'] : trim((string)Config::get('piwigo_ai.voice'));
+        $where = $mine['location'] !== '' ? "\nThe photos in this album were taken at or of: " . $mine['location'] . '. You may use this to make the wording accurate (for example the right region or setting); never add place names beyond it.' : '';
         return 'You write the title, description and tags for one photo in a photo gallery. The title is a short plain label and the description simply explains what is shown. ' . $voice . $where . "\n"
             . 'Rules: describe only what is visible or given in the context; never invent place names, people\'s names, dates or events that are not in the context; do not identify people. '
             . 'Answer with one JSON object: {"title": a short title of at most 8 words, "description": one or two sentences, "tags": 3 to 6 short lowercase tags}. No markdown.';
@@ -93,12 +157,12 @@ final class PiwigoSuggest
         $key = Piwigo::keyFor($id); if ($key === null) { throw new JobFailedException('No Piwigo key is stored for this site', 409); }
         if (!Azure::configured()) { throw new JobFailedException('Azure is not set up (Settings, Integrations: endpoint, deployment name and key).', 409); }
         $base = rtrim((string)$site['base_url'], '/'); $deadline = microtime(true) + self::SECONDS;
-        $batch = max(1, min(50, (int)Config::get('piwigo_ai.batch'))); $ph = $db->t('piwigo_photos'); $sg = $db->t('piwigo_suggestions');
+        $albumId = max(0, (int)($p['album_id'] ?? 0)); $batch = max(1, min(50, (int)Config::get('piwigo_ai.batch'))); $ph = $db->t('piwigo_photos'); $sg = $db->t('piwigo_suggestions');
         $chosen = array_slice(array_values(array_filter(array_map('intval', (array)($p['photo_ids'] ?? [])), static fn (int $i): bool => $i > 0)), 0, 100);
         if ($chosen) {   // photos a person picked: asked about again unless already applied
             $todo = $db->fetchAll("SELECT p.photo_id FROM `$ph` p LEFT JOIN `$sg` s ON s.site_id = p.site_id AND s.photo_id = p.photo_id WHERE p.site_id = :s AND p.photo_id IN (" . implode(',', $chosen) . ") AND (s.photo_id IS NULL OR s.state <> 'applied') ORDER BY p.photo_id", ['s' => $id]);
         } else {
-            $todo = $db->fetchAll("SELECT p.photo_id FROM `$ph` p LEFT JOIN `$sg` s ON s.site_id = p.site_id AND s.photo_id = p.photo_id WHERE p.site_id = :s AND p.issues <> '' AND s.photo_id IS NULL ORDER BY p.photo_id LIMIT $batch", ['s' => $id]);
+            $todo = $db->fetchAll("SELECT p.photo_id FROM `$ph` p LEFT JOIN `$sg` s ON s.site_id = p.site_id AND s.photo_id = p.photo_id WHERE p.site_id = :s AND p.issues <> '' AND s.photo_id IS NULL" . Piwigo::inAlbum($id, $albumId, 'p.photo_id') . " ORDER BY p.photo_id LIMIT $batch", ['s' => $id]);
         }
         $made = 0; $failed = 0; $stopped = null;
         foreach ($todo as $row) {
@@ -108,7 +172,7 @@ final class PiwigoSuggest
                 $info = Piwigo::get($base, $key, 'pwg.images.getInfo&image_id=' . $pid, $deadline);
                 $info = is_array($info) ? $info : [];
                 [$mime, $bytes] = self::picture($base, $key, $info);
-                [$out, $err] = Azure::describe(self::instruction($id), self::context($info), $mime, $bytes);
+                [$out, $err] = Azure::describe(self::instruction($id, $pid), self::context($info), $mime, $bytes);
             } catch (JobFailedException $e) { $out = null; $err = $e->getMessage(); }
             if ($out === null) {
                 // a problem with Azure itself (key, deployment, quota) stops the batch; a problem with one photo is recorded and the batch goes on
@@ -122,7 +186,7 @@ final class PiwigoSuggest
                 ['s' => $id, 'p' => $pid, 't' => $c['title'], 'd' => $c['description'], 'g' => json_encode($c['tags']), 'm' => mb_substr((string)Config::get('azure.deployment'), 0, 60), 'c' => gmdate('Y-m-d H:i:s')]);
             $made++;
         }
-        $left = (int)($db->fetchOne("SELECT COUNT(*) n FROM `$ph` p LEFT JOIN `$sg` s ON s.site_id = p.site_id AND s.photo_id = p.photo_id WHERE p.site_id = :s AND p.issues <> '' AND s.photo_id IS NULL", ['s' => $id])['n'] ?? 0);
+        $left = (int)($db->fetchOne("SELECT COUNT(*) n FROM `$ph` p LEFT JOIN `$sg` s ON s.site_id = p.site_id AND s.photo_id = p.photo_id WHERE p.site_id = :s AND p.issues <> '' AND s.photo_id IS NULL" . Piwigo::inAlbum($id, $albumId, 'p.photo_id'), ['s' => $id])['n'] ?? 0);
         return ['message' => "Wrote $made suggestions" . ($failed ? ", $failed photos had nothing usable" : '') . ($left ? "; $left photos still have none (run it again)" : ''), 'data' => ['made' => $made, 'failed' => $failed, 'left' => $left, 'stopped' => $stopped]];
     }
 
@@ -145,17 +209,21 @@ final class PiwigoSuggest
     // ------------------------------------------------------------------ reviewing
 
     /** @return array{counts:array<string,int>,left:int,items:list<array<string,mixed>>,azure:bool} */
-    public static function view(int $siteId, string $state, int $limit, int $offset): array
+    public static function view(int $siteId, string $state, int $limit, int $offset, int $albumId = 0): array
     {
         $db = Database::getInstance(); $sg = $db->t('piwigo_suggestions'); $ph = $db->t('piwigo_photos');
         $counts = array_fill_keys(['pending', 'applied', 'dismissed', 'failed'], 0);
-        foreach ($db->fetchAll("SELECT state, COUNT(*) n FROM `$sg` WHERE site_id = :s GROUP BY state", ['s' => $siteId]) as $r) { $counts[(string)$r['state']] = (int)$r['n']; }
+        $inA = static fn (string $col): string => Piwigo::inAlbum($siteId, $albumId, $col);
+        foreach ($db->fetchAll("SELECT state, COUNT(*) n FROM `$sg` s WHERE site_id = :s" . $inA('s.photo_id') . " GROUP BY state", ['s' => $siteId]) as $r) { $counts[(string)$r['state']] = (int)$r['n']; }
         $state = isset($counts[$state]) ? $state : 'pending';
         $items = array_map(static function (array $r): array {
             return ['id' => (int)$r['id'], 'photo_id' => (int)$r['photo_id'], 'name' => $r['name'], 'file' => $r['file'], 'issues' => (string)$r['issues'], 'title' => $r['title'], 'description' => $r['description'], 'tags' => (array)json_decode((string)$r['tags'], true), 'state' => (string)$r['state'], 'error' => $r['error'], 'applied_at' => $r['applied_at']];
-        }, $db->fetchAll("SELECT s.id, s.photo_id, p.name, p.file, p.issues, s.title, s.description, s.tags, s.state, s.error, s.applied_at FROM `$sg` s LEFT JOIN `$ph` p ON p.site_id = s.site_id AND p.photo_id = s.photo_id WHERE s.site_id = :s AND s.state = :t ORDER BY s.photo_id LIMIT " . max(1, min(100, $limit)) . ' OFFSET ' . max(0, $offset), ['s' => $siteId, 't' => $state]));
-        $left = (int)($db->fetchOne("SELECT COUNT(*) n FROM `$ph` p LEFT JOIN `$sg` s ON s.site_id = p.site_id AND s.photo_id = p.photo_id WHERE p.site_id = :s AND p.issues <> '' AND s.photo_id IS NULL", ['s' => $siteId])['n'] ?? 0);
-        return ['counts' => $counts, 'left' => $left, 'items' => $items, 'azure' => Azure::configured(), 'state' => $state, 'style' => self::styleFor($siteId) + ['presets' => array_map(static fn (array $p): array => ['label' => $p[0], 'text' => $p[1]], array_values(self::PRESETS))]];
+        }, $db->fetchAll("SELECT s.id, s.photo_id, p.name, p.file, p.issues, s.title, s.description, s.tags, s.state, s.error, s.applied_at FROM `$sg` s LEFT JOIN `$ph` p ON p.site_id = s.site_id AND p.photo_id = s.photo_id WHERE s.site_id = :s AND s.state = :t" . $inA('s.photo_id') . " ORDER BY s.photo_id LIMIT " . max(1, min(100, $limit)) . ' OFFSET ' . max(0, $offset), ['s' => $siteId, 't' => $state]));
+        $left = (int)($db->fetchOne("SELECT COUNT(*) n FROM `$ph` p LEFT JOIN `$sg` s ON s.site_id = p.site_id AND s.photo_id = p.photo_id WHERE p.site_id = :s AND p.issues <> '' AND s.photo_id IS NULL" . $inA('p.photo_id'), ['s' => $siteId])['n'] ?? 0);
+        $own = ['style' => '', 'location' => ''];
+        if ($albumId > 0) { $r = $db->fetchOne('SELECT style, location FROM `' . $db->t('piwigo_albums') . '` WHERE site_id = :s AND album_id = :a', ['s' => $siteId, 'a' => $albumId]); $own = ['style' => trim((string)($r['style'] ?? '')), 'location' => trim((string)($r['location'] ?? ''))]; } else { $own = self::galleryStyle($siteId); }
+        $eff = $albumId > 0 ? self::styleForAlbum($siteId, $albumId) : self::galleryStyle($siteId) + ['style_from' => null, 'location_from' => null];
+        return ['counts' => $counts, 'left' => $left, 'items' => $items, 'azure' => Azure::configured(), 'state' => $state, 'album' => $albumId, 'albums' => self::albums($siteId), 'style' => $own + ['from' => ['style' => $eff['style_from'], 'location' => $eff['location_from']], 'presets' => array_map(static fn (array $p): array => ['label' => $p[0], 'text' => $p[1]], array_values(self::PRESETS))]];
     }
 
     /** The person edited a suggestion before applying it (or only fixed a word). */

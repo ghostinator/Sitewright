@@ -22,6 +22,14 @@ final class CloudflareController
         Response::success('Applied', CloudflareFixes::apply($id, (string)($in['fix'] ?? ''), ($in['confirm'] ?? false) === true, Auth::user() ?? []));
     }
 
+    /** The rule for the owner's own addresses on every site's zone. */
+    public function applyAll(array $params): never
+    {
+        $in = Request::json(); $r = CloudflareFixes::applyAll((string)($in['fix'] ?? ''), Auth::user() ?? []);
+        $ok = count(array_filter($r, static fn (array $x): bool => $x['ok']));
+        Response::success($ok . ' of ' . count($r) . ' sites changed.', ['results' => $r]);
+    }
+
     public function undo(array $params): never
     {
         $id = $this->site($params); $in = Request::json();

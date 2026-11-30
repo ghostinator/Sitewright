@@ -86,7 +86,7 @@ test('Cloudflare refusing the token is a sentence, nothing is recorded, and the 
 });
 test('the Cloudflare routes are for administrators only, the sites list says whether the token is set, and deleting a site removes its change history', function () use ($db, $reset, $web) {
     $routes = require __DIR__ . '/../../config/routes.php'; $mine = array_values(array_filter($routes, fn ($r) => str_contains($r[1], '/cloudflare')));
-    eq(count($mine), 3); foreach ($mine as $r) { eq($r[3]['role'], 'admin'); }
+    eq(count($mine), 4); foreach ($mine as $r) { eq($r[3]['role'], 'admin'); }
     $id = $reset(); $d = resp(fn () => (new Sitewright\Core\SiteController())->list([])); eq($d['json']['data']['cloudflare_ready'], true);
     $db->insert('cloudflare_changes', ['site_id' => $id, 'zone_id' => str_repeat('a', 32), 'zone_name' => 'z', 'fix' => 'brotli', 'kind' => 'setting', 'target' => 'brotli']);
     resp(fn () => (new Sitewright\Core\SiteController())->delete(['id' => (string)$id])); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_cloudflare_changes')['n'], 0);
@@ -106,4 +106,11 @@ test('own addresses skip security: nothing without addresses; bad and wide ones 
     $c = $db->fetchOne("SELECT id FROM sw_cloudflare_changes WHERE fix = 'skip_ips' AND undone_at IS NULL"); CloudflareFixes::undo($id, (int)$c['id'], $ed); eq(array_column($st['phases']['http_request_firewall_custom']['rules'], 'description'), ['Login']);
     $id = $reset(); Config::set('cloudflare.skip_ips', '203.0.113.10 203.0.113.11'); $st['phases']['http_request_firewall_custom'] = ['id' => md5('http_request_firewall_custom'), 'rules' => [['id' => md5('s'), 'action' => 'skip', 'enabled' => true, 'description' => 'SkipSec for HQ', 'expression' => '(ip.src eq 203.0.113.10) or (ip.src eq 203.0.113.11) or (ip.src eq 203.0.113.12)']]]; $web();
     $f = $fix(CloudflareFixes::panel($id), 'skip_ips'); eq($f['status'], 'covered'); ok(str_contains($f['note'], 'SkipSec for HQ')); Config::set('cloudflare.skip_ips', '');
+});
+
+test('apply to every site: only the own-addresses rule; each site on its own, a refusal does not stop the others, a second site in the same zone is "covered"', function () use ($db, $reset, $web, $ed, &$st) {
+    $id = $reset(); $db->insert('sites', ['name' => 'Second', 'base_url' => 'https://www.shop.example', 'secret_enc' => '', 'sync_enabled' => 0]); $db->insert('sites', ['name' => 'Elsewhere', 'base_url' => 'https://nowhere.test', 'secret_enc' => '', 'sync_enabled' => 0]);
+    Config::set('cloudflare.skip_ips', '203.0.113.5'); $web(); throws(ResponseException::class, fn () => CloudflareFixes::applyAll('hsts', $ed));
+    $r = CloudflareFixes::applyAll('skip_ips', $ed); eq(array_column($r, 'ok'), [true, false, false]); ok(str_contains($r[1]['message'], 'already skip security')); ok($r[2]['message'] !== '');
+    eq(count($st['phases']['http_request_firewall_custom']['rules']), 1, 'one rule in the zone, not two'); Config::set('cloudflare.skip_ips', '');
 });

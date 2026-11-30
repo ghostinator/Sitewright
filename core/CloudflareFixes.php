@@ -50,7 +50,7 @@ final class CloudflareFixes
                 if ($f[3] !== [] && !in_array($out['platform'], $f[3], true)) { continue; }
                 if ($id === 'shield' && self::shieldFor((string)$out['platform'], $site) === null) { continue; }
                 if ($id === 'cache' && $f[3] !== [] && !in_array($out['platform'], $f[3], true)) { continue; }
-                $out['fixes'][] = ['id' => $id, 'label' => $f[0], 'why' => $f[1], 'risk' => $f[4], 'kind' => $f[2], 'needs_confirm' => $id === 'hsts'] + self::state($cf, $zone['id'], $id, $siteId, $site, (string)$out['platform']);
+                $out['fixes'][] = ['id' => $id, 'label' => $f[0], 'why' => $f[1], 'risk' => $f[4], 'kind' => $f[2], 'needs_confirm' => $id === 'hsts', 'apply_all' => $id === 'skip_ips'] + self::state($cf, $zone['id'], $id, $siteId, $site, (string)$out['platform']);
             }
         } catch (CloudflareException $e) { $out['error'] = $e->getMessage(); }
         return $out;
@@ -89,6 +89,21 @@ final class CloudflareFixes
             'before_json' => json_encode($before), 'after_json' => json_encode(['value' => $after, 'rules' => $ids]), 'user_id' => isset($user['id']) ? (int)$user['id'] : null, 'username' => mb_substr((string)($user['username'] ?? ''), 0, 100)]);
         Audit::log('cloudflare_change', isset($user['id']) ? (int)$user['id'] : null, (string)($user['username'] ?? ''), $zone['name'] . ': ' . self::FIXES[$fix][0] . ' (' . $target . ')' . ($before !== null ? ', was ' . mb_substr((string)json_encode($before), 0, 120) : ''));
         return ['message' => self::FIXES[$fix][0] . ': done on ' . $zone['name'] . '. You can undo it from the list below.', 'fix' => $fix];
+    }
+
+    /**
+     * Applies one fix to every site that has a zone (only the owner's-addresses rule may be applied this way: it asks no per-site confirmation). One site's refusal never stops the others; a second site in a zone the first
+     * already covered shows "Already covered". @return list<array{site:string,ok:bool,message:string}>
+     */
+    public static function applyAll(string $fix, array $user): array
+    {
+        if ($fix !== 'skip_ips') { Response::error('Only the rule for your own addresses can be applied to every site at once.', 400); }
+        $db = Database::getInstance(); $out = [];
+        foreach ($db->fetchAll('SELECT id, name FROM `' . $db->t('sites') . '` ORDER BY id') as $s) {
+            try { $r = self::apply((int)$s['id'], $fix, false, $user); $out[] = ['site' => (string)$s['name'], 'ok' => true, 'message' => $r['message']]; }
+            catch (ResponseException $e) { $m = json_decode($e->body, true); $out[] = ['site' => (string)$s['name'], 'ok' => false, 'message' => (string)($m['message'] ?? 'Not applied')]; }
+        }
+        return $out;
     }
 
     /** @return array<string,mixed> */
