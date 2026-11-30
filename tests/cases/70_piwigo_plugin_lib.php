@@ -1,10 +1,12 @@
 <?php
 use Sitewright\Core\SiteSync;
-use SitewrightPiwigo\{Api, Consents, NotFoundLog, Signature};
+use SitewrightPiwigo\{Api, Consents, NotFoundLog, Signature, Sitemap, Visibility};
 
 // The Piwigo plugin's own classes (agent/piwigo/sitewright/include) are plain PHP with no Piwigo calls, so they run here; the parts that need a real Piwigo run in tests/docker/piwigo-e2e.sh.
 foreach (glob(__DIR__ . '/../../agent/piwigo/sitewright/include/*.php') ?: [] as $f) { require_once $f; }
 
+if (!dbAvailable()) { test('database available', fn () => ok(false, 'MariaDB not reachable')); return; }
+$db = freshDb();
 $SECRET = str_repeat('ab', 32);
 $sig = function (string $method = 'GET', string $route = '/sitewright/v1/status', string $body = '', ?int $t = null, string $n = 'aaaaaaaaaaaaaaaa', ?string $secret = null) use ($SECRET): string {
     $t ??= 1000000000; $secret ??= $SECRET;
@@ -75,4 +77,28 @@ test('plugin api: 404s and inventory need the read consent (403 with the consent
     $got = null; $d = $apiDeps(['read' => true]); $d['notFounds'] = function (int $s, int $l) use (&$got) { $got = [$s, $l]; return ['items' => [], 'max_seq' => 0]; };
     $req = $apiReq('/sitewright/v1/404s'); $req['query'] = ['since_seq' => '-5', 'limit' => '99999']; Api::handle($req, $d); eq($got, [0, 500]);
     $d['inventory'] = function () { throw new RuntimeException('secret path /var/x'); }; $r = Api::handle($apiReq('/sitewright/v1/inventory'), $d); eq($r['status'], 500); ok(!str_contains(json_encode($r['body']), '/var/x'));
+});
+
+test('sitemap xml: values are escaped and the result parses; photos carry image entries; more than 45000 urls need an index', function () {
+    $xml = Sitemap::urlset([['loc' => 'https://g.example/picture.php?/1&x=<a>', 'lastmod' => '2026-11-30', 'images' => [['loc' => 'https://g.example/i/1.jpg', 'title' => 'Fish & "chips" <b>']]], ['loc' => 'https://g.example/index.php?/category/2', 'lastmod' => null, 'images' => []], ['loc' => 'https://g.example/p/3']]);
+    $d = simplexml_load_string($xml); ok($d !== false, 'parses'); eq(count($d->url), 3);
+    $img = $d->url[0]->children('http://www.google.com/schemas/sitemap-image/1.1'); eq((string)$img->image->title, 'Fish & "chips" <b>'); eq((string)$d->url[0]->loc, 'https://g.example/picture.php?/1&x=<a>');
+    ok(!isset($d->url[1]->lastmod) && !isset($d->url[2]->lastmod), 'no empty lastmod');
+    $idx = simplexml_load_string(Sitemap::index(['https://g.example/s.php?page=1', 'https://g.example/s.php?page=2'], 1000000000)); eq(count($idx->sitemap), 2); eq(Sitemap::PER_FILE, 45000);
+    eq(Sitemap::pages(45000), 1); eq(Sitemap::pages(45001), 2); eq(Sitemap::pages(0), 1);
+});
+test('public means level 0 and in a public album with no private parent: a private photo, a level-1 photo and one only in a private or hidden-parent album are in no list and no count', function () use ($db) {
+    $p = 'swpw_'; foreach (['images', 'categories', 'image_category'] as $t) { $db->query("DROP TABLE IF EXISTS `$p$t`"); }
+    $db->query("CREATE TABLE `{$p}images` (id INT PRIMARY KEY, level TINYINT NOT NULL DEFAULT 0, name VARCHAR(100), file VARCHAR(100), path VARCHAR(200), comment TEXT NULL, date_available DATETIME NULL, width INT NULL, height INT NULL, rotation TINYINT NULL, representative_ext VARCHAR(4) NULL)");
+    $db->query("CREATE TABLE `{$p}categories` (id INT PRIMARY KEY, name VARCHAR(100), status VARCHAR(10) NOT NULL DEFAULT 'public', uppercats VARCHAR(200) NOT NULL, visible VARCHAR(5) NOT NULL DEFAULT 'true', permalink VARCHAR(64) NULL)");
+    $db->query("CREATE TABLE `{$p}image_category` (image_id INT, category_id INT, PRIMARY KEY (image_id, category_id))");
+    foreach ([[1, 'Open'], [2, 'Priv'], [3, 'Child of private']] as [$id, $n]) { $db->query("INSERT INTO `{$p}categories` VALUES ($id, '$n', " . ($id === 2 ? "'private'" : "'public'") . ", '" . ($id === 3 ? '2,3' : (string)$id) . "', 'true', NULL)"); }
+    foreach ([[10, 0, 1], [11, 1, 1], [12, 0, 2], [13, 0, 3], [14, 0, null]] as [$id, $lvl, $cat]) { $db->query("INSERT INTO `{$p}images` VALUES ($id, $lvl, 'p$id', 'f$id.jpg', './g/f$id.jpg', NULL, NULL, NULL, NULL, NULL, NULL)"); if ($cat) { $db->query("INSERT INTO `{$p}image_category` VALUES ($id, $cat)"); } }
+    $db->query("INSERT INTO `{$p}categories` VALUES (4, 'Locked', 'public', '4', 'false', NULL)"); $db->query("INSERT INTO `{$p}images` VALUES (15, 0, 'p15', 'f15.jpg', './g/f15.jpg', NULL, NULL, NULL, NULL, NULL, NULL)"); $db->query("INSERT INTO `{$p}image_category` VALUES (15, 4)");
+    $db->query("INSERT INTO `{$p}image_category` VALUES (12, 1)");   // 12 is in a private album AND in a public one: public
+    $ids = array_map(fn ($r) => (int)$r['id'], $db->fetchAll(Sitemap::publicPhotoSql($p)));
+    eq($ids, [10, 12], 'level 1 (11), only-in-child-of-private (13), in no album (14) and only in a locked album (15) are out');
+    eq(array_map(fn ($r) => (int)$r['id'], $db->fetchAll('SELECT i.id FROM `' . $p . 'images` i WHERE ' . Visibility::publicPhotoCondition($p) . ' ORDER BY i.id')), [10, 12]);
+    eq(array_map(fn ($r) => (int)$r['id'], $db->fetchAll(Sitemap::publicAlbumSql($p))), [1], 'private album 2 and its child 3 are out');
+    foreach (['images', 'categories', 'image_category'] as $t) { $db->query("DROP TABLE `$p$t`"); }
 });
