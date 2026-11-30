@@ -1287,3 +1287,19 @@ test('audit-fix: success shows the server message plus the re-run note and keeps
   const t = await fixPage(); const b = await t.run(hdrFix());
   assert.equal(b.closest('.fix-row').querySelector('.fix-msg').textContent, 'The site now sends the headers. Run the audit again to confirm.'); assert.equal(b.disabled, true);
 });
+
+test('renderPiwigoPlugin: not paired, paired and ok, too old, error; the secret is never in the page; hostile text from the plugin stays inert', () => {
+  const { SW, box } = load();
+  const site = { id: 3, name: 'Gallery', base_url: 'https://g.example' };
+  const off = { read: false, sitemap: false, seo_tags: false };
+  SW.renderPiwigoPlugin(box, site, { paired: false, version: null, features: off, inventory: null, sitemap_url: null, last_status: null, last_error: null, fetched_at: null });
+  assert.match(box.textContent, /Sitewright plugin/); assert.match(box.textContent, /Pair/); assert.equal(box.querySelectorAll('#piwigo-plugin-form').length, 1);
+  box.replaceChildren(); SW.renderPiwigoPlugin(box, site, { paired: true, version: '1.0.0', features: { read: true, sitemap: true, seo_tags: false }, inventory: { photos: 4000, photos_public: 3900, photos_private: 100, albums: 5, photos_without_comment: 20 }, sitemap_url: 'https://g.example/plugins/sitewright/sitemap.php', last_status: 'ok', last_error: null, fetched_at: '2026-11-30 10:00:00' });
+  assert.match(box.textContent, /1\.0\.0/); assert.match(box.textContent, /3,900|3900/); assert.match(box.textContent, /turned on in Piwigo/); assert.ok(box.querySelector('a[href="https://g.example/plugins/sitewright/sitemap.php"]'));
+  box.replaceChildren(); SW.renderPiwigoPlugin(box, site, { paired: true, version: '0.9.0', features: off, inventory: null, sitemap_url: null, last_status: 'error', last_error: 'Update the Sitewright plugin on the gallery to 1.0.0 or newer first.', fetched_at: null });
+  assert.match(box.textContent, /Update the Sitewright plugin/);
+  for (const p of PAYLOADS) {
+    box.replaceChildren(); SW.renderPiwigoPlugin(box, site, { paired: true, version: p, features: off, inventory: null, sitemap_url: p, last_status: 'error', last_error: p, fetched_at: p });
+    box.querySelectorAll('form').forEach(f => f.remove()); assertInert(box, p, 'renderPiwigoPlugin');   // the pairing form is a legitimate control
+  }
+});

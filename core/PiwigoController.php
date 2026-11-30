@@ -21,7 +21,8 @@ final class PiwigoController
 
     public function show(array $params): never
     {
-        Response::success('Piwigo', Piwigo::status($this->site($params)));
+        $id = $this->site($params);
+        Response::success('Piwigo', Piwigo::status($id) + ['plugin' => PiwigoPlugin::status($id)]);
     }
 
     public function connect(array $params): never
@@ -107,5 +108,29 @@ final class PiwigoController
         Piwigo::disconnect($id);
         Audit::log('piwigo_disconnected', null, '', 'site #' . $id);
         Response::success('Disconnected. The stored key and what was read are deleted.');
+    }
+
+    /** Pair with the Sitewright plugin installed in the gallery (the secret is accepted once and never returned). */
+    public function pluginPair(array $params): never
+    {
+        $id = $this->site($params); $in = Request::json();
+        PiwigoPlugin::pair($id, (string)($in['secret'] ?? ''));
+        Audit::log('piwigo_plugin_paired', null, '', 'site #' . $id);
+        Response::success('Saved. Asking the plugin now.', ['job_id' => PiwigoPlugin::queueUnlessOpen($id, self::uid())], 202);
+    }
+
+    public function pluginCheck(array $params): never
+    {
+        $id = $this->site($params);
+        if (!PiwigoPlugin::status($id)['paired']) { Response::error('This site is not paired with the Sitewright plugin yet', 409); }
+        Response::success('Asking the plugin', ['job_id' => PiwigoPlugin::queueUnlessOpen($id, self::uid())], 202);
+    }
+
+    public function pluginUnpair(array $params): never
+    {
+        $id = $this->site($params);
+        PiwigoPlugin::unpair($id);
+        Audit::log('piwigo_plugin_unpaired', null, '', 'site #' . $id);
+        Response::success('Unpaired. The stored secret is deleted.');
     }
 }

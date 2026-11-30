@@ -125,6 +125,7 @@ final class Remedies
         ], 'fix' => null],
         'social_tags_missing' => ['steps' => [
             'generic' => ['Add these tags inside <head>: <meta property="og:title" content="Page title">, <meta property="og:description" content="Short summary">, <meta property="og:image" content="https://yoursite.com/image.jpg"> and <meta name="twitter:card" content="summary_large_image">.', 'Use an image at least 1200 by 630 pixels. The Detail column lists which of the four are missing.'],
+            'piwigo' => ['Install the Sitewright plugin in Piwigo (Administration, Plugins, Add New, or upload the zip from the Sitewright releases page) and activate it.', 'In Piwigo, Administration, Plugins, Sitewright, tick seo_tags and press Save. Photo and album pages then get Open Graph and Twitter tags and structured data, only where a page does not have them already.', 'Copy the secret on that page into Sitewright (this site\'s gallery panel, Sitewright plugin), then run the audit again.'],
             'wordpress' => ['WordPress adds no sharing tags itself. Install Rank Math or Yoast SEO (Plugins, Add New), switch on its social settings, then fill in the page\'s social image.', 'Or use the fix button if shown: it adds fallback tags for the whole site.'],
             'rank_math' => ['Go to Rank Math, Titles & Meta, Global Meta and set a default Open Graph Thumbnail (the share image used when a page has none).', 'For one page: edit it, open the Rank Math box, Social tab, and set the Facebook and Twitter title, description and image. Click Update.'],
             'yoast' => ['Go to Yoast SEO, Settings, Site features and make sure the Open Graph and X card features are on. Then set a default social image in Yoast SEO, Settings (the Social screen, or use the search box in Yoast settings for "image" if you cannot find it).', 'For one page: edit it, Yoast SEO box, Social tab, set the image, title and description. Click Update.'],
@@ -213,6 +214,7 @@ final class Remedies
         ], 'fix' => null],
         'sitemap_missing' => ['steps' => [
             'generic' => ['Create an XML sitemap listing your pages (your site builder or SEO tool usually has a switch for it), publish it at /sitemap.xml, and add a line "Sitemap: https://yoursite.com/sitemap.xml" to robots.txt.'],
+            'piwigo' => ['Install the Sitewright plugin in Piwigo (Administration, Plugins, Add New, or upload the zip from the Sitewright releases page) and activate it.', 'In Piwigo, Administration, Plugins, Sitewright, tick sitemap and press Save. The image sitemap is then at the address shown on that page.', 'Add that address to Google Search Console under Sitemaps, and run the audit again.'],
             'wordpress' => ['WordPress creates /wp-sitemap.xml by itself. If it is missing, a plugin or the setting "Discourage search engines from indexing this site" (Settings, Reading) turned it off: untick that setting and click Save Changes, then check /wp-sitemap.xml in your browser.', 'If it is still missing, deactivate plugins one at a time to find the one that removes it, or install an SEO plugin that makes a sitemap.'],
             'rank_math' => ['Go to Rank Math, Sitemap Settings and turn the sitemap on. Click Save Changes, then open /sitemap_index.xml in your browser to check.'],
             'yoast' => ['Go to Yoast SEO, Settings, Site features and turn on XML sitemaps. Click Save changes, then open /sitemap_index.xml in your browser to check.'],
@@ -247,6 +249,7 @@ final class Remedies
         ], 'fix' => null],
         'robots_missing_sitemap' => ['steps' => [
             'generic' => ['Add a line "Sitemap: https://yoursite.com/sitemap.xml" (your real sitemap address) to the end of robots.txt.'],
+            'piwigo' => ['Tick sitemap in Piwigo, Administration, Plugins, Sitewright, and press Save, so the sitemap exists.', 'Piwigo makes no robots.txt itself. In the folder that holds Piwigo\'s index.php, create or edit the plain file robots.txt and add one line: Sitemap: followed by the sitemap address shown on that plugin page.', 'Run the audit again.'],
             'wordpress' => ['WordPress adds this line by itself unless a plugin or a real robots.txt file replaces it. Check your SEO plugin\'s robots.txt editor, or use the fix button if shown.'],
         ], 'fix' => ['action' => 'plugin_robots_sitemap', 'label' => 'Add the sitemap to robots.txt', 'needs' => 'site_fixes']],
         'hdr_hsts' => ['steps' => [
@@ -305,10 +308,10 @@ final class Remedies
         if ($e === null) { return ['steps' => [], 'fix' => null]; }
         $plugin = $ctx['seo_plugin'] ?? null;
         $platform = strtolower((string)($ctx['platform'] ?? ''));
-        // the steps key is one of four known names, never a raw string from the site
-        $key = in_array($plugin, ['rank_math', 'yoast'], true) && isset($e['steps'][$plugin]) ? $plugin : ($platform === 'wordpress' && isset($e['steps']['wordpress']) ? 'wordpress' : 'generic');
+        // the steps key is one of five known names, never a raw string from the site
+        $key = in_array($plugin, ['rank_math', 'yoast'], true) && isset($e['steps'][$plugin]) ? $plugin : ($platform === 'piwigo' && isset($e['steps']['piwigo']) ? 'piwigo' : ($platform === 'wordpress' && isset($e['steps']['wordpress']) ? 'wordpress' : 'generic'));
         $steps = array_map([self::class, 'fill'], $e['steps'][$key]);
-        $fix = $e['fix'] ?? null;
+        $fix = $key === 'piwigo' ? null : ($e['fix'] ?? null);   // the one-press fixes talk to the WordPress plugin
         if ($fix !== null && isset($e['only_seo_plugin']) && $plugin !== $e['only_seo_plugin']) { $fix = null; }
         if ($fix !== null && isset($e['only_platform']) && $platform !== '' && $platform !== $e['only_platform']) { $fix = null; }   // unknown platform: a connected plugin means WordPress
         if ($fix === null) { return ['steps' => $steps, 'fix' => null]; }

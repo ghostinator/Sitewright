@@ -55,3 +55,23 @@ test('sync: a 403 sitewright_consent on an optional route is not an error; sched
     $db->query('UPDATE sw_site_piwigo_plugin SET fetched_at = NULL'); eq(PiwigoPlugin::scheduleDue(), 1); eq(PiwigoPlugin::scheduleDue(), 0);
     $db->query('TRUNCATE sw_jobs'); $db->query('UPDATE sw_site_piwigo_plugin SET fetched_at = UTC_TIMESTAMP()'); eq(PiwigoPlugin::scheduleDue(), 0, 'just checked: not due');
 });
+
+use Sitewright\Core\{PiwigoController, Remedies};
+test('plugin routes are administrators only; pairing answers 202 with a job and never returns the secret; a short secret is 400; check without pairing is 409; unpair removes it', function () use ($db, $SECRET, $reset) {
+    $routes = require __DIR__ . '/../../config/routes.php'; $want = ['POST /api/sites/{id}/piwigo/plugin', 'DELETE /api/sites/{id}/piwigo/plugin', 'POST /api/sites/{id}/piwigo/plugin/check'];
+    foreach ($want as $w) { [$m, $p] = explode(' ', $w); $hit = array_values(array_filter($routes, fn ($r) => $r[0] === $m && $r[1] === $p)); eq(count($hit), 1, $w); eq($hit[0][3]['role'] ?? null, 'admin', $w); }
+    $id = $reset(); PiwigoPlugin::unpair($id); $c = PiwigoController::class;
+    eq(call($c, 'pluginCheck', [], ['id' => (string)$id])['status'], 409);
+    eq(call($c, 'pluginPair', ['method' => 'POST', 'body' => ['secret' => substr($SECRET, 1)]], ['id' => (string)$id])['status'], 400);
+    $r = call($c, 'pluginPair', ['method' => 'POST', 'body' => ['secret' => " $SECRET\n"]], ['id' => (string)$id]); eq($r['status'], 202); ok($r['json']['data']['job_id'] > 0); ok(!str_contains(json_encode($r), $SECRET));
+    $s = call($c, 'show', [], ['id' => (string)$id]); eq($s['json']['data']['plugin']['paired'], true); ok(!str_contains(json_encode($s), $SECRET));
+    eq(call($c, 'pluginCheck', [], ['id' => (string)$id])['json']['data']['job_id'], $r['json']['data']['job_id'], 'not queued twice');
+    eq(call($c, 'pluginUnpair', ['method' => 'DELETE'], ['id' => (string)$id])['status'], 200); eq(PiwigoPlugin::status($id)['paired'], false);
+});
+test('fix steps: on a Piwigo site the three findings name the plugin and the consent to tick; other platforms keep their steps; there is no fix button for Piwigo', function () {
+    foreach (['social_tags_missing' => 'seo_tags', 'sitemap_missing' => 'sitemap', 'robots_missing_sitemap' => 'sitemap'] as $code => $consent) {
+        $r = Remedies::for($code, ['platform' => 'Piwigo']); ok(count($r['steps']) >= 2, $code); ok(str_contains(implode(' ', $r['steps']), $consent), $code . ' names ' . $consent); eq($r['fix'], null, $code . ': no WordPress fix on Piwigo');
+        ok(Remedies::for($code, ['platform' => 'WordPress'])['steps'] !== $r['steps'], $code . ': WordPress unchanged');
+        eq(Remedies::for($code, [])['steps'], Remedies::for($code, ['platform' => 'Drupal'])['steps'], $code . ': unknown platforms stay generic');
+    }
+});
