@@ -14,7 +14,7 @@ test('every export is a UTF-8 CSV download with a safe fixed file name, a header
     $r = $get('audit', ['part' => 'issues'], ['id' => (string)$a]);
     eq($r['status'], 200); ok($r['bom'], 'BOM so Excel reads UTF-8'); eq($r['headers']['Content-Type'], 'text/csv; charset=utf-8');
     ok(preg_match('/^attachment; filename="[a-z0-9-]+\.csv"$/D', $r['headers']['Content-Disposition']) === 1, $r['headers']['Content-Disposition']); eq($r['headers']['X-Content-Type-Options'] ?? 'nosniff', 'nosniff');
-    eq($r['rows'][0], ['Priority', 'Problem', 'Page', 'Detail']);
+    eq($r['rows'][0], ['Priority', 'Problem', 'Page', 'Detail', 'How to fix']);
     eq(count($r['rows']), 3); ok(str_starts_with($r['rows'][1][2], "'=HYPERLINK"), 'formula neutralised: ' . $r['rows'][1][2]); eq($r['rows'][1][3], "Links to a, \"quoted\"\nand a new line", 'quotes, commas and newlines survive');
     eq($r['rows'][1][0], 'High'); eq($r['rows'][1][1], 'Broken internal link');
 });

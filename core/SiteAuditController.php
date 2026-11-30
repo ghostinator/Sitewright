@@ -57,13 +57,16 @@ final class SiteAuditController
         }
         $order = ['high' => 0, 'medium' => 1, 'low' => 2];
         usort($types, static fn (array $x, array $y): int => [$order[$x['severity']], -$x['count']] <=> [$order[$y['severity']], -$y['count']]);
-        unset($a['summary']);
+        $ctx = Remedies::contextFor((int)($a['project_id'] ?? 0), $this->role());
+        foreach ($types as &$t) { $t['remedy'] = Remedies::for($t['code'], $ctx); }
+        unset($t, $a['summary']);
         Response::success('Audit', ['audit' => $a + ['summary' => $s], 'types' => $types]);
     }
 
     public function issues(array $params): never
     {
-        $id = $this->find(Validator::id($params['id'] ?? null))['id'];
+        $audit = $this->find(Validator::id($params['id'] ?? null));
+        $id = $audit['id'];
         $q = ['a' => $id]; $w = '';
         $code = Request::query('code');
         if ($code !== null && $code !== '') {
@@ -73,7 +76,10 @@ final class SiteAuditController
         $limit = Request::queryInt('limit', 100, 1, 500); $offset = Request::queryInt('offset', 0, 0, 1000000);
         $db = Database::getInstance();
         $rows = $db->fetchAll('SELECT code, severity, url, detail FROM `' . $db->t('audit_issues') . "` WHERE audit_id = :a$w ORDER BY FIELD(severity, 'high', 'medium', 'low'), code, url LIMIT $limit OFFSET $offset", $q);
-        Response::success('Issues', ['issues' => $rows]);
+        $ctx = Remedies::contextFor((int)($audit['project_id'] ?? 0), $this->role());
+        $remedy = [];
+        foreach (array_unique(array_column($rows, 'code')) as $c) { $remedy[$c] = Remedies::for($c, $ctx); }
+        Response::success('Issues', ['issues' => $rows, 'remedy' => $remedy]);
     }
 
     public function pages(array $params): never
@@ -92,6 +98,11 @@ final class SiteAuditController
         foreach (['audit_issues', 'audit_pages'] as $t) { $db->delete($t, ['audit_id' => $id]); }
         $db->delete('audits', ['id' => $id]);
         Response::success('Audit deleted');
+    }
+
+    private function role(): string
+    {
+        return PHP_SAPI === 'cli' ? 'admin' : (string)(Auth::user()['role'] ?? 'viewer');   // the command line has no session
     }
 
     private function find(int $id): array
