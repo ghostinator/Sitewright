@@ -261,3 +261,12 @@ Hardening you still do on the server: firewall egress for the web/worker user (b
 | Saved setting has no effect | A server environment variable overrides it (the row shows "Locked by server"), or `sw-set-secrets` wrote the file while a saved value exists |
 | Apache 500 on a shared host | `.htaccess` needs only `AllowOverride FileInfo`; a symlinked sub-path with rewrite rules is not supported, use `Alias` |
 | Docker "No space left on device" in tests | Free Docker disk (`docker system df`); remove stopped test containers |
+
+### Cloudflare changes from Sitewright (optional)
+
+For a site whose domain is a zone in your Cloudflare account, the **Cloudflare** button on the Sites list opens a panel with the changes Sitewright can make there. It uses its own **Cloudflare token for changes** (Settings, Integrations), separate from the read-only traffic and DNS tokens. Create it in Cloudflare with Zone Read, Zone Settings Edit, Zone WAF Edit, Cache Rules Edit and Cache Purge, limited to the zones you choose (a permission can be added to the same token later without changing its value).
+
+- **What it offers:** a Managed Challenge on the login and admin addresses (WordPress: wp-login.php, xmlrpc.php and wp-admin except admin-ajax.php; Piwigo: admin.php and identification.php), caching of public WordPress pages with a bypass for logged-in visitors, carts, checkout and the admin, HSTS (6 months), Always Use HTTPS, minimum TLS 1.2, Early Hints, Brotli and HTTP/3.
+- **Preview first.** Each fix shows the exact setting (old value to new) or the exact rule and its risk. Nothing changes until an administrator presses Apply; HSTS also asks for a confirmation.
+- **Careful with what is already there.** A rule is only ever added at the END of the zone's rules (a skip rule for your own addresses stays first), always with a name starting "Sitewright:". A zone that already has an enabled challenge or block rule covering the same paths, or a cache rule, shows "Already covered" and gets no second one. Sitewright never edits or removes a rule it did not create, never adds a skip rule and never blocks.
+- **Logged and undoable.** Every change is written to the Audit Log with the previous value and listed under the panel with an Undo button. Undo puts a setting back (unless it was changed at Cloudflare since, in which case it is left alone) or removes only the rule Sitewright added.

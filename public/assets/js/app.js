@@ -243,14 +243,14 @@
         }));
     }
 
-    function renderSites(container, sites) {
+    function renderSites(container, sites, cloudflareReady) {
         if (!sites.length) return setContent(container, muted('No sites connected yet.'));
         setContent(container, bulkBar(), ...sites.map(s => listItem([
             el('input', { class: 'site-pick', attrs: { type: 'checkbox', value: String(s.id), 'aria-label': 'Select ' + s.name } }), ' ', el('strong', { text: s.name }), ' ', el('span', { class: 'badge', text: Number(s.sync_enabled) === 0 ? (s.piwigo_plugin ? 'Piwigo plugin: ' + (s.piwigo_plugin.status === 'ok' ? 'working' : s.piwigo_plugin.status || 'waiting') : 'no plugin') : s.last_status }), el('br'),
             el('small', { class: 'text-muted break-all', text: Number(s.sync_enabled) === 0 ? s.base_url + (s.piwigo_plugin ? ' | Sitewright plugin for Piwigo' + (s.piwigo_plugin.version ? ' ' + s.piwigo_plugin.version : '') : ' | analysed and monitored from here, no plugin') + (s.platform ? ' | built with ' + s.platform : '')
                 : s.base_url + ' | last sync: ' + (s.last_sync_at || 'never') + (s.plugin_version ? ' | plugin ' + s.plugin_version : '') }),
             s.last_error ? el('div', { class: 'alert alert-error', text: s.last_error }) : null],
-            [smallButton('Setup guide', 'site-profile', s.id, 'btn-primary')].concat(Number(s.sync_enabled) === 0 ? [].concat(s.discourse ? [smallButton('Discourse', 'discourse-open', s.id)] : [], s.piwigo ? [smallButton('Piwigo', 'piwigo-open', s.id)] : [], /WordPress/i.test(s.platform || '') ? [smallButton('Connect plugin', 'site-enable-plugin', s.id)] : []) : [smallButton('Sync now', 'site-sync', s.id), smallButton('New secret', 'site-rotate', s.id)]).concat([smallButton('Clarity', 'clarity-open', s.id)]).concat([deleteButton('delete-site', s.id)]))));
+            [smallButton('Setup guide', 'site-profile', s.id, 'btn-primary')].concat(Number(s.sync_enabled) === 0 ? [].concat(s.discourse ? [smallButton('Discourse', 'discourse-open', s.id)] : [], s.piwigo ? [smallButton('Piwigo', 'piwigo-open', s.id)] : [], /WordPress/i.test(s.platform || '') ? [smallButton('Connect plugin', 'site-enable-plugin', s.id)] : []) : [smallButton('Sync now', 'site-sync', s.id), smallButton('New secret', 'site-rotate', s.id)]).concat(cloudflareReady ? [smallButton('Cloudflare', 'cloudflare-open', s.id)] : []).concat([smallButton('Clarity', 'clarity-open', s.id)]).concat([deleteButton('delete-site', s.id)]))));
     }
 
     const DISCOURSE_STATS = [['topics_count', 'Topics'], ['posts_count', 'Posts'], ['users_count', 'Members'], ['active_users_30_days', 'Active in 30 days'], ['topics_7_days', 'New topics in 7 days'], ['posts_7_days', 'New posts in 7 days'], ['likes_count', 'Likes']];
@@ -383,6 +383,25 @@
         if (d.plugin) nodes.push(...piwigoPluginNodes(site, d.plugin));
         setContent(container, ...nodes); addClose(container);
     }
+
+    /** What Sitewright can change at Cloudflare for a site (administrators): each fix shows the exact change before it is pressed. d = CloudflareFixes::panel. */
+    const CF_STATUS = { todo: ['To do', ''], done: ['Done', 'badge-ok'], covered: ['Already covered', 'badge-ok'] };
+    function renderCloudflare(container, site, d) {
+        const nodes = [el('h4', { text: 'Cloudflare: ' + site.name }), muted('Sitewright changes Cloudflare only when you press a button below, with the separate token for changes. It shows the exact setting or rule first, writes the old value to the Audit Log and lets you undo it. A challenge is the strongest rule it adds; it never edits a rule it did not create.')];
+        if (d.error) nodes.push(el('div', { class: 'alert alert-error', text: d.error }));
+        if (d.zone) nodes.push(el('p', {}, el('strong', { text: 'Zone ' + d.zone.name }), d.platform ? el('small', { class: 'text-muted', text: ' | built with ' + d.platform }) : null));
+        for (const f of d.fixes || []) {
+            const st = CF_STATUS[f.status] || [f.status, ''], c = f.change || {};
+            const what = c.setting !== undefined ? el('p', {}, el('code', { text: c.setting }), ' ', fmtCf(c.from), ' \u2192 ', el('strong', { text: fmtCf(c.to) }))
+                : el('div', {}, ...(c.rules || []).map(r => el('p', {}, el('strong', { text: (r.action === 'managed_challenge' ? 'Managed Challenge' : r.action === 'set_cache_settings' ? (r.action_parameters && r.action_parameters.cache ? 'Cache' : 'Do not cache') : r.action) + ': ' }), el('code', { class: 'break-all', text: r.expression }))));
+            nodes.push(el('div', { class: 'card' }, el('h5', {}, f.label, ' ', el('span', { class: 'badge ' + st[1], text: st[0] })), muted(f.why),
+                f.status === 'todo' ? el('div', {}, what, el('p', { class: 'alert alert-warn', text: 'Risk: ' + f.risk }), el('p', {}, smallButton('Apply', 'cloudflare-apply', f.id, 'btn-primary'))) : (f.note ? muted(f.note) : null)));
+        }
+        const ch = d.changes || [];
+        if (ch.length) nodes.push(el('h5', { text: 'Changes Sitewright made' }), el('ul', {}, ...ch.map(x => el('li', {}, x.label + ' on ' + x.zone + ', ' + x.at + ' UTC by ' + (x.by || 'unknown') + ' ', x.undone_at ? el('span', { class: 'badge', text: 'undone' }) : smallButton('Undo', 'cloudflare-undo', x.id)))));
+        setContent(container, ...nodes); addClose(container);
+    }
+    const fmtCf = v => v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v);
 
     const PHOTO_ISSUES = { title: 'title is the file name', description: 'no description', tags: 'no tags' };
     /**
@@ -1359,7 +1378,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderCloudflare, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -1677,6 +1696,13 @@
         try { renderPiwigo(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo')); box.classList.remove('hidden'); loadPiwigoPhotos(); loadPiwigoSuggest(); }
         catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); box.classList.remove('hidden'); }
     };
+    let cloudflareSiteId = null;
+    const loadCloudflare = async () => {
+        const box = document.getElementById('cloudflare-panel'); if (!box || !cloudflareSiteId) return;
+        const site = siteList.find(s => s.id === Number(cloudflareSiteId)); if (!site) return;
+        try { renderCloudflare(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(cloudflareSiteId) + '/cloudflare')); box.classList.remove('hidden'); }
+        catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); box.classList.remove('hidden'); }
+    };
     let discourseSiteId = null;
     const loadDiscourse = async () => {
         const box = document.getElementById('discourse-panel'); if (!box || !discourseSiteId) return;
@@ -1696,7 +1722,7 @@
         const box = document.getElementById('image-changes'); if (!box || !siteId || !isAdmin()) return;
         try { renderMediaChanges(box, await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/media-changes')); } catch (e) { setContent(box); }
     };
-    const loadSites = () => loadInto('sites-list', '/sites', (box, d) => { renderSites(box, d.sites); const imp = document.getElementById('site-import'); if (imp && !imp.querySelector('#import-list .import-grid')) renderSiteImport(imp, d.dns_accounts); }, 'sites');
+    const loadSites = () => loadInto('sites-list', '/sites', (box, d) => { renderSites(box, d.sites, d.cloudflare_ready); const imp = document.getElementById('site-import'); if (imp && !imp.querySelector('#import-list .import-grid')) renderSiteImport(imp, d.dns_accounts); }, 'sites');
     const loadCertificates = () => loadInto('cert-area', '/certificates', renderCertificates, 'certificates');
     let profileSiteId = 0, profilePoll = null;
     /** Show the setup guide of one site; while the first read is still queued, look again every 2 seconds (at most 10 times). */
@@ -2098,6 +2124,19 @@
             overviewView.mode = t.dataset.mode === 'cards' ? 'cards' : 'table';
             try { window.localStorage.setItem('sw-overview', overviewView.mode); } catch (e) { /* ignore */ }
             const box = document.getElementById('overview-list'); if (box && overviewView.data) renderOverview(box, overviewView.data);
+        },
+        'cloudflare-open': t => { cloudflareSiteId = t.dataset.id; loadCloudflare().then(() => { const b = document.getElementById('cloudflare-panel'); if (b && b.scrollIntoView) b.scrollIntoView({ block: 'nearest' }); }); },
+        'cloudflare-apply': async t => {
+            const hsts = t.dataset.id === 'hsts';
+            if (hsts && !confirm('HSTS is hard to undo: browsers keep enforcing it for 6 months. Does every page of this site work on https?')) return;
+            if (!hsts && !confirm('Apply this change at Cloudflare now?')) return;
+            try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(cloudflareSiteId) + '/cloudflare/apply', { fix: t.dataset.id, confirm: hsts }); showToast(r.message); } catch (e) { showToast(e.message); }
+            loadCloudflare();
+        },
+        'cloudflare-undo': async t => {
+            if (!confirm('Undo this change at Cloudflare?')) return;
+            try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(cloudflareSiteId) + '/cloudflare/undo', { change_id: Number(t.dataset.id) }); showToast(r.message); } catch (e) { showToast(e.message); }
+            loadCloudflare();
         },
         'clarity-open': t => { claritySiteId = t.dataset.id; loadClarity().then(() => { const b = document.getElementById('clarity-panel'); if (b && b.scrollIntoView) b.scrollIntoView({ block: 'nearest' }); }); },
         'clarity-pull': async t => { const box = document.getElementById('clarity-panel'); try { await runJob('/sites/' + encodeURIComponent(t.dataset.id) + '/clarity/pull', {}, box, 'Reading Clarity'); showToast('Clarity read'); } catch (e) { showToast(e.message, 'error'); } loadClarity(); },

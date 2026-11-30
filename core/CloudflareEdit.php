@@ -1,0 +1,102 @@
+<?php
+declare(strict_types=1);
+
+namespace Sitewright\Core;
+
+/**
+ * Changes at Cloudflare with the separate "Cloudflare token for changes" (Settings, Integrations). The read-only traffic and DNS tokens are never used for this.
+ * Every method either returns what Cloudflare said or throws a CloudflareException whose message is safe to show.
+ */
+final class CloudflareEdit
+{
+    private const BASE = 'https://api.cloudflare.com/client/v4';
+    /** @var array<string,array{id:string,name:string}> */
+    private array $zoneCache = [];
+
+    public function __construct(private readonly string $token)
+    {
+        if (preg_match('/^[A-Za-z0-9_-]{20,100}$/D', $token) !== 1) { throw new CloudflareException('The Cloudflare token for changes is missing or not the right shape (Settings, Integrations).'); }
+    }
+
+    public static function fromConfig(): ?self
+    {
+        $t = trim((string)Config::get('cloudflare.write_token'));
+        if ($t === '') { return null; }
+        try { return new self($t); } catch (CloudflareException) { return null; }
+    }
+
+    public static function configured(): bool { return trim((string)Config::get('cloudflare.write_token')) !== ''; }
+
+    /** @return array<string,mixed> the decoded answer; status 404 on a missing ruleset entrypoint comes back as ['__status' => 404] when $allow404 */
+    private function call(string $method, string $path, ?array $body = null, bool $allow404 = false): array
+    {
+        try {
+            $res = SafeHttpClient::default()->request($method, self::BASE . $path, ['headers' => ['Authorization: Bearer ' . $this->token, 'Content-Type: application/json', 'Accept: application/json'],
+                'body' => $body === null ? null : (string)json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'follow' => false, 'max_bytes' => 4194304, 'timeout' => 25]);
+        } catch (FetchException $e) {
+            throw new CloudflareException('Could not reach Cloudflare: ' . mb_substr($e->getMessage(), 0, 160));
+        }
+        $s = (int)$res['status']; $j = json_decode((string)$res['body'], true);
+        if ($allow404 && $s === 404) { return ['__status' => 404]; }
+        if ($s === 429) { throw new CloudflareException('Cloudflare is limiting this token for now; try again in a few minutes.'); }
+        if ($s === 401 || $s === 403) { throw new CloudflareException('Cloudflare did not allow that. Check that the token for changes is current and has the permission for it, on this zone (Settings, Integrations).'); }
+        if (!is_array($j) || empty($j['success'])) {
+            $why = is_array($j) && is_array($j['errors'][0] ?? null) ? mb_substr((string)($j['errors'][0]['message'] ?? ''), 0, 200) : 'HTTP ' . $s;
+            throw new CloudflareException('Cloudflare refused it: ' . $why);
+        }
+        return $j;
+    }
+
+    /** The zone a host belongs to: the longest suffix of the host that is a zone this token can see. @return ?array{id:string,name:string} */
+    public function zoneFor(string $host): ?array
+    {
+        $host = preg_replace('/^www\./', '', strtolower($host)) ?? '';
+        $labels = explode('.', $host);
+        for ($i = 0; $i < count($labels) - 1; $i++) {
+            $name = implode('.', array_slice($labels, $i));
+            if (isset($this->zoneCache[$name])) { return $this->zoneCache[$name]; }
+            $r = $this->call('GET', '/zones?per_page=1&name=' . rawurlencode($name));
+            $z = $r['result'][0] ?? null;
+            if (is_array($z) && is_string($z['id'] ?? null) && preg_match('/^[a-f0-9]{32}$/D', $z['id']) === 1) { return $this->zoneCache[$name] = ['id' => $z['id'], 'name' => (string)($z['name'] ?? $name)]; }
+        }
+        return null;
+    }
+
+    public function setting(string $zone, string $id): mixed
+    {
+        return $this->call('GET', '/zones/' . $zone . '/settings/' . rawurlencode($id))['result']['value'] ?? null;
+    }
+
+    public function setSetting(string $zone, string $id, mixed $value): void
+    {
+        $this->call('PATCH', '/zones/' . $zone . '/settings/' . rawurlencode($id), ['value' => $value]);
+    }
+
+    /** @return ?array{id:string,rules:list<array<string,mixed>>} null when the zone has no ruleset for the phase yet */
+    public function entrypoint(string $zone, string $phase): ?array
+    {
+        $r = $this->call('GET', '/zones/' . $zone . '/rulesets/phases/' . rawurlencode($phase) . '/entrypoint', null, true);
+        if (($r['__status'] ?? 0) === 404) { return null; }
+        $x = $r['result'] ?? [];
+        return ['id' => (string)($x['id'] ?? ''), 'rules' => is_array($x['rules'] ?? null) ? $x['rules'] : []];
+    }
+
+    /** Appends one rule at the END of the phase's ruleset (after any skip rule that is already there). @return array{ruleset_id:string,rule_id:string} */
+    public function addRule(string $zone, string $phase, array $rule): array
+    {
+        $ep = $this->entrypoint($zone, $phase);
+        $res = $ep === null
+            ? $this->call('PUT', '/zones/' . $zone . '/rulesets/phases/' . rawurlencode($phase) . '/entrypoint', ['rules' => [$rule]])
+            : $this->call('POST', '/zones/' . $zone . '/rulesets/' . $ep['id'] . '/rules', $rule);
+        $set = $res['result'] ?? []; $rules = is_array($set['rules'] ?? null) ? $set['rules'] : [];
+        $mine = null; foreach ($rules as $r) { if (($r['description'] ?? '') === ($rule['description'] ?? null)) { $mine = $r; } }   // the last one with our description
+        if ($mine === null || !is_string($mine['id'] ?? null)) { throw new CloudflareException('Cloudflare accepted the rule but did not say which one it is; check the zone\'s rules.'); }
+        return ['ruleset_id' => (string)$set['id'], 'rule_id' => (string)$mine['id']];
+    }
+
+    public function deleteRule(string $zone, string $rulesetId, string $ruleId): void
+    {
+        if (preg_match('/^[a-f0-9]{32}$/D', $rulesetId) !== 1 || preg_match('/^[a-f0-9]{32}$/D', $ruleId) !== 1) { throw new CloudflareException('Not a rule Cloudflare knows.'); }
+        $this->call('DELETE', '/zones/' . $zone . '/rulesets/' . $rulesetId . '/rules/' . $ruleId, null, true);   // already gone is fine
+    }
+}

@@ -1,0 +1,179 @@
+<?php
+declare(strict_types=1);
+
+namespace Sitewright\Core;
+
+/**
+ * What Sitewright can change at Cloudflare for a site, one fix at a time: shown first (the exact setting or rule and what it replaces), applied only on a press by an administrator,
+ * logged with the previous value, and undoable. Rules are only ever APPENDED to the end of a ruleset and carry the description prefix "Sitewright: "; Sitewright never edits or removes a rule it did not create,
+ * never creates a skip rule, and a challenge is the strongest action it takes. The token for changes is separate from the read-only traffic and DNS tokens.
+ */
+final class CloudflareFixes
+{
+    private const PREFIX = 'Sitewright: ';
+    private const HSTS = ['strict_transport_security' => ['enabled' => true, 'max_age' => 15552000, 'include_subdomains' => false, 'preload' => false, 'nosniff' => true]];
+
+    /** Fix catalog: id => [label, why, kind setting|rules, platforms (empty = all), risk]. The change itself is worked out per site in change(). */
+    private const FIXES = [
+        'shield' => ['Challenge visitors at the login and admin pages', 'Bots hammer the login and admin addresses of almost every site. A Managed Challenge lets real visitors through after a moment and stops most bots, and it is never a block.', 'rules', [], 'Someone who fails the challenge cannot sign in until they pass it; scripts that call the admin address (not the usual API paths) will be challenged too.'],
+        'cache' => ['Cache public pages at Cloudflare', 'Pages are kept at Cloudflare for as long as the site allows, so visitors get them without waiting for the site. Logged-in visitors, carts, checkout and the admin are never cached.', 'rules', ['wordpress'], 'A change you publish can take until the cache expires to show; purge the cache in Cloudflare to show it at once.'],
+        'hsts' => ['Turn on HSTS (6 months)', 'Tells browsers to use https only for this site, which closes a downgrade attack and clears the audit\'s HSTS finding. Also sends X-Content-Type-Options: nosniff.', 'setting', [], 'Browsers remember it for 6 months, so every page and subdomain-free address of the site must work on https first. Press only when the whole site does.'],
+        'always_https' => ['Always redirect http to https', 'Anyone who types or follows an http address is sent to https.', 'setting', [], 'Nothing breaks if the site works on https.'],
+        'min_tls' => ['Refuse old TLS (1.0 and 1.1)', 'TLS 1.0 and 1.1 are broken; browsers stopped using them years ago. Sets the minimum to 1.2.', 'setting', [], 'A visitor on a very old device or program that only speaks TLS 1.0 or 1.1 can no longer connect.'],
+        'early_hints' => ['Turn on Early Hints', 'Lets the browser start loading styles and scripts while the site is still working out the page.', 'setting', [], 'Safe; it can be switched off again.'],
+        'brotli' => ['Turn on Brotli compression', 'Smaller downloads than gzip for browsers that support it.', 'setting', [], 'Safe; it can be switched off again.'],
+        'http3' => ['Turn on HTTP/3', 'A faster connection setup for browsers that support it, mainly on phones.', 'setting', [], 'Safe; it can be switched off again.'],
+    ];
+    /** setting id and wanted value per setting fix, and when it is already fine */
+    private const SETTINGS = [
+        'hsts' => ['security_header', self::HSTS],
+        'always_https' => ['always_use_https', 'on'],
+        'min_tls' => ['min_tls_version', '1.2'],
+        'early_hints' => ['early_hints', 'on'],
+        'brotli' => ['brotli', 'on'],
+        'http3' => ['http3', 'on'],
+    ];
+
+    /** @return array<string,mixed> */
+    public static function panel(int $siteId): array
+    {
+        $site = self::site($siteId);
+        $out = ['configured' => CloudflareEdit::configured(), 'zone' => null, 'platform' => null, 'fixes' => [], 'changes' => self::changes($siteId), 'error' => null];
+        if (!$out['configured']) { $out['error'] = 'Add the Cloudflare token for changes first (Settings, Integrations).'; return $out; }
+        $cf = CloudflareEdit::fromConfig(); if ($cf === null) { $out['error'] = 'The Cloudflare token for changes is not the right shape (Settings, Integrations).'; return $out; }
+        try {
+            $zone = $cf->zoneFor(self::host($site)); $out['platform'] = self::platform($siteId);
+            if ($zone === null) { $out['error'] = 'This token cannot see a Cloudflare zone for ' . self::host($site) . '. Is the site on Cloudflare, and does the token cover its zone?'; return $out; }
+            $out['zone'] = $zone;
+            foreach (self::FIXES as $id => $f) {
+                if ($f[3] !== [] && !in_array($out['platform'], $f[3], true)) { continue; }
+                if ($id === 'shield' && self::shieldFor((string)$out['platform'], $site) === null) { continue; }
+                if ($id === 'cache' && $f[3] !== [] && !in_array($out['platform'], $f[3], true)) { continue; }
+                $out['fixes'][] = ['id' => $id, 'label' => $f[0], 'why' => $f[1], 'risk' => $f[4], 'kind' => $f[2], 'needs_confirm' => $id === 'hsts'] + self::state($cf, $zone['id'], $id, $siteId, $site, (string)$out['platform']);
+            }
+        } catch (CloudflareException $e) { $out['error'] = $e->getMessage(); }
+        return $out;
+    }
+
+    /** @return array<string,mixed> */
+    public static function apply(int $siteId, string $fix, bool $confirm, array $user): array
+    {
+        if (!isset(self::FIXES[$fix])) { Response::error('Unknown Cloudflare fix.', 400); }
+        $site = self::site($siteId); $cf = CloudflareEdit::fromConfig();
+        if ($cf === null) { Response::error('Add the Cloudflare token for changes first (Settings, Integrations).', 409); }
+        $platform = self::platform($siteId);
+        try {
+            $zone = $cf->zoneFor(self::host($site)) ?? Response::error('This token cannot see a Cloudflare zone for ' . self::host($site) . '.', 409);
+            $st = self::state($cf, $zone['id'], $fix, $siteId, $site, $platform);
+            if ($st['status'] !== 'todo') { Response::error($st['note'] !== '' ? $st['note'] : 'Nothing to do.', 409); }
+            if ($fix === 'hsts') {
+                if (strtolower((string)parse_url((string)$site['base_url'], PHP_URL_SCHEME)) !== 'https') { Response::error('This site is not served over https, so HSTS would break it.', 409); }
+                if (!$confirm) { Response::error('HSTS is hard to undo: browsers keep enforcing it for 6 months. Confirm that every page of the site works on https, then try again.', 409); }
+            }
+            $db = Database::getInstance(); $before = null; $after = null;
+            if (self::FIXES[$fix][2] === 'setting') {
+                [$sid, $want] = self::SETTINGS[$fix]; $before = $cf->setting($zone['id'], $sid); $cf->setSetting($zone['id'], $sid, $want); $after = $want; $target = $sid; $ids = null;
+            } else {
+                $ids = []; $target = $fix;
+                foreach ($st['change']['rules'] as $rule) { $ids[] = $cf->addRule($zone['id'], (string)$st['change']['phase'], $rule); }
+                $after = $st['change']['rules'];
+            }
+        } catch (CloudflareException $e) { Response::error($e->getMessage(), 502); }
+        $db->insert('cloudflare_changes', ['site_id' => $siteId, 'zone_id' => $zone['id'], 'zone_name' => $zone['name'], 'fix' => $fix, 'kind' => self::FIXES[$fix][2] === 'setting' ? 'setting' : 'rules', 'target' => $target,
+            'before_json' => json_encode($before), 'after_json' => json_encode(['value' => $after, 'rules' => $ids]), 'user_id' => isset($user['id']) ? (int)$user['id'] : null, 'username' => mb_substr((string)($user['username'] ?? ''), 0, 100)]);
+        Audit::log('cloudflare_change', isset($user['id']) ? (int)$user['id'] : null, (string)($user['username'] ?? ''), $zone['name'] . ': ' . self::FIXES[$fix][0] . ' (' . $target . ')' . ($before !== null ? ', was ' . mb_substr((string)json_encode($before), 0, 120) : ''));
+        return ['message' => self::FIXES[$fix][0] . ': done on ' . $zone['name'] . '. You can undo it from the list below.', 'fix' => $fix];
+    }
+
+    /** @return array<string,mixed> */
+    public static function undo(int $siteId, int $changeId, array $user): array
+    {
+        $db = Database::getInstance();
+        $c = $db->fetchOne('SELECT * FROM `' . $db->t('cloudflare_changes') . '` WHERE id = :i AND site_id = :s', ['i' => $changeId, 's' => $siteId]) ?? Response::notFound('Change not found');
+        if ($c['undone_at'] !== null) { Response::error('That change was already undone.', 409); }
+        $cf = CloudflareEdit::fromConfig() ?? Response::error('Add the Cloudflare token for changes first (Settings, Integrations).', 409);
+        try {
+            $after = json_decode((string)$c['after_json'], true) ?: [];
+            if ($c['kind'] === 'setting') {
+                $now = $cf->setting((string)$c['zone_id'], (string)$c['target']);
+                if (json_encode($now) !== json_encode($after['value'] ?? null)) { Response::error('The setting was changed at Cloudflare since Sitewright set it, so it is left as it is now.', 409); }
+                $cf->setSetting((string)$c['zone_id'], (string)$c['target'], json_decode((string)$c['before_json'], true));
+            } else {
+                foreach ((array)($after['rules'] ?? []) as $r) { $cf->deleteRule((string)$c['zone_id'], (string)($r['ruleset_id'] ?? ''), (string)($r['rule_id'] ?? '')); }
+            }
+        } catch (CloudflareException $e) { Response::error($e->getMessage(), 502); }
+        $db->update('cloudflare_changes', ['undone_at' => gmdate('Y-m-d H:i:s')], ['id' => $changeId]);
+        Audit::log('cloudflare_undo', isset($user['id']) ? (int)$user['id'] : null, (string)($user['username'] ?? ''), $c['zone_name'] . ': ' . $c['fix'] . ' undone');
+        return ['message' => 'Undone on ' . $c['zone_name'] . '.'];
+    }
+
+    // ------------------------------------------------------------------ one fix's state
+
+    /** @return array{status:string,note:string,change:array<string,mixed>} status: todo | done | covered */
+    private static function state(CloudflareEdit $cf, string $zone, string $fix, int $siteId, array $site, string $platform): array
+    {
+        $db = Database::getInstance();
+        $mine = $db->fetchOne('SELECT id FROM `' . $db->t('cloudflare_changes') . '` WHERE site_id = :s AND fix = :f AND undone_at IS NULL ORDER BY id DESC LIMIT 1', ['s' => $siteId, 'f' => $fix]);
+        if (self::FIXES[$fix][2] === 'setting') {
+            [$sid, $want] = self::SETTINGS[$fix]; $cur = $cf->setting($zone, $sid);
+            $change = ['setting' => $sid, 'from' => $cur, 'to' => $want];
+            $fine = match ($fix) { 'hsts' => ($cur['strict_transport_security']['enabled'] ?? false) === true, 'min_tls' => in_array((string)$cur, ['1.2', '1.3'], true), default => $cur === $want };
+            return $fine ? ['status' => 'done', 'note' => $mine ? 'Done by Sitewright.' : 'Already set at Cloudflare.', 'change' => $change] : ['status' => 'todo', 'note' => '', 'change' => $change];
+        }
+        if ($fix === 'shield') {
+            $sh = self::shieldFor($platform, $site); $ep = $cf->entrypoint($zone, 'http_request_firewall_custom');
+            $change = ['phase' => 'http_request_firewall_custom', 'rules' => [['action' => 'managed_challenge', 'description' => self::PREFIX . 'login and admin shield', 'expression' => $sh['expression'], 'enabled' => true]]];
+            if ($mine) { return ['status' => 'done', 'note' => 'Done by Sitewright.', 'change' => $change]; }
+            foreach (($ep['rules'] ?? []) as $r) {
+                if (($r['enabled'] ?? true) !== true || !in_array((string)($r['action'] ?? ''), ['managed_challenge', 'challenge', 'js_challenge', 'block'], true)) { continue; }
+                $x = (string)($r['expression'] ?? ''); $all = true; foreach ($sh['needles'] as $n) { if (!str_contains($x, $n)) { $all = false; } }
+                if ($all) { return ['status' => 'covered', 'note' => 'Already protected by the rule "' . mb_substr((string)($r['description'] ?? 'unnamed'), 0, 80) . '".', 'change' => $change]; }
+            }
+            return ['status' => 'todo', 'note' => '', 'change' => $change];
+        }
+        // cache (WordPress): two rules, the second overrides the first for what must never be cached
+        $host = self::host($site); $q = static fn (string $s): string => '"' . str_replace(['\\', '"'], '', $s) . '"';
+        $bypass = '(http.cookie contains "wordpress_logged_in_" or http.cookie contains "wp-postpass_" or http.cookie contains "comment_author_" or http.cookie contains "woocommerce_items_in_cart" or http.cookie contains "woocommerce_cart_hash" or http.cookie contains "wp_woocommerce_session_" or http.request.uri.query contains "add-to-cart" or http.request.uri.query contains "wc-ajax" or starts_with(http.request.uri.path, "/wp-admin") or starts_with(http.request.uri.path, "/wp-login") or starts_with(http.request.uri.path, "/wp-json") or starts_with(http.request.uri.path, "/wp-cron") or starts_with(http.request.uri.path, "/xmlrpc") or starts_with(http.request.uri.path, "/wc-api") or starts_with(http.request.uri.path, "/cart") or starts_with(http.request.uri.path, "/checkout") or starts_with(http.request.uri.path, "/my-account"))';
+        $change = ['phase' => 'http_request_cache_settings', 'rules' => [
+            ['action' => 'set_cache_settings', 'description' => self::PREFIX . 'cache public pages', 'enabled' => true, 'expression' => '(http.host in {' . $q($host) . ' ' . $q('www.' . $host) . '} and http.request.method in {"GET" "HEAD"})', 'action_parameters' => ['cache' => true, 'edge_ttl' => ['mode' => 'respect_origin'], 'browser_ttl' => ['mode' => 'respect_origin']]],
+            ['action' => 'set_cache_settings', 'description' => self::PREFIX . 'never cache logged-in, cart and admin', 'enabled' => true, 'expression' => '(http.host in {' . $q($host) . ' ' . $q('www.' . $host) . '} and ' . $bypass . ')', 'action_parameters' => ['cache' => false]]]];
+        if ($mine) { return ['status' => 'done', 'note' => 'Done by Sitewright.', 'change' => $change]; }
+        $ep = $cf->entrypoint($zone, 'http_request_cache_settings');
+        foreach (($ep['rules'] ?? []) as $r) { if (($r['enabled'] ?? true) === true && ($r['action'] ?? '') === 'set_cache_settings' && ($r['action_parameters']['cache'] ?? null) === true) { return ['status' => 'covered', 'note' => 'This zone already has a cache rule ("' . mb_substr((string)($r['description'] ?? 'unnamed'), 0, 80) . '"). Sitewright does not add a second one.', 'change' => $change]; } }
+        return ['status' => 'todo', 'note' => '', 'change' => $change];
+    }
+
+    /** The challenge rule for a platform: the expression and the paths another rule must already cover to count as protection. @return ?array{expression:string,needles:list<string>} */
+    private static function shieldFor(string $platform, array $site): ?array
+    {
+        return match ($platform) {
+            'wordpress' => ['expression' => '(http.request.uri.path contains "/wp-login.php") or (http.request.uri.path contains "/xmlrpc.php") or (http.request.uri.path contains "/wp-admin/" and not (http.request.uri.path contains "/wp-admin/admin-ajax.php"))', 'needles' => ['/wp-login.php', '/wp-admin/']],
+            'piwigo' => ['expression' => '(http.request.uri.path contains "/admin.php") or (http.request.uri.path contains "/identification.php")', 'needles' => ['/admin.php', '/identification.php']],
+            default => null,
+        };
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private static function site(int $id): array
+    {
+        $db = Database::getInstance();
+        return $db->fetchOne('SELECT id, name, base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $id]) ?? Response::notFound('Site not found');
+    }
+
+    private static function host(array $site): string { return strtolower((string)parse_url((string)$site['base_url'], PHP_URL_HOST)); }
+
+    private static function platform(int $siteId): string
+    {
+        $p = strtolower((string)(Remedies::contextFor($siteId, 'admin')['platform'] ?? ''));
+        return $p !== '' ? $p : (PiwigoPlugin::paired($siteId) ? 'piwigo' : '');
+    }
+
+    /** @return list<array<string,mixed>> the newest changes of a site */
+    private static function changes(int $siteId): array
+    {
+        $db = Database::getInstance();
+        return array_map(static fn (array $r): array => ['id' => (int)$r['id'], 'fix' => $r['fix'], 'label' => self::FIXES[$r['fix']][0] ?? $r['fix'], 'zone' => $r['zone_name'], 'by' => $r['username'], 'at' => $r['created_at'], 'undone_at' => $r['undone_at']],
+            $db->fetchAll('SELECT id, fix, zone_name, username, created_at, undone_at FROM `' . $db->t('cloudflare_changes') . '` WHERE site_id = :s ORDER BY id DESC LIMIT 20', ['s' => $siteId]));
+    }
+}

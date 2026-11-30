@@ -109,3 +109,6 @@ final class AcmeException extends \RuntimeException
 
 /** A DNS provider's API refused something or could not be reached. */
 final class DnsProviderException extends \RuntimeException {}
+
+/** A Cloudflare call that failed; the message is a sentence safe to show (never the token). */
+final class CloudflareException extends \RuntimeException {}

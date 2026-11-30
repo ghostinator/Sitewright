@@ -1303,3 +1303,18 @@ test('renderPiwigoPlugin: not paired, paired and ok, too old, error; the secret 
     box.querySelectorAll('form').forEach(f => f.remove()); assertInert(box, p, 'renderPiwigoPlugin');   // the pairing form is a legitimate control
   }
 });
+
+test('renderCloudflare: a to-do fix shows the exact change, its risk and an Apply button; done and covered ones do not; changes list with Undo; hostile text stays inert', () => {
+  const { SW, box } = load(); const site = { id: 3, name: 'Shop' };
+  const d = { zone: { id: 'a'.repeat(32), name: 'shop.example' }, platform: 'wordpress', error: null, changes: [{ id: 7, label: 'Refuse old TLS', zone: 'shop.example', by: 'adm', at: '2026-11-30 10:00:00', undone_at: null }, { id: 6, label: 'Brotli', zone: 'shop.example', by: 'adm', at: '2026-11-29 10:00:00', undone_at: '2026-11-30 09:00:00' }],
+    fixes: [{ id: 'min_tls', label: 'Refuse old TLS', why: 'w', risk: 'old devices', status: 'todo', note: '', change: { setting: 'min_tls_version', from: '1.0', to: '1.2' } },
+      { id: 'shield', label: 'Challenge', why: 'w', risk: 'r', status: 'todo', note: '', change: { phase: 'p', rules: [{ action: 'managed_challenge', expression: '(http.request.uri.path contains "/wp-login.php")' }] } },
+      { id: 'brotli', label: 'Brotli', why: 'w', risk: 'r', status: 'done', note: 'Already set at Cloudflare.', change: {} }, { id: 'cache', label: 'Cache', why: 'w', risk: 'r', status: 'covered', note: 'Already protected by the rule "X".', change: {} }] };
+  SW.renderCloudflare(box, site, d);
+  assert.equal(box.querySelectorAll('[data-action="cloudflare-apply"]').length, 2); assert.match(box.textContent, /min_tls_version/); assert.match(box.textContent, /1\.0/); assert.match(box.textContent, /old devices/); assert.match(box.textContent, /wp-login\.php/);
+  assert.equal(box.querySelectorAll('[data-action="cloudflare-undo"]').length, 1); assert.match(box.textContent, /undone/); assert.match(box.textContent, /Already protected/);
+  for (const p of PAYLOADS) {
+    box.replaceChildren(); SW.renderCloudflare(box, site, { zone: { id: p, name: p }, platform: p, error: p, changes: [{ id: 1, label: p, zone: p, by: p, at: p, undone_at: null }], fixes: [{ id: 'x', label: p, why: p, risk: p, status: 'todo', note: p, change: { setting: p, from: p, to: p } }] });
+    assertInert(box, p, 'renderCloudflare');
+  }
+});
