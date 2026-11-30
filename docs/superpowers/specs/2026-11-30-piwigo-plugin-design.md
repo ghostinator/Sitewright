@@ -41,15 +41,16 @@ Sitewright reaches a Piwigo gallery today only through Piwigo's web service with
 - Endpoint: own signed PHP endpoint inside the plugin directory, not Piwigo's `ws.php`. `ws.php` authenticates by Piwigo session or API key, which is exactly what the plugin must not depend on, and it ties every call to an administrator account. (My call; the builder confirms it against Piwigo 16's plugin loading rules.)
 - Scheduling: Sitewright drives it, not Piwigo. Piwigo has no cron; a visitor-triggered pseudo-cron would run work on public requests. (My call.)
 
-## Delivery in releases (my call, owner may reorder)
-1. Plugin skeleton + signing + consent page + `/status` + `read` (404 log, head data) + Sitewright side (status, 409 path, report rows, audit findings). 
-2. `seo_tags` and `sitemap`, with the audit checks and fix buttons that depend on them.
-3. `redirects` (reuses the WordPress redirect rule shape and the 50-per-press fix).
-4. `media_write` and the scheduled batches (404 scan, head-data refresh, approved text batches, undo).
+## Delivery in releases (owner decided: nothing ships before `seo_tags` and `sitemap` exist)
+1. **First release, the first thing installed:** plugin skeleton + signing + consent page + `/status` + `read` (404 log, head data) + `seo_tags` + `sitemap`, with the Sitewright side (status, 409 path, report rows, audit findings and fix buttons that depend on them).
+2. `redirects` (reuses the WordPress redirect rule shape and the 50-per-press fix).
+3. `media_write` and the scheduled batches (404 scan, head-data refresh, approved text batches, undo).
+
+## Rollout (owner decided: there is no test gallery; the first install is the owner's main Piwigo site)
+- The real-Piwigo Docker run is therefore the only place a plugin bug can show before the main site, so it must pass first, and it covers Piwigo 16 with another SEO plugin installed (no duplicate tags).
+- Every consent is off after install; nothing on the public pages changes until the administrator turns one on. Turn on `read` first and look at what Sitewright reports, then `sitemap`, then `seo_tags`, one at a time.
+- Deactivating the plugin must restore the site exactly (no leftover tags, sitemap or rules); the plugin's own admin page shows what each consent is printing right now.
+- A fatal error in the plugin must not take the public gallery down: every hook is wrapped so a failure is logged and skipped.
 
 ## Left to the builder
 Exact Piwigo hooks and file layout; plugin admin page design; DB schema of the plugin's tables; page sizes and time limits per call; how consent changes in Piwigo reach Sitewright (read on the next status call is enough); the Docker Piwigo fixture; names of the new audit codes.
-
-## Open questions for the owner (answers change what is built)
-1. Is release 1 enough to deploy first, or should nothing ship before `seo_tags` and `sitemap` exist?
-2. Which Piwigo sites are live and which can be the test site (the gallery behind the existing connector)?
