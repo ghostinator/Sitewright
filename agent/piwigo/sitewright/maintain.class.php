@@ -6,7 +6,7 @@ class sitewright_maintain extends PluginMaintain
 {
     public function install($plugin_version, &$errors = array())
     {
-        $p = PREFIX_TABLE;
+        $p = $GLOBALS['prefixeTable'];
         pwg_query('CREATE TABLE IF NOT EXISTS `' . $p . 'sitewright_nonce` (`k` CHAR(40) NOT NULL, `expires` INT UNSIGNED NOT NULL, PRIMARY KEY (`k`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
         pwg_query('CREATE TABLE IF NOT EXISTS `' . $p . 'sitewright_404` (
             `id` INT UNSIGNED NOT NULL AUTO_INCREMENT, `uri_hash` CHAR(40) NOT NULL, `uri` VARCHAR(1000) NOT NULL, `referer` VARCHAR(1000) NOT NULL DEFAULT \'\',
@@ -27,7 +27,7 @@ class sitewright_maintain extends PluginMaintain
 
     public function uninstall()
     {
-        $p = PREFIX_TABLE;
+        $p = $GLOBALS['prefixeTable'];
         pwg_query('DROP TABLE IF EXISTS `' . $p . 'sitewright_nonce`');
         pwg_query('DROP TABLE IF EXISTS `' . $p . 'sitewright_404`');
         conf_delete_param(array('sitewright_secret', 'sitewright_consents'));

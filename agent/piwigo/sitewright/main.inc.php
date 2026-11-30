@@ -41,7 +41,7 @@ function sitewright_log_404()
         if (!\SitewrightPiwigo\NotFoundLog::shouldLog((int)http_response_code(), $uri)) { return; }
         $uri = \SitewrightPiwigo\NotFoundLog::clean($uri);
         $ref = isset($_SERVER['HTTP_REFERER']) ? \SitewrightPiwigo\NotFoundLog::clean((string)$_SERVER['HTTP_REFERER']) : '';
-        $t = PREFIX_TABLE . 'sitewright_404'; $e = 'pwg_db_real_escape_string';
+        $t = $GLOBALS['prefixeTable'] . 'sitewright_404'; $e = 'pwg_db_real_escape_string';
         pwg_query('INSERT INTO `' . $t . '` (uri_hash, uri, referer, hits, first_seen, last_seen, seq) VALUES (\'' . sha1($uri) . '\', \'' . $e($uri) . '\', \'' . $e($ref) . '\', 1, NOW(), NOW(), ' . (int)(microtime(true) * 1000) . ')
             ON DUPLICATE KEY UPDATE hits = hits + 1, last_seen = NOW(), seq = VALUES(seq), referer = IF(VALUES(referer) = \'\', referer, VALUES(referer))');
         if (pwg_db_changes() === 1) {   // a new row: keep the table small
@@ -66,7 +66,7 @@ function sitewright_tags_prepare()
     global $page, $conf;
     $GLOBALS['sitewright_block'] = '';
     try {
-        $p = PREFIX_TABLE; $site = isset($conf['gallery_title']) ? (string)$conf['gallery_title'] : '';
+        $p = $GLOBALS['prefixeTable']; $site = isset($conf['gallery_title']) ? (string)$conf['gallery_title'] : '';
         if (!empty($page['image_id'])) {
             $r = query2array('SELECT i.* FROM `' . $p . 'images` i WHERE i.id = ' . (int)$page['image_id'] . ' AND ' . \SitewrightPiwigo\Visibility::publicPhotoCondition($p));
             if (!$r) { return; }
