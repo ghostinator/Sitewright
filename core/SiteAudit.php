@@ -195,9 +195,11 @@ final class SiteAudit
                 $n = Nap::extract($dom); if ($n['phones'] || $n['addresses']) { $nap[$url] = $n; }
             },
         ]);
+        $siteBlocked = false;
         if ($pages === []) {
-            $blocked = array_filter(AuditChecks::crossPage([], [], ['urls' => [], 'files' => [], 'error' => null, 'skip' => true], $robots, $base), static fn (array $i): bool => $i[0] === 'robots_blocks_all');
-            return ['error' => $blocked ? 'robots.txt blocks the whole site ("Disallow: /"), so no page could be read.' : ($out['error'] ?? 'No page of the site could be read.')];
+            // robots.txt that disallows everything leaves the crawler nothing to read: that is the finding, not a failed audit
+            $siteBlocked = array_filter(AuditChecks::crossPage([], [], ['urls' => [], 'files' => [], 'error' => null, 'skip' => true], $robots, $base), static fn (array $i): bool => $i[0] === 'robots_blocks_all') !== [];
+            if (!$siteBlocked) { return ['error' => $out['error'] ?? 'No page of the site could be read.']; }
         }
 
         // ---- cross-page checks
@@ -244,7 +246,7 @@ final class SiteAudit
             catch (FetchException) { continue; }
             $fetches[$c] = ['status' => $res['status'], 'final' => $res['final_url'], 'redirected' => !empty($res['redirects']), 'hops' => $res['redirects'], 'loop' => false];
         }
-        try { foreach (AuditChecks::crossPage($pages, $fetches, $sitemap, $robots, $base) as $i) { $issues[] = $i; } }
+        try { foreach (AuditChecks::crossPage($pages, $fetches, $sitemap, $robots, $base) as $i) { if (!$siteBlocked || $i[0] === 'robots_blocks_all') { $issues[] = $i; } } }
         catch (\Throwable $e) { Logger::error('audit_crosspage_failed', ['audit' => $id, 'error' => $e->getMessage()]); }
         $cap = (int)Config::get('audit.external_links_max');
         if ($cap > 0 && $external !== []) {
@@ -279,7 +281,7 @@ final class SiteAudit
         });
         $fixOnce = self::fixOnce($groups, $pages, $finalOf);
         $summary = ['pages' => count($pages), 'actions_skipped' => (int)($out['actions_skipped'] ?? 0), 'fix_once' => $fixOnce, 'fetched' => $out['fetched'], 'stopped_early' => $out['stopped_early'], 'issues_truncated' => $truncated, 'by_severity' => $bySev, 'by_code' => $byCode,
-            'avg_score' => (int)round(array_sum(array_column($pages, 'score')) / count($pages)), 'previous_audit_id' => null, 'new' => null, 'fixed' => null, 'new_high' => 0];
+            'avg_score' => $pages ? (int)round(array_sum(array_column($pages, 'score')) / count($pages)) : 0, 'robots_blocked' => $siteBlocked, 'note' => $siteBlocked ? 'robots.txt blocked the whole site, so no page could be read.' : null, 'previous_audit_id' => null, 'new' => null, 'fixed' => null, 'new_high' => 0];
 
         // ---- compare with the previous audit of the same site and alert about NEW high-priority problems
         $prev = $db->fetchOne('SELECT id FROM `' . $db->t('audits') . "` WHERE project_id = :p AND status = 'done' AND id < :i AND base_url = :b ORDER BY id DESC LIMIT 1", ['p' => $project, 'i' => $id, 'b' => $base]);

@@ -36,8 +36,8 @@ test('SitemapReader follows an index, skips a 500 child, honours maxUrls, report
     ]);
     $c = SafeHttpClient::default();
     $r = SitemapReader::read($c, 'https://e.com', [], microtime(true) + 10, 100);
-    eq(['https://e.com/1', 'https://e.com/2', 'https://e.com/3'], $r['urls']); eq(null, $r['error']);
-    eq(2, count(SitemapReader::read($c, 'https://e.com', [], microtime(true) + 10, 2)['urls']));
+    eq(['https://e.com/1', 'https://e.com/2', 'https://e.com/3'], $r['urls']); eq(null, $r['error']); eq(true, $r['partial']);   // the 500 child
+    $cut = SitemapReader::read($c, 'https://e.com', [], microtime(true) + 10, 2); eq(2, count($cut['urls'])); eq(true, $cut['partial']);
     fakeWeb([]);
     $r = SitemapReader::read(SafeHttpClient::default(), 'https://e.com', [], microtime(true) + 10, 100);
     eq([], $r['urls']); ok($r['error'] !== null);
@@ -49,4 +49,16 @@ test('SitemapReader ignores image:loc inside a url and inside an index', functio
         'https://e.com/a.xml' => [200, [], "<urlset $ns><url><loc>https://e.com/1</loc><image:image><image:loc>https://e.com/i.jpg</image:loc></image:image></url></urlset>"],
     ]);
     eq(['https://e.com/1'], SitemapReader::read(SafeHttpClient::default(), 'https://e.com', [], microtime(true) + 10, 100)['urls']);
+});
+test('SitemapReader marks a read partial when a child fails or is gz, but not when a guessed address is absent', function () {
+    $ns = 'xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"';
+    $idx = "<sitemapindex $ns><sitemap><loc>https://e.com/a.xml</loc></sitemap><sitemap><loc>https://e.com/b.xml</loc></sitemap></sitemapindex>";
+    $a = "<urlset $ns><url><loc>https://e.com/1</loc></url></urlset>";
+    foreach ([[500, [], 'x'], [200, [], "\x1f\x8bzz"]] as $bad) {
+        fakeWeb(['https://e.com/sitemap.xml' => [200, [], $idx], 'https://e.com/a.xml' => [200, [], $a], 'https://e.com/b.xml' => $bad]);
+        $r = SitemapReader::read(SafeHttpClient::default(), 'https://e.com', [], microtime(true) + 10, 100);
+        eq(['https://e.com/1'], $r['urls']); eq(true, $r['partial']);
+    }
+    fakeWeb(['https://e.com/wp-sitemap.xml' => [200, [], $a]]);   // /sitemap.xml absent is normal
+    eq(false, SitemapReader::read(SafeHttpClient::default(), 'https://e.com', [], microtime(true) + 10, 100)['partial']);
 });

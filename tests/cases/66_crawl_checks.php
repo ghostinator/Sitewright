@@ -76,9 +76,23 @@ test('robots.txt: 500 or missing gives no robots findings and the audit still fi
     ok(in_array('robots_blocks_all', $c($r), true) && in_array('robots_missing_sitemap', $c($r), true));
     ok(!in_array('robots_blocks_all', $c(['rules' => Robots::parse("User-agent: *\nDisallow: /\nAllow: /\n"), 'status' => 200]), true));
     ok(!in_array('robots_blocks_all', $c(['rules' => $r['rules'], 'status' => 500]), true));
-    $run($base('', ["$GLOBALS[u]/robots.txt" => $robots("User-agent: *\nDisallow: /\n")]));
-    $failed = $GLOBALS['db']->fetchOne('SELECT error FROM sw_audits ORDER BY id DESC LIMIT 1');
-    ok(str_contains((string)$failed['error'], 'robots.txt blocks the whole site'));
+    $i = $run($base('', ["$GLOBALS[u]/robots.txt" => $robots("User-agent: *\nDisallow: /\n")]));
+    eq(['robots_blocks_all'], array_keys($i));
+    $a = $GLOBALS['db']->fetchOne('SELECT status, pages, summary FROM sw_audits ORDER BY id DESC LIMIT 1');
+    eq('done', $a['status']); eq(0, (int)$a['pages']); ok(str_contains($a['summary'], 'blocked the whole site'));
+    eq('high', $GLOBALS['db']->fetchOne("SELECT severity FROM sw_audit_issues WHERE code = 'robots_blocks_all' ORDER BY id DESC LIMIT 1")['severity']);
+    // an unreachable site (robots.txt answers nothing) still fails the audit as before
+    $run(['https://c.example/' => new RuntimeException('down')]);
+    $a = $GLOBALS['db']->fetchOne('SELECT status FROM sw_audits ORDER BY id DESC LIMIT 1');
+    eq('failed', $a['status']);
     $i = $run($base('', ["$u/robots.txt" => $robots("User-agent: *\nDisallow: /\nAllow: /\nSitemap: $u/s.xml\n")]));
     ok(!isset($i['robots_blocks_all']) && !isset($i['robots_missing_sitemap']));
+});
+test('a partial sitemap (a child answers 500) gives no indexable_not_in_sitemap; a complete one still does', function () use ($run, $base, $pg, $sm, $u) {
+    $idx = fn (array $kids) => [200, [], '<?xml version="1.0"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . implode('', array_map(fn ($k) => "<sitemap><loc>$u$k</loc></sitemap>", $kids)) . '</sitemapindex>'];
+    $web = fn (array $kids, array $kidPages) => $base('<a href="/extra">x</a>', ["$u/sitemap.xml" => $idx($kids), "$u/extra" => $pg('Extra')] + $kidPages);
+    $i = $run($web(['/s1.xml', '/s2.xml'], ["$u/s1.xml" => $sm(['/']), "$u/s2.xml" => [500, [], 'x']]));
+    ok(!isset($i['indexable_not_in_sitemap']));
+    $i = $run($web(['/s1.xml', '/s2.xml'], ["$u/s1.xml" => $sm(['/']), "$u/s2.xml" => $sm([])]));
+    ok(isset($i['indexable_not_in_sitemap']['/extra']));
 });

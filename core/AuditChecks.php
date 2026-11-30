@@ -73,7 +73,7 @@ final class AuditChecks
      * Checks that need several pages or site-level files at once. Pure: every fetch was done by the caller.
      * @param array<string,array{noindex?:bool,canon?:string,hl?:list<string>}> $pages crawled pages keyed by final URL ('canon' = resolved first canonical, 'hl' = hreflang hrefs)
      * @param array<string,array{status:int,final:?string,redirected:bool,hops:list<string>,loop:bool}> $fetches keyed by requested URL (every internal fetch)
-     * @param array{urls:list<string>,files:list<string>,error:?string,skip?:bool} $sitemap SitemapReader::read() result; skip=true means it was not read (setting is 0)
+     * @param array{urls:list<string>,files:list<string>,error:?string,partial?:bool,skip?:bool} $sitemap SitemapReader::read() result; skip=true means it was not read (setting is 0)
      * @param array{rules:array{disallow:list<string>,allow:list<string>,sitemaps:list<string>},status:int} $robots Robots::fetch() result; only status 200 counts
      * @return list<array{0:string,1:string,2:string}> [code, url, detail]
      */
@@ -130,7 +130,7 @@ final class AuditChecks
                     elseif ($f['status'] > 0 && !empty($f['redirected']) && $final($n) !== $n) { $out[] = ['sitemap_redirects', $n, 'Listed in the sitemap but redirects to ' . $final($n)]; }
                     elseif (!empty($pages[$final($n)]['noindex'])) { $out[] = ['sitemap_noindex', $n, 'Listed in the sitemap but excluded from search results']; }
                 }
-                if (count($urls) < (int)Config::get('audit.sitemap_urls_max')) {   // a sitemap cut short by the cap cannot show what is missing
+                if (empty($sitemap['partial']) && count($urls) < (int)Config::get('audit.sitemap_urls_max')) {   // a sitemap read only in part (cap, failed or unreadable files) cannot show what is missing
                     $m = 0;
                     foreach ($pages as $url => $p) {
                         if ($m >= 20) { break; }
