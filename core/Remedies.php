@@ -118,13 +118,13 @@ final class Remedies
         ], 'fix' => null],
         'heading_skip' => ['steps' => [
             'generic' => ['Open the page and look at its headings in order (H1, then H2, then H3 and so on). The Detail column names the first jump, such as "H2 then H4".', 'Change the lower heading to the next level (H4 becomes H3), or add the missing level in between.', 'Use headings for the outline of the page, not to make text bigger: use styling for that.'],
-            'wordpress' => ['Edit the page. Click the heading named in the Detail column, press the paragraph icon in the block toolbar and pick the level one step below the heading above it (for example H3 instead of H4). Click Update.', 'Block themes: if the heading sits in a template part (header, footer, sidebar), go to Appearance, Editor, open that part, and change the level there.'],
+            'wordpress' => ['Edit the page. Click the heading named in the Detail column so the heading block is selected, then in the block toolbar use the "Change level" control (the H with a number) and pick the level one step below the heading above it. Do not use the paragraph icon: it turns the heading into plain text. Click Update.', 'If the heading is not a block (classic editor) or comes from the theme, a widget or a template part, edit it where it lives: in the classic editor use the Paragraph drop-down; for templates go to Appearance, Editor (block themes) or Appearance, Widgets.'],
         ], 'fix' => null],
         'social_tags_missing' => ['steps' => [
             'generic' => ['Add these tags inside <head>: <meta property="og:title" content="Page title">, <meta property="og:description" content="Short summary">, <meta property="og:image" content="https://yoursite.com/image.jpg"> and <meta name="twitter:card" content="summary_large_image">.', 'Use an image at least 1200 by 630 pixels. The Detail column lists which of the four are missing.'],
             'wordpress' => ['WordPress adds no sharing tags itself. Install Rank Math or Yoast SEO (Plugins, Add New), switch on its social settings, then fill in the page\'s social image.', 'Or use the fix button if shown: it adds fallback tags for the whole site.'],
-            'rank_math' => ['Go to Rank Math, Titles & Meta, Global Meta and set a default Open Graph Thumbnail. Make sure Rank Math, General Settings, Social has "Open Graph" enabled.', 'For one page: edit it, Rank Math panel, Social tab, set the Facebook and Twitter title, description and image. Click Update.'],
-            'yoast' => ['Go to Yoast SEO, Settings, Site features and turn on "Open Graph metadata" and "X card data". Under Settings, General, Site basics, set a default social image.', 'For one page: edit it, Yoast SEO box, Social tab, set the image, title and description. Click Update.'],
+            'rank_math' => ['Go to Rank Math, Titles & Meta, Global Meta and set a default Open Graph Thumbnail (the share image used when a page has none).', 'For one page: edit it, open the Rank Math box, Social tab, and set the Facebook and Twitter title, description and image. Click Update.'],
+            'yoast' => ['Go to Yoast SEO, Settings, Site features and make sure the Open Graph and X card features are on. Then set a default social image in Yoast SEO, Settings (the Social screen, or use the search box in Yoast settings for "image" if you cannot find it).', 'For one page: edit it, Yoast SEO box, Social tab, set the image, title and description. Click Update.'],
         ], 'fix' => ['action' => 'plugin_social', 'label' => 'Add fallback social tags', 'needs' => 'site_fixes'], 'only_seo_plugin' => 'none'],
         'mixed_content' => ['steps' => [
             'generic' => ['Open the page, find each address in the Detail column that starts with http:// and change it to https://. If the other site does not support https, host the file yourself.', 'Look in the page content, the theme, and any custom code or plugin that adds scripts and styles.'],
@@ -168,15 +168,15 @@ final class Remedies
         ], 'fix' => null],
         'hreflang_bad_code' => ['steps' => [
             'generic' => ['Change each wrong hreflang value to a language code like en or fr, optionally with a region (en-GB, fr-CA) or script (zh-Hans), or to x-default.', 'Use a hyphen, not an underscore, and a two-letter region (not a country name).'],
-            'wordpress' => ['Hreflang comes from your multilingual plugin (WPML: WPML, Languages; Polylang: Languages, Settings; TranslatePress: Settings, TranslatePress, General). Open its language list and fix the language code or locale of the one named in the Detail column.'],
+            'wordpress' => ['Hreflang comes from your multilingual plugin. In the plugin\'s language settings, check that each language\'s code is a valid code such as en-US or fr (the plugin\'s documentation lists where it is set), and fix the one named in the Detail column. Then clear your caches.'],
         ], 'fix' => null],
         'hreflang_no_self' => ['steps' => [
             'generic' => ['Add a <link rel="alternate" hreflang="xx" href="..."> line for this page itself (its own language and address) alongside the lines for its translations.', 'Every page in the set must list the whole set, including itself.'],
-            'wordpress' => ['In your multilingual plugin (WPML, Polylang, TranslatePress) make sure this page is linked with its translations and that the language switcher output of hreflang is on (WPML: Languages, Language URL format and SEO). Then clear your caches.'],
+            'wordpress' => ['In your multilingual plugin, make sure this page is linked with its translations and that the plugin\'s hreflang output is on (check the plugin\'s documentation for the setting). Then clear your caches.'],
         ], 'fix' => null],
         'hreflang_no_x_default' => ['steps' => [
             'generic' => ['Add <link rel="alternate" hreflang="x-default" href="https://yoursite.com/"> pointing to the page that should show for visitors whose language you do not cover (often your main language version).'],
-            'wordpress' => ['WPML: Languages, Languages, "SEO options"; Polylang: Languages, Settings, "Hreflang"; or add the line through your SEO plugin if it supports it. Then clear your caches.'],
+            'wordpress' => ['Many multilingual plugins add x-default by themselves for the default language. If yours does not, check the plugin\'s documentation for an x-default or hreflang setting, or add the line through your SEO plugin if it supports it. Then clear your caches.'],
         ], 'fix' => null],
     ];
 

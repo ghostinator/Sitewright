@@ -62,8 +62,8 @@ final class AuditChecks
         if ($hl !== []) {
             $bad = array_values(array_filter(array_column($hl, 'lang'), static fn ($l) => !preg_match('/^(x-default|[a-z]{2,3}(-[a-z]{4})?(-([a-z]{2}|\d{3}))?)$/i', (string)$l)));
             if ($bad !== []) { $out[] = ['hreflang_bad_code', 'Invalid: ' . implode(', ', array_slice($bad, 0, 5))]; }
-            $self = Url::normalize($final) ?? $final;
-            if (!in_array($self, array_map(static fn ($h) => Url::normalize((string)$h['href']) ?? (string)$h['href'], $hl), true)) { $out[] = ['hreflang_no_self', 'This page is not in its own hreflang set']; }
+            $key = static fn (string $u): string => self::host($u) . '|' . rtrim((string)parse_url($u, PHP_URL_PATH), '/') . '|' . (string)parse_url($u, PHP_URL_QUERY);
+            if (!in_array($key($final), array_map(static fn ($h) => $key((string)$h['href']), $hl), true)) { $out[] = ['hreflang_no_self', 'This page is not in its own hreflang set']; }
             if (!in_array('x-default', array_map('strtolower', array_column($hl, 'lang')), true)) { $out[] = ['hreflang_no_x_default', 'No x-default entry']; }
         }
         return $out;

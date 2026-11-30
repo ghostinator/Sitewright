@@ -71,6 +71,13 @@ test('hreflang: bad code, no self, no x-default, none when absent', function () 
     $r = $pc('<p>x</p>');
     ok(!isset($r['hreflang_bad_code']) && !isset($r['hreflang_no_self']) && !isset($r['hreflang_no_x_default']));
 });
+test('hreflang_no_self ignores slash, scheme and www differences but still catches a real absence', function () use ($pc) {
+    $l = fn (string $lang, string $href) => '<link rel="alternate" hreflang="' . $lang . '" href="' . $href . '">';
+    foreach (['https://ex.com/p/', 'http://ex.com/p', 'https://www.ex.com/p/', 'HTTP://WWW.EX.COM/p'] as $v) {
+        ok(!isset($pc('<p>x</p>', $l('en', $v) . $l('x-default', 'https://ex.com/'), 'https://ex.com/p')['hreflang_no_self']), $v);
+    }
+    ok(isset($pc('<p>x</p>', $l('en', 'https://ex.com/other/') . $l('x-default', 'https://ex.com/'), 'https://ex.com/p')['hreflang_no_self']));
+});
 test('new analyser keys are present and the score is unchanged by them', function () {
     [, $h, $b] = html('<h1>a</h1><h3>b</h3><img src="/a.jpg">', '<link rel="canonical" href="/x">');
     $a = SeoAnalyzer::analyseHtml(['final_url' => 'https://ex.com/', 'status' => 200, 'headers' => array_change_key_case($h), 'body' => $b, 'bytes' => 99, 'elapsed_ms' => 10, 'redirects' => [], 'content_type' => 'text/html']);
