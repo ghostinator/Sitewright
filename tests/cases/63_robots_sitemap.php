@@ -42,3 +42,11 @@ test('SitemapReader follows an index, skips a 500 child, honours maxUrls, report
     $r = SitemapReader::read(SafeHttpClient::default(), 'https://e.com', [], microtime(true) + 10, 100);
     eq([], $r['urls']); ok($r['error'] !== null);
 });
+test('SitemapReader ignores image:loc inside a url and inside an index', function () {
+    $ns = 'xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"';
+    fakeWeb([
+        'https://e.com/sitemap.xml' => [200, [], "<sitemapindex $ns><sitemap><loc>https://e.com/a.xml</loc><image:image><image:loc>https://e.com/i0.jpg</image:loc></image:image></sitemap></sitemapindex>"],
+        'https://e.com/a.xml' => [200, [], "<urlset $ns><url><loc>https://e.com/1</loc><image:image><image:loc>https://e.com/i.jpg</image:loc></image:image></url></urlset>"],
+    ]);
+    eq(['https://e.com/1'], SitemapReader::read(SafeHttpClient::default(), 'https://e.com', [], microtime(true) + 10, 100)['urls']);
+});

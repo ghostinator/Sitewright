@@ -39,8 +39,8 @@ final class SitemapReader
         libxml_clear_errors();
         libxml_use_internal_errors($prev);
         if ($xml === false) { $error ??= 'A sitemap could not be parsed as XML'; return; }
-        $locs = [];
-        foreach ($xml->xpath('//*[local-name()="loc"]') ?: [] as $loc) { $locs[] = trim((string)$loc); }
+        $locs = [];   // direct entries only (urlset/url/loc), never image:loc
+        foreach ($xml->xpath('/*/*/*[local-name()="loc"]') ?: [] as $loc) { $locs[] = trim((string)$loc); }
         $files[] = $url;
         if ($xml->getName() === 'sitemapindex') {
             if (!$top) { return; }
