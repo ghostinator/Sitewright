@@ -112,9 +112,10 @@ test('seo tags for a photo: Open Graph, Twitter and one ImageObject with the exa
     $j = $ld($b); eq(count($j), 1); eq($j[0]['@type'], 'ImageObject'); eq($j[0]['contentUrl'], $photo['image']); eq($j[0]['url'], $photo['url']); eq($j[0]['name'], 'Fish "market"'); eq($j[0]['description'], 'Early morning & busy');
     ok(str_contains($b, 'content="Fish &quot;market&quot;"'), 'attribute values are escaped'); ok(!str_contains($b, '<b>'), 'tags in the description are stripped');
 });
-test('seo tags: a title that tries to close the script or a tag cannot; an empty description leaves description and og:description out; an album is a CollectionPage', function () use ($photo, $ld) {
+test('seo tags: a title that tries to close the script or a tag cannot; an empty description gets a plain sentence; an album is a CollectionPage', function () use ($photo, $ld) {
     $b = Tags::forPhoto(['title' => '</script><script>alert(1)</script>', 'description' => ''] + $photo);
-    eq(substr_count(strtolower($b), '</script>'), 1, 'only our own closing tag'); eq($ld($b)[0]['name'], '</script><script>alert(1)</script>'); ok(!str_contains($b, 'og:description') && !isset($ld($b)[0]['description']));
+    eq(substr_count(strtolower($b), '</script>'), 1, 'only our own closing tag'); eq($ld($b)[0]['name'], '</script><script>alert(1)</script>'); ok(str_contains($b, 'og:description'), 'an empty description gets a plain sentence, escaped');
+    $e = Tags::forAlbum(['url' => 'https://g.example/x', 'title' => 'Museums', 'description' => '', 'site_name' => 'Art']); ok(str_contains($e, 'content="Photos from the album Museums on Art."') && str_contains($e, 'twitter:description'), 'an album without a description gets one');
     $a = Tags::forAlbum(['url' => 'https://g.example/index.php?/category/2', 'title' => 'Mountains', 'description' => 'Peaks', 'image' => 'https://g.example/_data/i/x.jpg', 'image_w' => 0, 'image_h' => 0, 'site_name' => 'Gallery']);
     eq($ld($a)[0]['@type'], 'CollectionPage'); eq($ld($a)[0]['name'], 'Mountains'); ok(!str_contains($a, 'og:image:width'), 'unknown size: no size tags');
 });

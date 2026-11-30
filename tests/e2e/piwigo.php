@@ -76,7 +76,7 @@ $check('the same signature twice: first 200, second refused (replay)', $first ==
 $check('no signature at all is 401', (int)$page('/plugins/sitewright/api.php?route=' . rawurlencode('/sitewright/v1/status'))['status'] === 401);
 
 PiwigoPlugin::pair($id, $SECRET); PiwigoPlugin::handleJob(['site_id' => $id]); $s = PiwigoPlugin::status($id);
-$check('Sitewright pairs and reads the plugin: version 1.0.0, all consents off, no inventory', $s['last_status'] === 'ok' && $s['version'] === '1.0.0' && $s['features'] === ['read' => false, 'sitemap' => false, 'seo_tags' => false] && $s['inventory'] === null && $s['sitemap_url'] === null, json_encode($s));
+$check('Sitewright pairs and reads the plugin: version 1.0.1, all consents off, no inventory', $s['last_status'] === 'ok' && $s['version'] === '1.0.1' && $s['features'] === ['read' => false, 'sitemap' => false, 'seo_tags' => false] && $s['inventory'] === null && $s['sitemap_url'] === null, json_encode($s));
 
 // ---- read -----------------------------------------------------------------------------------------------------------------------
 $consents(['read']);
@@ -105,6 +105,7 @@ $check('the JSON-LD is valid with the photo name, a clean description and an abs
 $check('Piwigo\'s own description and canonical are still printed once each, not by us', $count('name="description"', $p) === $count('name="description"', $baseline) && $count('rel="canonical"', $p) === $count('rel="canonical"', $baseline), '');
 $al = (string)$page('/index.php?/category/' . $OPEN)['body'];
 $check('album page: one og:title "Open" and one CollectionPage', $count('property="og:title"', $al) === 1 && str_contains($al, 'content="Open"') && $count('"@type":"CollectionPage"', $al) === 1, substr($al, 0, 200));
+$check('album page: has og:description (a sentence), og:image of a PUBLIC photo only (the first photo, not the level-1 one), twitter:image', str_contains($al, 'property="og:description"') && str_contains($al, 'content="Photos from the album Open') && $count('property="og:image"', $al) === 1 && $count('name="twitter:image"', $al) === 1 && !str_contains($al, "$P2-") && !str_contains($al, "$P3-"), substr($al, 0, 300));
 $check('the home page gets none', !str_contains((string)$page('/index.php')['body'], 'og:title'));
 $check('a logged-in administrator viewing the level-1 photo and the private-album photo gets no tags (never advertised)', !str_contains((string)$page($photoUrl($P2), true)['body'], 'og:title') && !str_contains((string)$page($photoUrl($P3), true)['body'], 'og:title'));
 $check('an admin page is never touched', !str_contains((string)$page('/admin.php', true)['body'], 'og:title'));

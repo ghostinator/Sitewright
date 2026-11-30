@@ -1,7 +1,7 @@
 <?php
 /*
 Plugin Name: Sitewright
-Version: 1.0.0
+Version: 1.0.1
 Description: Needs PHP 8.0 or newer. Lets Sitewright (your SEO and site monitoring tool) read this gallery's 404s and counts, publish an image sitemap and add Open Graph and structured data to photo and album pages. Everything is off until you turn it on in the plugin settings.
 Plugin URI: https://github.com/ghostinator/Sitewright
 Author: Sitewright
@@ -11,7 +11,7 @@ defined('PHPWG_ROOT_PATH') or die('Hacking attempt!');
 // Piwigo 16 runs on PHP 7.4, this plugin needs 8.0: on an older PHP it does nothing at all (no hooks, api.php and sitemap.php answer 404) rather than breaking every page
 if (PHP_VERSION_ID < 80000) { return; }
 
-define('SITEWRIGHT_PIWIGO_VERSION', '1.0.0');
+define('SITEWRIGHT_PIWIGO_VERSION', '1.0.1');
 define('SITEWRIGHT_PIWIGO_DIR', dirname(__FILE__) . '/');
 foreach (array('Signature', 'Consents', 'NotFoundLog', 'Api', 'Visibility', 'Sitemap', 'Tags') as $c) { require_once SITEWRIGHT_PIWIGO_DIR . 'include/' . $c . '.php'; }
 
@@ -80,9 +80,14 @@ function sitewright_tags_prepare()
         } elseif (!empty($page['category']['id']) && isset($page['section']) && $page['section'] === 'categories') {
             $r = query2array('SELECT c.* FROM `' . $p . 'categories` c WHERE c.id = ' . (int)$page['category']['id'] . ' AND ' . \SitewrightPiwigo\Visibility::publicAlbumCondition($p, 'c'));
             if (!$r) { return; }
-            $c = $r[0];
+            $c = $r[0]; $img = ''; $w = 0; $h = 0;
+            try {   // the album's picture: its chosen one if it is public, else the newest public photo in it or below it (never a private one)
+                $pic = query2array('SELECT i.* FROM `' . $p . 'images` i JOIN `' . $p . 'image_category` ic ON ic.image_id = i.id JOIN `' . $p . 'categories` c2 ON c2.id = ic.category_id WHERE FIND_IN_SET(' . (int)$c['id'] . ', c2.uppercats) > 0 AND '
+                    . \SitewrightPiwigo\Visibility::publicPhotoCondition($p) . ' ORDER BY (i.id = ' . (int)$c['representative_picture_id'] . ') DESC, i.date_available DESC, i.id DESC LIMIT 1');
+                if ($pic) { $d = new DerivativeImage(IMG_MEDIUM, new SrcImage($pic[0])); $img = sitewright_abs_url($d->get_url()); $s = $d->get_size(); $w = (int)$s[0]; $h = (int)$s[1]; }
+            } catch (\Throwable $e) { $img = ''; }
             $GLOBALS['sitewright_block'] = \SitewrightPiwigo\Tags::forAlbum(array('url' => sitewright_abs_url(make_index_url(array('category' => array('id' => $c['id'], 'name' => $c['name'], 'permalink' => $c['permalink'])))),
-                'title' => (string)$c['name'], 'description' => (string)$c['comment'], 'site_name' => $site));
+                'title' => (string)$c['name'], 'description' => (string)$c['comment'], 'image' => $img, 'image_w' => $w, 'image_h' => $h, 'site_name' => $site));
         }
     } catch (\Throwable $e) {
         $GLOBALS['sitewright_block'] = ''; error_log('sitewright plugin: ' . $e->getMessage());

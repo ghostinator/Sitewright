@@ -21,6 +21,7 @@ final class Tags
     {
         $title = trim(html_entity_decode((string)$p['title'], ENT_QUOTES, 'UTF-8'));   // a photo's name is plain text in Piwigo; it is escaped where it is printed
         $desc = trim(html_entity_decode(strip_tags((string)($p['description'] ?? '')), ENT_QUOTES, 'UTF-8'));
+        if ($desc === '') { $desc = $type === 'CollectionPage' ? 'Photos from the album ' . $title . (trim((string)($p['site_name'] ?? '')) !== '' ? ' on ' . trim((string)$p['site_name']) : '') . '.' : $title . (trim((string)($p['site_name'] ?? '')) !== '' ? ' - ' . trim((string)$p['site_name']) : ''); }   // sharing previews want a description; an album or photo without one gets a plain sentence
         $img = (string)($p['image'] ?? ''); $url = (string)$p['url']; $site = (string)($p['site_name'] ?? '');
         $m = static fn (string $attr, string $k, string $v): string => '<meta ' . $attr . '="' . $k . '" content="' . self::attr($v) . '">';
         $og = [];
