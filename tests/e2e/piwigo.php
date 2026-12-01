@@ -58,7 +58,7 @@ if ($phase === 'fault') {
 $guest = (string)$page('/admin.php?page=plugin-sitewright')['body'];
 $check('a guest cannot see the plugin settings page', !str_contains($guest, 'Generate secret') && !str_contains($guest, 'Sitewright</h2>'));
 [$ab, $t] = $admin();
-$check('the administrator sees the settings page with every consent unticked', str_contains($ab, 'Generate secret') && substr_count($ab, 'type="checkbox"') === 6 && !str_contains($ab, ' checked'), substr($ab, 0, 200));
+$check('the administrator sees the settings page with every consent unticked', str_contains($ab, 'Generate secret') && substr_count($ab, 'type="checkbox"') === 7 && !str_contains($ab, ' checked'), substr($ab, 0, 200));
 $req('POST', '/admin.php?page=plugin-sitewright', true, ['pwg_token' => $t, 'generate' => '1']);
 [$ab] = $admin(); preg_match('/<code[^>]*>([a-f0-9]{64})<\/code>/', $ab, $m); $SECRET = $m[1] ?? '';
 $check('Generate secret makes a 64-character secret', strlen($SECRET) === 64);
@@ -76,7 +76,7 @@ $check('the same signature twice: first 200, second refused (replay)', $first ==
 $check('no signature at all is 401', (int)$page('/plugins/sitewright/api.php?route=' . rawurlencode('/sitewright/v1/status'))['status'] === 401);
 
 PiwigoPlugin::pair($id, $SECRET); PiwigoPlugin::handleJob(['site_id' => $id]); $s = PiwigoPlugin::status($id);
-$check('Sitewright pairs and reads the plugin: version 1.3.0, all consents off, no inventory', $s['last_status'] === 'ok' && $s['version'] === '1.3.0' && $s['features'] === ['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false] && $s['inventory'] === null && $s['sitemap_url'] === null, json_encode($s));
+$check('Sitewright pairs and reads the plugin: version 1.4.0, all consents off, no inventory', $s['last_status'] === 'ok' && $s['version'] === '1.4.0' && $s['features'] === ['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false, 'robots' => false] && $s['inventory'] === null && $s['sitemap_url'] === null, json_encode($s));
 
 // ---- read -----------------------------------------------------------------------------------------------------------------------
 $consents(['read']);
@@ -165,6 +165,19 @@ $check('a path rule with a wildcard works, the page itself is still shown (200)'
 $check('the web service and the admin are never touched', $h('/ws.php?format=json&method=pwg.getVersion&lang=x') === '' && $h('/admin.php?lang=x') === '');
 $consents($all);
 $check('noindex switched off: no header any more', $h('/index.php?/categories&lang=sl_SI') === '');
+
+// ---- robots.txt -----------------------------------------------------------------------------------------------------------------
+$consents($all);
+try { PiwigoPlugin::post($id, '/robots', ['text' => "User-agent: *\nDisallow: /nope/\n"], 'robots'); $refused = false; } catch (JobFailedException $e) { $refused = str_contains($e->getMessage(), '"robots"'); }
+$check('robots off: the plugin refuses to write robots.txt and no file appears', $refused && (int)$page('/robots.txt')['status'] === 404);
+$consents(array_merge($all, ['robots']));
+$st = PiwigoPlugin::call($id, 'GET', '/robots', null, 'robots'); $check('robots on: the plugin reports the gallery is at the top of the website and writable', ($st['at_root'] ?? null) === true && ($st['writable'] ?? null) === true && ($st['managed'] ?? null) === false, json_encode($st));
+$text = "# robots.txt, managed with Sitewright\nUser-agent: *\nDisallow: /admin.php\n\nSitemap: https://g.example/s.xml\n";
+PiwigoPlugin::post($id, '/robots', ['text' => $text], 'robots'); $got = $page('/robots.txt');
+$check('the file is served at /robots.txt exactly as sent, and the plugin says it is managed', (int)$got['status'] === 200 && trim((string)$got['body']) === trim($text) && (PiwigoPlugin::call($id, 'GET', '/robots', null, 'robots')['managed'] ?? null) === true, substr((string)$got['body'], 0, 120));
+PiwigoPlugin::post($id, '/robots', ['text' => null], 'robots');
+$check('removing it takes the file away again (there was none before)', (int)$page('/robots.txt')['status'] === 404);
+$consents($all);
 
 // ---- another plugin that already prints Open Graph and an ImageObject ------------------------------------------------------------
 foreach (['install', 'activate'] as $act) { $r = $ws('pwg.plugins.performAction', ['action' => $act, 'plugin' => 'fakeog']); }

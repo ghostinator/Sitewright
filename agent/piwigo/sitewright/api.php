@@ -18,6 +18,13 @@ if (!defined('SITEWRIGHT_PIWIGO_VERSION')) { http_response_code(404); echo '{"co
     };
     $deps = array(
         'secret' => $secret, 'consents' => sitewright_consents(), 'seen' => $seen, 'host' => (string)parse_url(get_absolute_root_url(), PHP_URL_HOST),
+        'robots' => function ($text) {
+            $dir = PHPWG_ROOT_PATH; $doc = isset($_SERVER['DOCUMENT_ROOT']) ? (string)$_SERVER['DOCUMENT_ROOT'] : '';
+            return $text === null ? \SitewrightPiwigo\RobotsFile::reset($dir, $doc) : \SitewrightPiwigo\RobotsFile::write($dir, $doc, $text);
+        },
+        'robotsState' => function () {
+            return \SitewrightPiwigo\RobotsFile::state(PHPWG_ROOT_PATH, isset($_SERVER['DOCUMENT_ROOT']) ? (string)$_SERVER['DOCUMENT_ROOT'] : '');
+        },
         'storeNoindex' => function ($rules) use ($p) {
             $e = 'pwg_db_real_escape_string';
             pwg_query('CREATE TABLE IF NOT EXISTS `' . $p . 'sitewright_noindex` (`id` INT UNSIGNED NOT NULL AUTO_INCREMENT, `pattern` VARCHAR(300) NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');   // a plugin copied over an older version never ran install

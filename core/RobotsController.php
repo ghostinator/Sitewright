@@ -37,4 +37,12 @@ final class RobotsController
         catch (JobFailedException $e) { Response::error($e->getMessage(), $e->httpStatus >= 400 && $e->httpStatus < 600 ? $e->httpStatus : 502); }
         Response::success($r['message'], RobotsManager::view($id));
     }
+
+    public function revert(array $params): never
+    {
+        $id = $this->site($params);
+        try { $r = RobotsManager::revert($id, Auth::user() ?? []); }
+        catch (JobFailedException $e) { Response::error($e->getMessage(), $e->httpStatus >= 400 && $e->httpStatus < 600 ? $e->httpStatus : 502); }
+        Response::success($r['message'], RobotsManager::view($id));
+    }
 }

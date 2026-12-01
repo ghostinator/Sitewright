@@ -16,10 +16,11 @@ final class PiwigoPlugin
     public const REDIRECTS_MIN_VERSION = '1.1.0';
     public const WRITE_MIN_VERSION = '1.2.0';
     public const NOINDEX_MIN_VERSION = '1.3.0';
+    public const ROBOTS_MIN_VERSION = '1.4.0';
     /** A rule source in Piwigo's own form (a script, then the page in the query: /index.php?/category/old). Only this form may carry a query. */
     public const QUERY_RULE = '~^/[^?#\s]*\?/[^?#\s]*$~';
     public const ROUTE = '/sitewright/v1';
-    private const FEATURES = ['read', 'sitemap', 'seo_tags', 'redirects', 'media_write', 'noindex'];
+    private const FEATURES = ['read', 'sitemap', 'seo_tags', 'redirects', 'media_write', 'noindex', 'robots'];
     private const COUNTS = ['albums', 'photos', 'photos_public', 'photos_private', 'photos_without_comment'];
 
     /** @throws ResponseException */
@@ -54,8 +55,14 @@ final class PiwigoPlugin
         return $st['paired'] && ($st['features']['media_write'] ?? false) === true && version_compare((string)($st['version'] ?: '0'), self::WRITE_MIN_VERSION, '>=');
     }
 
-    /** One signed POST to a plugin route that writes (photos, photos/undo). @return array<string,mixed> the plugin's answer @throws JobFailedException @throws JobRetryException */
-    public static function post(int $siteId, string $route, array $body): array
+    /** One signed POST to a plugin route that writes (photos, photos/undo, robots). @return array<string,mixed> the plugin's answer @throws JobFailedException @throws JobRetryException */
+    public static function post(int $siteId, string $route, array $body, string $consent = 'media_write'): array
+    {
+        return self::call($siteId, 'POST', $route, $body, $consent);
+    }
+
+    /** One signed call to any plugin route (a GET of /robots, say). @param string $consent the switch named in the message when the administrator has it off @return array<string,mixed> @throws JobFailedException @throws JobRetryException */
+    public static function call(int $siteId, string $method, string $route, ?array $body, string $consent): array
     {
         $db = Database::getInstance();
         $site = $db->fetchOne('SELECT id, name, base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]);
@@ -63,8 +70,9 @@ final class PiwigoPlugin
         if (!$site || !$row) { throw new JobFailedException('This site has no Sitewright plugin for Piwigo paired', 404); }
         try { $secret = Crypto::decrypt((string)$row['secret_enc'], 'piwigo_plugin:' . $siteId); }
         catch (ConfigException) { throw new JobFailedException('The stored plugin secret cannot be read (app_key changed?): pair the plugin again.', 409); }
-        $r = self::request($site, $secret, $route, [], 'POST', $body);
-        if ($r['status'] === 403 && ($r['data']['code'] ?? '') === 'sitewright_consent') { throw new JobFailedException('The gallery administrator has not turned on "media_write" in the Sitewright plugin settings.', 403); }
+        $r = self::request($site, $secret, $route, [], $method, $body);
+        if ($r['status'] === 403 && ($r['data']['code'] ?? '') === 'sitewright_consent') { throw new JobFailedException('The gallery administrator has not turned on "' . $consent . '" in the Sitewright plugin settings.', 403); }
+        if ($r['status'] === 409 && is_string($r['data']['message'] ?? null)) { throw new JobFailedException(self::clean($r['data']['message'], 300), 409); }
         if ($r['status'] !== 200) { self::fail($r['status'], $site); }
         return $r['data'];
     }

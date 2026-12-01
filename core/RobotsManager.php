@@ -11,6 +11,7 @@ final class RobotsManager
 {
     /** Crawlers that collect text to train or feed AI products. */
     public const AI_AGENTS = ['GPTBot', 'ChatGPT-User', 'OAI-SearchBot', 'ClaudeBot', 'anthropic-ai', 'Claude-Web', 'Google-Extended', 'CCBot', 'PerplexityBot', 'Bytespider', 'Amazonbot', 'Applebot-Extended', 'Meta-ExternalAgent', 'cohere-ai', 'Diffbot', 'ImagesiftBot'];
+    public const WP_MIN_VERSION = '1.6.0';
     private const START = '# >>> Sitewright (managed block)';
     private const END = '# <<< Sitewright';
 
@@ -146,8 +147,9 @@ final class RobotsManager
         $sm = self::sitemapsFor($siteId, $platform, $o); $gen = self::build($o, $platform, $sm); $live = self::stored($siteId);
         $final = $o['mode'] === 'block' ? self::merge((string)$live['text'], $gen) : $gen;
         $inSync = $live['text'] !== null && self::normalize($live['text']) === self::normalize($final);
+        [$can, $hint] = self::targets($siteId, $platform, $forum); $db = Database::getInstance(); $ap = $db->fetchOne('SELECT applied_method, applied_at FROM `' . $db->t('site_robots') . '` WHERE site_id = :s', ['s' => $siteId]);
         return ['platform' => $platform, 'options' => $o, 'ai_agents' => self::AI_AGENTS, 'platform_defaults' => self::platformRules($platform), 'sitemaps' => $sm, 'generated' => $gen, 'result' => $final, 'live' => $live['text'], 'live_status' => $live['status'], 'live_at' => $live['at'], 'in_sync' => $inSync,
-            'can_apply' => $forum ? ['discourse'] : [], 'blocks_everything' => DiscourseSeo::blocksEverything($final)];
+            'can_apply' => $can, 'apply_hint' => $hint, 'applied' => ($ap['applied_method'] ?? null) !== null ? ['method' => $ap['applied_method'], 'at' => $ap['applied_at']] : null, 'blocks_everything' => DiscourseSeo::blocksEverything($final)];
     }
 
     private static function hasSaved(int $siteId): bool
@@ -156,13 +158,72 @@ final class RobotsManager
         return $db->fetchOne('SELECT 1 x FROM `' . $db->t('site_robots') . '` WHERE site_id = :s AND options IS NOT NULL', ['s' => $siteId]) !== null;
     }
 
-    /** Sends the result to the site where Sitewright can (a Discourse forum). @return array{message:string} @throws JobFailedException */
+    /** Where Sitewright can put the file for this site, and when a plugin is there but not ready, the sentence that says what to do. @return array{0:list<string>,1:string} */
+    private static function targets(int $siteId, string $platform, bool $forum): array
+    {
+        if ($forum) { return [['discourse'], '']; }
+        if ($platform === 'piwigo' && PiwigoPlugin::paired($siteId)) {
+            $st = PiwigoPlugin::status($siteId);
+            if (version_compare((string)($st['version'] ?: '0'), PiwigoPlugin::ROBOTS_MIN_VERSION, '<')) { return [[], 'Update the Sitewright plugin in Piwigo to version ' . PiwigoPlugin::ROBOTS_MIN_VERSION . ' or newer to let Sitewright write robots.txt.']; }
+            return ($st['features']['robots'] ?? false) === true ? [['piwigo'], ''] : [[], 'In Piwigo, open the Sitewright plugin settings and tick "robots", then wait for the next sync (or press Sync).'];
+        }
+        if ($platform === 'wordpress') {
+            $c = Remedies::contextFor($siteId, 'admin'); if (!$c['connected']) { return [[], '']; }
+            if (version_compare((string)($c['plugin_version'] ?: '0'), self::WP_MIN_VERSION, '<')) { return [[], 'Update the Sitewright plugin on this site to version ' . self::WP_MIN_VERSION . ' or newer to let Sitewright write robots.txt.']; }
+            return ($c['features']['robots'] ?? false) === true ? [['wordpress'], ''] : [[], 'In WordPress, open Settings, Sitewright and tick "Control robots.txt", then wait for the next sync (or press Sync).'];
+        }
+        return [[], ''];
+    }
+
+    /** One signed call to the site's plugin /robots route; its refusals become sentences the user can act on. @return array<string,mixed> @throws JobFailedException */
+    private static function pluginCall(int $siteId, string $method, string $verb, ?array $body): array
+    {
+        try {
+            if ($method === 'piwigo') { return PiwigoPlugin::call($siteId, $verb, '/robots', $body, 'robots'); }
+            $db = Database::getInstance(); $site = $db->fetchOne('SELECT id, base_url, secret_enc FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]);
+            if (!$site || (string)$site['secret_enc'] === '') { throw new JobFailedException('This site is not connected through the Sitewright plugin.', 409); }
+            try { $secret = Crypto::decrypt((string)$site['secret_enc'], 'site:' . $siteId); } catch (ConfigException) { throw new JobFailedException('The stored plugin secret cannot be read: connect the plugin again.', 409); }
+            return SiteSync::call($site, $secret, $verb, '/sitewright/v1/robots', $body);
+        } catch (JobFailedException $e) {
+            if ($e->httpStatus === 403) { throw new JobFailedException('The site owner has not ticked "' . ($method === 'piwigo' ? 'robots' : 'Control robots.txt') . '" in the Sitewright plugin settings.', 409); }
+            if ($e->getMessage() === SiteSync::NOT_FOUND) { throw new JobFailedException('Update the Sitewright plugin on this site to version ' . ($method === 'piwigo' ? PiwigoPlugin::ROBOTS_MIN_VERSION : self::WP_MIN_VERSION) . ' or newer.', 409); }
+            throw $e;
+        } catch (JobRetryException $e) { throw new JobFailedException('Could not reach the site: ' . $e->getMessage(), 502); }
+    }
+
+    private static function remember(int $siteId, ?string $method): void
+    {
+        $db = Database::getInstance();
+        $db->query('INSERT INTO `' . $db->t('site_robots') . '` (site_id, applied_method, applied_at) VALUES (:s, :m, :a) ON DUPLICATE KEY UPDATE applied_method = VALUES(applied_method), applied_at = VALUES(applied_at)', ['s' => $siteId, 'm' => $method, 'a' => $method === null ? null : gmdate('Y-m-d H:i:s')]);
+    }
+
+    /** Sends the result to the site: a Discourse forum through its admin API, a WordPress or Piwigo site through its Sitewright plugin. @return array{message:string} @throws JobFailedException */
     public static function apply(int $siteId, string $method, bool $confirm, array $user): array
     {
-        if ($method !== 'discourse' || !Discourse::status($siteId)['connected']) { throw new JobFailedException('This site cannot be changed from here yet: copy or download the text and put it in the site\'s root as robots.txt.', 409); }
+        if (in_array($method, ['wordpress', 'piwigo'], true)) {
+            $v = self::view($siteId);
+            if (!in_array($method, $v['can_apply'], true)) { throw new JobFailedException($v['apply_hint'] !== '' ? $v['apply_hint'] : 'This site cannot be changed from here: copy or download the text and put it in the site\'s root as robots.txt.', 409); }
+            if ($v['blocks_everything'] && !$confirm) { throw new JobFailedException('This text keeps every search engine out of the whole site.', 409); }
+            $now = self::pluginCall($siteId, $method, 'GET', null);
+            if ($method === 'wordpress' && ($now['physical_file'] ?? false) === true) { throw new JobFailedException('A real robots.txt file sits in this site\'s folder, and the web server shows that file instead of WordPress\'s. Delete or rename it (it is not touched from here), then apply again.', 409); }
+            self::pluginCall($siteId, $method, 'POST', ['text' => $v['result']]); self::remember($siteId, $method); self::readLive($siteId);
+            Audit::log('robots_apply', isset($user['id']) ? (int)$user['id'] : null, (string)($user['username'] ?? ''), 'site #' . $siteId . ', ' . $method);
+            return ['message' => 'robots.txt is now set on the site. You can take it away again with "Remove Sitewright\'s robots.txt".'];
+        }
+        if ($method !== 'discourse' || !Discourse::status($siteId)['connected']) { throw new JobFailedException('This site cannot be changed from here: copy or download the text and put it in the site\'s root as robots.txt.', 409); }
         $v = self::view($siteId); $o = $v['options'];
         $text = $o['mode'] === 'block' ? self::merge(DiscourseSeo::robots($siteId)['text'], $v['generated']) : $v['generated'];   // the forum's own text is the base, not the public file (a CDN may add to that one)
         $r = DiscourseSeo::saveRobots($siteId, $text, $confirm, $user); self::readLive($siteId);
         return $r;
+    }
+
+    /** Takes back what apply() put on a WordPress or Piwigo site: the site's own robots.txt returns (a file that was there before is put back). @return array{message:string} @throws JobFailedException */
+    public static function revert(int $siteId, array $user): array
+    {
+        $db = Database::getInstance(); $row = $db->fetchOne('SELECT applied_method FROM `' . $db->t('site_robots') . '` WHERE site_id = :s', ['s' => $siteId]);
+        $m = (string)($row['applied_method'] ?? ''); if (!in_array($m, ['wordpress', 'piwigo'], true)) { throw new JobFailedException('Sitewright has not put a robots.txt on this site.', 409); }
+        self::pluginCall($siteId, $m, 'POST', ['text' => null]); self::remember($siteId, null); self::readLive($siteId);
+        Audit::log('robots_revert', isset($user['id']) ? (int)$user['id'] : null, (string)($user['username'] ?? ''), 'site #' . $siteId . ', ' . $m);
+        return ['message' => 'Sitewright\'s robots.txt is removed; the site\'s own file is back.'];
     }
 }

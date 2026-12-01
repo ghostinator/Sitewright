@@ -1,6 +1,6 @@
 <?php
 use Sitewright\Core\SiteSync;
-use SitewrightPiwigo\{Api, Consents, NotFoundLog, Noindex, PhotoWrite, Redirects, Signature, Sitemap, Tags, Visibility};
+use SitewrightPiwigo\{Api, Consents, NotFoundLog, Noindex, PhotoWrite, Redirects, RobotsFile, Signature, Sitemap, Tags, Visibility};
 
 // The Piwigo plugin's own classes (agent/piwigo/sitewright/include) are plain PHP with no Piwigo calls, so they run here; the parts that need a real Piwigo run in tests/docker/piwigo-e2e.sh.
 foreach (glob(__DIR__ . '/../../agent/piwigo/sitewright/include/*.php') ?: [] as $f) { require_once $f; }
@@ -35,19 +35,19 @@ test('plugin signature: the same signature twice is a replay; two different nonc
     eq(null, Signature::verify($SECRET, 'GET', '/r', $sig('GET', '/r', '', null, 'bbbbbbbbbbbbbbbb'), '', $now, $seen));
 });
 test('plugin consents: all four are off unless stored as a real boolean true; unknown keys are dropped; require() answers a 403 body for an off consent', function () {
-    eq(['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false], Consents::normalize(null));
-    eq(['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false], Consents::normalize('{bad json'));
-    eq(['read' => false, 'sitemap' => true, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false], Consents::normalize(['read' => 1, 'sitemap' => true, 'x' => true]));
-    eq(['read' => true, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false], Consents::normalize('{"read":true}'));
-    eq(null, Consents::require(['read' => true, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false], 'read'));
-    $e = Consents::require(['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false], 'sitemap');
+    eq(['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false, 'robots' => false], Consents::normalize(null));
+    eq(['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false, 'robots' => false], Consents::normalize('{bad json'));
+    eq(['read' => false, 'sitemap' => true, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false, 'robots' => false], Consents::normalize(['read' => 1, 'sitemap' => true, 'x' => true]));
+    eq(['read' => true, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false, 'robots' => false], Consents::normalize('{"read":true}'));
+    eq(null, Consents::require(['read' => true, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false, 'robots' => false], 'read'));
+    $e = Consents::require(['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false, 'robots' => false], 'sitemap');
     eq('sitewright_consent', $e['code']); ok(str_contains($e['message'], 'sitemap'));
 });
 
 test('plugin consents from the settings form: only boxes that are ticked turn on; nothing posted means all off', function () {
-    eq(['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false], Consents::fromPost([]));
-    eq(['read' => true, 'sitemap' => false, 'seo_tags' => true, 'redirects' => false, 'media_write' => false, 'noindex' => false], Consents::fromPost(['consent' => ['read' => '1', 'seo_tags' => 'on', 'bogus' => '1']]));
-    eq(['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false], Consents::fromPost(['consent' => 'read']));
+    eq(['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false, 'robots' => false], Consents::fromPost([]));
+    eq(['read' => true, 'sitemap' => false, 'seo_tags' => true, 'redirects' => false, 'media_write' => false, 'noindex' => false, 'robots' => false], Consents::fromPost(['consent' => ['read' => '1', 'seo_tags' => 'on', 'bogus' => '1']]));
+    eq(['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false, 'robots' => false], Consents::fromPost(['consent' => 'read']));
 });
 test('plugin 404 log: only a 404 on a public page is logged; the plugin, the web service and the admin are not; a long query is cut, never refused', function () {
     ok(NotFoundLog::shouldLog(404, '/picture.php?/12/category/3')); ok(NotFoundLog::shouldLog(404, '/gallery/index.php?/category/9999'));
@@ -60,13 +60,13 @@ $apiReq = function (string $route, string $method = 'GET', ?string $header = nul
     return ['method' => $method, 'route' => $route, 'signature' => $h, 'body' => $body, 'now' => $now, 'query' => []];
 };
 $apiDeps = function (array $consents = []) {
-    return ['secret' => str_repeat('ab', 32), 'consents' => Consents::normalize($consents), 'seen' => fn (string $k): bool => false, 'host' => 'g.example', 'storeRedirects' => function (array $r) { $GLOBALS['__stored'] = $r; }, 'storeNoindex' => function (array $r) { $GLOBALS['__noindex'] = $r; }, 'writePhotos' => function (array $items, string $b) { $GLOBALS['__wrote'] = [$items, $b]; return array_map(fn ($i) => ['id' => $i['id'], 'set' => ['title'], 'error' => null], $items); }, 'undoPhotos' => function (string $b, array $ids) { $GLOBALS['__undid'] = [$b, $ids]; return []; }, 'version' => '1.0.0', 'piwigo_version' => '16.5.0', 'sitemap_url' => 'https://g.example/plugins/sitewright/sitemap.php',
+    return ['secret' => str_repeat('ab', 32), 'consents' => Consents::normalize($consents), 'seen' => fn (string $k): bool => false, 'host' => 'g.example', 'storeRedirects' => function (array $r) { $GLOBALS['__stored'] = $r; }, 'storeNoindex' => function (array $r) { $GLOBALS['__noindex'] = $r; }, 'robots' => function (?string $t) { $GLOBALS['__robots'] = $t; return $GLOBALS['__robots_ok'] ?? ['ok' => true, 'error' => null]; }, 'robotsState' => fn (): array => ['managed' => false, 'text' => null, 'exists' => false, 'at_root' => true, 'writable' => true, 'backup' => false], 'writePhotos' => function (array $items, string $b) { $GLOBALS['__wrote'] = [$items, $b]; return array_map(fn ($i) => ['id' => $i['id'], 'set' => ['title'], 'error' => null], $items); }, 'undoPhotos' => function (string $b, array $ids) { $GLOBALS['__undid'] = [$b, $ids]; return []; }, 'version' => '1.0.0', 'piwigo_version' => '16.5.0', 'sitemap_url' => 'https://g.example/plugins/sitewright/sitemap.php',
         'notFounds' => fn (int $since, int $limit): array => ['items' => [['seq' => 7, 'uri' => '/x', 'referer' => '', 'hits' => 2, 'last_seen' => '2026-11-30 10:00:00']], 'max_seq' => 7],
         'inventory' => fn (): array => ['albums' => 2, 'photos' => 10, 'photos_public' => 8, 'photos_private' => 2, 'photos_without_comment' => 4]];
 };
 test('plugin api: a bad signature is 401 with only "Bad signature"; status needs no consent and shows consents and (only when sitemap is on) the sitemap address; other methods are 405', function () use ($apiReq, $apiDeps) {
     $r = Api::handle($apiReq('/sitewright/v1/status', 'GET', 'nonsense'), $apiDeps()); eq([$r['status'], $r['body']['message']], [401, 'Bad signature']); ok(!isset($r['body']['plugin_version']));
-    $r = Api::handle($apiReq('/sitewright/v1/status'), $apiDeps()); eq($r['status'], 200); eq($r['body']['features'], ['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false]); eq([$r['body']['plugin_version'], $r['body']['sitemap_url']], ['1.0.0', null]);
+    $r = Api::handle($apiReq('/sitewright/v1/status'), $apiDeps()); eq($r['status'], 200); eq($r['body']['features'], ['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false, 'robots' => false]); eq([$r['body']['plugin_version'], $r['body']['sitemap_url']], ['1.0.0', null]);
     $r = Api::handle($apiReq('/sitewright/v1/status'), $apiDeps(['sitemap' => true])); eq($r['body']['sitemap_url'], 'https://g.example/plugins/sitewright/sitemap.php');
     $r = Api::handle($apiReq('/sitewright/v1/status', 'POST', null, '{}'), $apiDeps()); eq($r['status'], 405);
     $r = Api::handle($apiReq('/sitewright/v1/nothing'), $apiDeps()); eq($r['status'], 404);
@@ -182,4 +182,27 @@ test('plugin api: noindex needs the noindex consent (403), POST only (405), a li
     $r = Api::handle($apiReq('/sitewright/v1/noindex', 'GET'), $apiDeps(['noindex' => true])); eq($r['status'], 405);
     $r = Api::handle($apiReq('/sitewright/v1/noindex', 'POST', null, '{"rules":"x"}'), $apiDeps(['noindex' => true])); eq($r['status'], 400);
     $GLOBALS['__noindex'] = null; $r = Api::handle($apiReq('/sitewright/v1/noindex', 'POST', null, $body), $apiDeps(['noindex' => true])); eq([$r['status'], $r['body']['accepted'], $r['body']['received']], [200, 2, 3]); eq($GLOBALS['__noindex'], ['*lang=*', '/tags']);
+});
+
+test('plugin api: robots needs the robots consent (403); GET reads the state; POST sets text (cleaned, LF) or null to remove; a bad body is 400; a write the folder refuses is 409 with the reason', function () use ($apiReq, $apiDeps) {
+    $b = json_encode(['text' => "User-agent: *\r\nDisallow: /a/"]);
+    $r = Api::handle($apiReq('/sitewright/v1/robots', 'POST', null, $b), $apiDeps()); eq([$r['status'], $r['body']['code']], [403, 'sitewright_consent']);
+    $r = Api::handle($apiReq('/sitewright/v1/robots', 'GET'), $apiDeps(['robots' => true])); eq([$r['status'], $r['body']['at_root']], [200, true]);
+    $GLOBALS['__robots'] = 'unset'; $r = Api::handle($apiReq('/sitewright/v1/robots', 'POST', null, $b), $apiDeps(['robots' => true])); eq($r['status'], 200); eq($GLOBALS['__robots'], "User-agent: *\nDisallow: /a/\n");
+    $r = Api::handle($apiReq('/sitewright/v1/robots', 'POST', null, '{"text":null}'), $apiDeps(['robots' => true])); eq([$r['status'], $GLOBALS['__robots']], [200, null]);
+    foreach (['{}', '{"text":5}', '{"text":"  "}', '{"text":"' . str_repeat('a', 100001) . '"}'] as $bad) { eq(Api::handle($apiReq('/sitewright/v1/robots', 'POST', null, $bad), $apiDeps(['robots' => true]))['status'], 400, $bad); }
+    $GLOBALS['__robots_ok'] = ['ok' => false, 'error' => 'not writable']; $r = Api::handle($apiReq('/sitewright/v1/robots', 'POST', null, $b), $apiDeps(['robots' => true])); eq([$r['status'], $r['body']['message']], [409, 'not writable']); unset($GLOBALS['__robots_ok']);
+});
+test('robots file: written only at the web root, atomically; a file somebody else wrote is copied aside once and comes back on reset; our own file is simply removed; a foreign file is never deleted', function () {
+    $root = sys_get_temp_dir() . '/sw-rb-' . bin2hex(random_bytes(4)); mkdir($root . '/gallery', 0777, true); $f = $root . '/robots.txt';
+    $t = "# robots.txt, managed with Sitewright\nUser-agent: *\nDisallow: /admin.php\n";
+    $s = RobotsFile::write($root . '/gallery', $root, $t); ok(!$s['ok'] && str_contains($s['error'], 'sub-folder')); ok(!is_file($root . '/gallery/robots.txt'));
+    file_put_contents($f, "User-agent: *\nDisallow: /old/\n"); eq(RobotsFile::state($root, $root)['managed'], false);
+    eq(RobotsFile::write($root, $root, $t)['ok'], true); eq(file_get_contents($f), $t); eq(file_get_contents($root . '/' . RobotsFile::BACKUP), "User-agent: *\nDisallow: /old/\n"); ok(RobotsFile::state($root, $root)['managed']);
+    RobotsFile::write($root, $root, $t . "Disallow: /x/\n"); eq(file_get_contents($root . '/' . RobotsFile::BACKUP), "User-agent: *\nDisallow: /old/\n", 'a second write keeps the first original');
+    eq(RobotsFile::reset($root, $root)['ok'], true); eq(file_get_contents($f), "User-agent: *\nDisallow: /old/\n"); ok(!is_file($root . '/' . RobotsFile::BACKUP));
+    eq(RobotsFile::reset($root, $root)['ok'], true); eq(file_get_contents($f), "User-agent: *\nDisallow: /old/\n", 'a file that is not ours is never touched');
+    unlink($f); RobotsFile::write($root, $root, $t); RobotsFile::reset($root, $root); ok(!is_file($f), 'no original: reset removes our file');
+    ok(RobotsFile::ours("# >>> Sitewright (managed block)\n") && !RobotsFile::ours("User-agent: *\n# Sitewright\n")); eq(RobotsFile::clean("a\r\nb\x00\x07"), "a\nb\n"); eq(RobotsFile::clean('  '), null); eq(RobotsFile::clean(5), null);
+    array_map('unlink', array_filter(glob($root . '/{,.}*', GLOB_BRACE) ?: [], 'is_file')); @rmdir($root . '/gallery'); @rmdir($root);
 });

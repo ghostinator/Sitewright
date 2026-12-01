@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Sitewright Agent
  * Description: Lets a Sitewright server (which calls this site; this site never calls out) read the 404 log, push redirect rules that this plugin enforces locally, and read only the extra details the site owner approves under Settings > Sitewright.
- * Version: 1.5.0
+ * Version: 1.6.0
  * Requires PHP: 7.4
  * License: MIT
  *
@@ -25,7 +25,7 @@ if (!defined('ABSPATH')) { exit; }
 
 final class Sitewright_Agent
 {
-    const VERSION = '1.5.0';
+    const VERSION = '1.6.0';
     const MAX_SKEW = 300;          // seconds a signature stays valid
     const MAX_RULES = 5000;
     const MAX_404_ROWS = 5000;
@@ -49,6 +49,7 @@ final class Sitewright_Agent
         'media_list' => ['Image list (images without alt text)', 'For images that have no alt text: the address, the title, and the title and address of the page or product each image belongs to, so Sitewright can suggest alt text. Nothing about images that already have alt text, and no files are copied.'],
         'media_write' => ['Change image text', 'Lets Sitewright SET the alt text and title of images that are already in your media library, only when someone presses Apply in Sitewright (up to 50 at a time). It cannot upload, delete or change anything else, and every change can be undone from Sitewright.'],
         'site_fixes' => ['Site fixes', 'Lets Sitewright SWITCH ON small fixes on your site, only when someone presses Apply in Sitewright; nothing changes until then. The fixes are: (1) send security headers on public pages (X-Content-Type-Options: nosniff, X-Frame-Options: SAMEORIGIN, Referrer-Policy: strict-origin-when-cross-origin, and on https pages Strict-Transport-Security for one year, which browsers keep enforcing for that year even after you untick this or remove the fix, so if your security certificate later lapses, returning visitors cannot reach the site until it is renewed); (2) on https pages only, ask browsers to load a page\'s http links over https (Content-Security-Policy: upgrade-insecure-requests); (3) add social sharing tags (og:title, og:description, og:image, og:url, twitter:card) to the page head, only when no SEO plugin this plugin can detect is active (if another plugin or your theme already prints these tags, they may appear twice); (4) add a Sitemap line to robots.txt when it has none; (5) set "Discourage search engines" to off, so search engines may index the site (it can never hide your site). It changes no content, no files and no other settings. Together with "Change image text", this is the only choice that lets Sitewright change your site.'],
+        'robots' => ['Control robots.txt', 'Lets Sitewright SET the text this site answers at /robots.txt, only when someone presses Apply in Sitewright. The text is kept in this site\'s settings and shown instead of WordPress\'s own file; no file is written. Removing it from Sitewright (or unticking this) brings WordPress\'s own robots.txt back. If a real robots.txt file sits in the site\'s folder, the web server shows that file instead and this cannot change it (Sitewright tells you).'],
     ];
 
     public static function boot(): void
@@ -60,6 +61,7 @@ final class Sitewright_Agent
         add_action('send_headers', [self::class, 'send_fix_headers']);
         add_action('wp_head', [self::class, 'social_tags'], 1);
         add_filter('robots_txt', [self::class, 'robots_sitemap_line'], 10, 2);
+        add_filter('robots_txt', [self::class, 'robots_override'], 99999, 2);   // last: the text Sitewright set replaces whatever the filters before built
         add_filter('pre_set_site_transient_update_plugins', [self::class, 'inject_update']);
         add_filter('rest_post_dispatch', [self::class, 'no_cache'], 10, 3);
         add_action('admin_menu', [self::class, 'admin_menu']);
@@ -336,6 +338,7 @@ final class Sitewright_Agent
         register_rest_route('sitewright/v1', '/redirects', ['methods' => 'POST', 'callback' => [self::class, 'route_redirects'], 'permission_callback' => $perm]);
         foreach (array_keys(self::CONSENT) as $type) {
             if ($type === 'media_list') { register_rest_route('sitewright/v1', '/media-list', ['methods' => 'GET', 'callback' => [self::class, 'route_media_list'], 'permission_callback' => $perm]); continue; }
+            if ($type === 'robots') { register_rest_route('sitewright/v1', '/robots', ['methods' => ['GET', 'POST'], 'callback' => [self::class, 'route_robots'], 'permission_callback' => $perm]); continue; }
             if ($type === 'site_fixes') { register_rest_route('sitewright/v1', '/site-fixes', ['methods' => ['GET', 'POST'], 'callback' => [self::class, 'route_site_fixes'], 'permission_callback' => $perm]); continue; }
             if ($type === 'media_write') {   // the only choice that lets Sitewright change something: a POST, nothing else
                 register_rest_route('sitewright/v1', '/media-text', ['methods' => 'POST', 'callback' => [self::class, 'route_media_text'], 'permission_callback' => $perm]);
@@ -719,6 +722,34 @@ final class Sitewright_Agent
         $server = wp_sitemaps_get_server();   // when core sitemaps are off nothing is added: an SEO plugin's sitemap address cannot be known for certain
         if (!$server || !$server->sitemaps_enabled()) { return $output; }
         return rtrim((string)$output, "\n") . "\nSitemap: " . esc_url_raw($server->index->get_index_url()) . "\n";
+    }
+
+    const ROBOTS_MAX = 100000;
+
+    /** Serves the text Sitewright set, only while the owner still has "Control robots.txt" ticked (read from the database, so unticking stops it on the next request). */
+    public static function robots_override($output, $public)
+    {
+        $t = get_option('sitewright_robots_text', '');
+        return is_string($t) && $t !== '' && self::consent()['robots'] ? $t : $output;
+    }
+
+    /** GET /robots: what is in force. POST /robots {text:"..."} sets it; {text:null} removes it (WordPress's own file returns). */
+    public static function route_robots(WP_REST_Request $req)
+    {
+        if ($e = self::gate('robots')) { return $e; }
+        if ($req->get_method() === 'POST') {
+            $p = json_decode((string)$req->get_body(), true);
+            if (!is_array($p) || !array_key_exists('text', $p) || !(is_string($p['text']) || $p['text'] === null)) { return new WP_Error('sitewright_bad_robots', 'text must be a string, or null to remove it', ['status' => 400]); }
+            if ($p['text'] === null) { delete_option('sitewright_robots_text'); }
+            else {
+                $t = str_replace("\r\n", "\n", preg_replace('/[^\P{C}\n\t]+/u', '', $p['text']) ?? '');
+                $t = rtrim($t, "\n") . "\n";
+                if (trim($t) === '' || strlen($t) > self::ROBOTS_MAX) { return new WP_Error('sitewright_bad_robots', 'The text is empty or longer than ' . self::ROBOTS_MAX . ' characters', ['status' => 400]); }
+                update_option('sitewright_robots_text', $t, false);
+            }
+        }
+        $t = get_option('sitewright_robots_text', '');
+        return ['managed' => is_string($t) && $t !== '', 'text' => is_string($t) && $t !== '' ? $t : null, 'physical_file' => file_exists(ABSPATH . 'robots.txt'), 'search_visible' => (string)get_option('blog_public') === '1'];
     }
 
     /** What is in force now: HSTS and upgrade-insecure count only when WordPress sees the request as https (they are never sent otherwise). */

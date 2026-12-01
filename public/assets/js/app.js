@@ -346,8 +346,8 @@
         const live = el('textarea', { class: 'rb-pre', attrs: { id: 'rb-live', rows: '12', readonly: 'readonly', spellcheck: 'false' } }); live.value = d.live === null || d.live === undefined ? '' : d.live;
         const state = d.live_at ? (d.live === null ? el('span', { class: 'badge badge-bad', text: 'The site answered HTTP ' + (d.live_status || 'nothing') }) : el('span', { class: 'badge' + (d.in_sync ? ' badge-ok' : ''), text: d.in_sync ? 'Matches what Sitewright would write' : 'Different from what Sitewright would write' })) : el('span', { class: 'badge', text: 'Not read yet' });
         const preview = el('div', { class: 'card' }, el('h4', { text: 'The file Sitewright would write' }), d.blocks_everything ? el('div', { class: 'alert alert-error', text: 'This tells every crawler to stay away from the whole site, which removes it from search.' }) : null, gen,
-            el('p', {}, smallButton('Copy', 'robots-copy', site.id), ' ', smallButton('Download robots.txt', 'robots-download', site.id), ' ', (d.can_apply || []).includes('discourse') ? smallButton('Apply to the forum', 'robots-apply', site.id, 'btn-primary') : null),
-            (d.can_apply || []).length ? muted('Applying changes the forum through its admin API (needs a key that may write); it is logged and can be undone from the forum\'s settings panel on the Sites page.') : muted('Sitewright cannot change this site\'s file yet: download it and put it in the site\'s root folder as robots.txt (or paste it where the site keeps it).'),
+            el('p', {}, smallButton('Copy', 'robots-copy', site.id), ' ', smallButton('Download robots.txt', 'robots-download', site.id), ' ', (d.can_apply || []).length ? profileButton('Apply to the ' + ((d.can_apply[0] === 'discourse') ? 'forum' : 'site'), 'robots-apply', site.id, d.can_apply[0], 'btn-primary') : null, ' ', d.applied ? smallButton('Remove Sitewright\'s robots.txt', 'robots-revert', site.id) : null),
+            (d.can_apply || []).length ? muted(d.can_apply[0] === 'discourse' ? 'Applying changes the forum through its admin API (needs a key that may write); it is logged and can be undone from the forum\'s settings panel on the Sites page.' : 'Applying sends the text to the site through the Sitewright plugin (the site owner ticked this in the plugin settings); it is logged, and "Remove" brings the site\'s own robots.txt back.') : muted(d.apply_hint || 'Sitewright cannot change this site\'s file yet: download it and put it in the site\'s root folder as robots.txt (or paste it where the site keeps it).'),
             el('h4', { text: 'The site\'s live robots.txt' }), el('p', {}, state, ' ', d.live_at ? el('small', { class: 'text-muted', text: 'Read ' + d.live_at + ' UTC' }) : null), live, el('p', {}, smallButton('Read it now', 'robots-read', site.id)));
         setContent(container, el('div', { class: 'rb-grid' }, form, preview));
     }
@@ -436,7 +436,7 @@
      * plugins:[{name,version,state}], counts:{}, first_date}. The key is never shown; the form only ever sends it.
      */
     const PLUGIN_COUNTS = [['photos', 'Photos'], ['photos_public', 'Public photos'], ['photos_private', 'Not public'], ['albums', 'Albums'], ['photos_without_comment', 'Photos without a description']];
-    const PLUGIN_CONSENTS = { read: 'read 404s and counts', sitemap: 'publish the image sitemap', seo_tags: 'add Open Graph and structured data', redirects: 'redirect old addresses to pages on the gallery', media_write: 'write approved photo titles, descriptions and tags', noindex: 'ask search engines not to index listed pages' };
+    const PLUGIN_CONSENTS = { read: 'read 404s and counts', sitemap: 'publish the image sitemap', seo_tags: 'add Open Graph and structured data', redirects: 'redirect old addresses to pages on the gallery', media_write: 'write approved photo titles, descriptions and tags', noindex: 'ask search engines not to index listed pages', robots: 'write robots.txt' };
     /** The Sitewright plugin installed in a gallery: pairing, what it reports, and which switches the gallery's administrator turned on (Sitewright never turns them on). p = PiwigoPlugin::status. */
     function piwigoPluginNodes(site, p) {
         const nodes = [el('h5', { text: 'Sitewright plugin for Piwigo' })];
@@ -2471,10 +2471,16 @@
         'robots-read': async () => { try { await apiRequest('POST', '/sites/' + encodeURIComponent(siteId) + '/robots/read', {}); showToast('Read the site\'s robots.txt'); } catch (e) { showToast(e.message, 'error'); } loadRobots(); },
         'robots-copy': async () => { const t = document.getElementById('rb-result'); try { await navigator.clipboard.writeText(t.value); showToast('Copied'); } catch (e) { t.select(); showToast('Select and copy it (this browser did not allow copying)', 'error'); } },
         'robots-download': () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([document.getElementById('rb-result').value], { type: 'text/plain' })); a.download = 'robots.txt'; document.body.append(a); a.click(); a.remove(); },
-        'robots-apply': async () => {
-            if (!confirm('Change the forum\'s robots.txt now? It is logged and can be undone.')) return;
-            const call = confirm_ => apiRequest('POST', '/sites/' + encodeURIComponent(siteId) + '/robots/apply', { method: 'discourse', confirm: confirm_ });
-            try { const r = await call(false); showToast('robots.txt saved on the forum'); } catch (e) { if (/whole forum/.test(e.message) && confirm(e.message + ' Apply it anyway?')) { try { await call(true); showToast('robots.txt saved on the forum'); } catch (e2) { showToast(e2.message, 'error'); } } else if (!/whole forum/.test(e.message)) showToast(e.message, 'error'); }
+        'robots-apply': async t => {
+            const m = t.dataset.field, where = m === 'discourse' ? 'forum' : 'site', done = 'robots.txt saved on the ' + where;
+            if (!confirm('Change the ' + where + '\'s robots.txt now? It is logged and can be undone.')) return;
+            const call = confirm_ => apiRequest('POST', '/sites/' + encodeURIComponent(siteId) + '/robots/apply', { method: m, confirm: confirm_ });
+            try { await call(false); showToast(done); } catch (e) { if (/whole (forum|site)/.test(e.message) && confirm(e.message + ' Apply it anyway?')) { try { await call(true); showToast(done); } catch (e2) { showToast(e2.message, 'error'); } } else if (!/whole (forum|site)/.test(e.message)) showToast(e.message, 'error'); }
+            loadRobots();
+        },
+        'robots-revert': async () => {
+            if (!confirm('Take Sitewright\'s robots.txt off this site? The site\'s own file comes back.')) return;
+            try { await apiRequest('POST', '/sites/' + encodeURIComponent(siteId) + '/robots/revert', {}); showToast('Removed'); } catch (e) { showToast(e.message, 'error'); }
             loadRobots();
         },
         'discourse-setting-save': async t => {

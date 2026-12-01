@@ -16,6 +16,7 @@ $say = array(
     'sitemap' => 'Publish an image sitemap of the public photos and albums at the address below.',
     'seo_tags' => 'Add Open Graph (link previews) and structured data to public photo and album pages, only where the page does not already have them.',
     'noindex' => 'Tell search engines not to index the pages Sitewright lists (a "noindex" header on pages such as language variants). The pages stay visible to visitors.',
+    'robots' => 'Let Sitewright write this gallery\'s robots.txt file (only if the gallery is at the top of the website and its folder is writable), only when someone presses Apply in Sitewright. A robots.txt that is already there is copied aside first and comes back when Sitewright removes its own.',
     'media_write' => 'Let Sitewright write titles, descriptions and tags for photos you approved there, only where they are still missing. Every batch can be undone from Sitewright.',
     'redirects' => 'Redirect the old addresses Sitewright sends (301/308, or 410 gone) to pages on this gallery. Never to another site.',
 );

@@ -116,6 +116,7 @@ return [
     ['POST',   '/api/sites/{id}/robots',           $C . 'RobotsController@save',      ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/robots/read',      $C . 'RobotsController@read',      ['role' => 'admin', 'limit' => 'media']],
     ['POST',   '/api/sites/{id}/robots/apply',     $C . 'RobotsController@apply',     ['role' => 'admin', 'limit' => 'media']],
+    ['POST',   '/api/sites/{id}/robots/revert',    $C . 'RobotsController@revert',    ['role' => 'admin', 'limit' => 'media']],
     ['GET',    '/api/sites/{id}/page-rules',       $C . 'SiteRulesController@show',   ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/page-rules',       $C . 'SiteRulesController@save',   ['role' => 'admin']],
     ['GET',    '/api/sites/{id}/cloudflare',       $C . 'CloudflareController@show',  ['role' => 'admin']],

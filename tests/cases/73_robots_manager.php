@@ -1,5 +1,5 @@
 <?php
-use Sitewright\Core\{Config, Crypto, Discourse, DiscourseSeo, JobFailedException, RobotsManager};
+use Sitewright\Core\{Config, Crypto, Discourse, DiscourseSeo, JobFailedException, PiwigoPlugin, RobotsManager};
 
 // The robots.txt manager: the choices become a file, the site's live file is read and compared, Discourse can be changed through its API.
 if (!dbAvailable()) { test('database available', fn () => ok(false, 'MariaDB not reachable')); return; }
@@ -48,5 +48,26 @@ test('a Discourse forum: its own file is kept and a block added by default; appl
     $c = (int)$db->fetchOne("SELECT id FROM sw_discourse_changes WHERE kind = 'robots' ORDER BY id DESC LIMIT 1")['id']; ok($c > 0);
     RobotsManager::saveOptions($id, ['mode' => 'block', 'platform_rules' => false, 'block_paths' => ['/']]); try { RobotsManager::apply($id, 'discourse', false, $ed); ok(false); } catch (JobFailedException $e) { ok(str_contains($e->getMessage(), 'whole forum')); }
     $wp = $reset(); throws(JobFailedException::class, fn () => RobotsManager::apply($wp, 'discourse', false, $ed)); eq(RobotsManager::view($wp)['can_apply'], []);
-    $routes = require __DIR__ . '/../../config/routes.php'; $m = array_values(array_filter($routes, fn ($x) => preg_match('#/api/sites/\{id\}/robots#', $x[1]))); eq(count($m), 4); foreach ($m as $x) { eq($x[3]['role'], 'admin'); }
+    $routes = require __DIR__ . '/../../config/routes.php'; $m = array_values(array_filter($routes, fn ($x) => preg_match('#/api/sites/\{id\}/robots#', $x[1]))); eq(count($m), 5); foreach ($m as $x) { eq($x[3]['role'], 'admin'); }
+});
+test('a WordPress or Piwigo site: Apply goes through the plugin only when it is new enough and its owner ticked the box (else the sentence says what to do); a real file blocks WordPress; it is logged and can be removed', function () use ($db, $reset, $ed) {
+    $text = null; $phys = false; $json = fn (array $d, int $s = 200) => [$s, ['Content-Type' => 'application/json'], json_encode($d)];
+    $web = function (string $url) use (&$text, &$phys, $json, $db) { fakeWeb([$url => function ($r) use (&$text, &$phys, $json) { if ($r['method'] === 'POST') { $b = json_decode($r['body'], true); $text = $b['text']; } return $json(['managed' => $text !== null, 'text' => $text, 'physical_file' => $phys]); }, 'https://shop.example/robots.txt' => function () use (&$text) { return [$text === null ? 404 : 200, ['Content-Type' => 'text/plain'], (string)$text]; }, 'https://art.example/robots.txt' => function () use (&$text) { return [$text === null ? 404 : 200, ['Content-Type' => 'text/plain'], (string)$text]; }]); };
+    $wp = function (string $v, array $f) use ($db, $reset) { $id = $reset(); $db->query('UPDATE sw_sites SET sync_enabled = 1, secret_enc = :s, plugin_version = :v, features = :f WHERE id = :i', ['s' => Crypto::encrypt(str_repeat('ab', 32), 'site:' . $id), 'v' => $v, 'f' => json_encode($f), 'i' => $id]); return $id; };
+    $id = $wp('1.5.0', ['robots' => true]); $v = RobotsManager::view($id); eq($v['can_apply'], []); ok(str_contains($v['apply_hint'], '1.6.0'));
+    $id = $wp('1.6.0', ['robots' => false]); $v = RobotsManager::view($id); eq($v['can_apply'], []); ok(str_contains($v['apply_hint'], 'Control robots.txt')); throws(JobFailedException::class, fn () => RobotsManager::apply($id, 'wordpress', false, $ed));
+    $id = $wp('1.6.0', ['robots' => true]); $web('https://shop.example/?rest_route=/sitewright/v1/robots'); $v = RobotsManager::view($id); eq([$v['can_apply'], $v['applied']], [['wordpress'], null]);
+    RobotsManager::saveOptions($id, ['block_paths' => ['/private/']]); $phys = true;
+    try { RobotsManager::apply($id, 'wordpress', false, $ed); ok(false); } catch (JobFailedException $e) { ok(str_contains($e->getMessage(), 'real robots.txt file')); } eq($text, null, 'nothing was sent while a real file sits there');
+    $phys = false; $r = RobotsManager::apply($id, 'wordpress', false, $ed); ok(str_contains((string)$text, 'Disallow: /private/') && str_starts_with((string)$text, '# robots.txt, managed with Sitewright'));
+    $v = RobotsManager::view($id); eq([$v['applied']['method'], $v['in_sync']], ['wordpress', true]); ok((int)$db->fetchOne("SELECT COUNT(*) n FROM sw_audit_log WHERE action = 'robots_apply'")['n'] === 1);
+    RobotsManager::saveOptions($id, ['block_paths' => ['/']]); try { RobotsManager::apply($id, 'wordpress', false, $ed); ok(false); } catch (JobFailedException $e) { ok(str_contains($e->getMessage(), 'whole site')); }
+    RobotsManager::revert($id, $ed); eq($text, null); eq(RobotsManager::view($id)['applied'], null); throws(JobFailedException::class, fn () => RobotsManager::revert($id, $ed));
+    // Piwigo: the plugin's own pairing, its own table
+    $pid = $reset('Piwigo', 'https://art.example'); PiwigoPlugin::pair($pid, str_repeat('0123456789abcdef', 4)); $set = fn (string $v, array $f) => $db->query('UPDATE sw_site_piwigo_plugin SET plugin_version = :v, features = :f', ['v' => $v, 'f' => json_encode($f)]);
+    $set('1.3.0', ['robots' => true]); ok(str_contains(RobotsManager::view($pid)['apply_hint'], '1.4.0')); $set('1.4.0', ['robots' => false]); $v = RobotsManager::view($pid); eq($v['can_apply'], []); ok(str_contains($v['apply_hint'], '"robots"'));
+    $set('1.4.0', ['robots' => true]); $web('https://art.example/plugins/sitewright/api.php?route=' . rawurlencode('/sitewright/v1/robots')); eq(RobotsManager::view($pid)['can_apply'], ['piwigo']);
+    RobotsManager::apply($pid, 'piwigo', false, $ed); ok(str_contains((string)$text, 'Disallow: /admin.php')); eq(RobotsManager::view($pid)['applied']['method'], 'piwigo'); RobotsManager::revert($pid, $ed); eq($text, null);
+    fakeWeb(['https://art.example/plugins/sitewright/api.php?route=' . rawurlencode('/sitewright/v1/robots') => $json(['code' => 'sitewright_consent', 'message' => 'off'], 403)]); try { RobotsManager::apply($pid, 'piwigo', false, $ed); ok(false); } catch (JobFailedException $e) { ok(str_contains($e->getMessage(), '"robots"')); }
+    fakeWeb(['https://art.example/plugins/sitewright/api.php?route=' . rawurlencode('/sitewright/v1/robots') => $json(['code' => 'sitewright_robots_failed', 'message' => 'not writable'], 409)]); try { RobotsManager::apply($pid, 'piwigo', false, $ed); ok(false); } catch (JobFailedException $e) { eq($e->getMessage(), 'not writable'); }
 });

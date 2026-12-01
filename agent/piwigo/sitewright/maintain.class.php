@@ -17,7 +17,7 @@ class sitewright_maintain extends PluginMaintain
             `hits` INT UNSIGNED NOT NULL DEFAULT 1, `first_seen` DATETIME NOT NULL, `last_seen` DATETIME NOT NULL, `seq` BIGINT UNSIGNED NOT NULL,
             PRIMARY KEY (`id`), UNIQUE KEY `uri_hash` (`uri_hash`), KEY `seq` (`seq`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
         global $conf;
-        if (!isset($conf['sitewright_consents'])) { conf_update_param('sitewright_consents', json_encode(array('read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false))); }   // everything off until the administrator ticks it
+        if (!isset($conf['sitewright_consents'])) { conf_update_param('sitewright_consents', json_encode(array('read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false, 'robots' => false))); }   // everything off until the administrator ticks it
     }
 
     public function update($old_version, $new_version, &$errors = array())
