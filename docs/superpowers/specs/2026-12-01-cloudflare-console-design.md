@@ -1,6 +1,6 @@
 # Cloudflare console: DMARC, DNS, rules and cache, SSL and security, with a settings reviewer (design, draft for the owner's approval)
 
-Status: draft. Nothing here is built. The hosting-access work (SFTP, SSH, cPanel, certificates) is item 5 of the owner's list and gets its own design after this one ships.
+Status: APPROVED by the owner on 2026-12-01 (answers in "Decided by the owner"). Nothing here is built yet. The hosting-access work (SFTP, SSH, cPanel, certificates) is item 5 of the owner's list and gets its own design after this one ships.
 
 ## Intent
 Sitewright already reads and fixes a few things at Cloudflare (traffic, DNS validation records, fixes from the audit, the robots.txt warning). The owner has now given the Cloudflare token almost every permission and wants Sitewright to become the one place for everything website-related: see every Cloudflare setting for a site, change what is needed, and have Sitewright review all of it, with the site's own data, for conflicts and settings that are not optimal. DMARC (email authentication) is part of it.
@@ -11,6 +11,9 @@ Sitewright already reads and fixes a few things at Cloudflare (traffic, DNS vali
 - DMARC: show Cloudflare's DMARC report data for domains where DMARC Management is on. Where it is off, do **not** pitch it, unless the domain has no DMARC record at all.
 - Once the Cloudflare data is imported, Sitewright **reviews it by itself**, alone and together with the site's other data, for conflicts, problems and non-optimal choices.
 - Order: Cloudflare first, then the hosting-access design (item 5).
+- Snapshot refresh default 6 hours, **plus a manual "Refresh now" button** on the central Cloudflare page and on each per-area panel.
+- The console may edit **settings** Sitewright did not create, as long as the old value is logged (rules written by others are still never edited).
+- Reviewer alerts: **shown in the app and in the weekly summary by default; e-mail is an option in Settings** (off by default).
 - Hold that still stands: no HSTS and no other live Cloudflare change without an explicit press by the owner; nothing is applied by Sitewright on its own.
 
 ## Not in scope
@@ -95,7 +98,10 @@ Each rule carries severity, the one-sentence why, the evidence, and a button whe
 ## Settings the owner can change
 Refresh interval, DMARC report retention in days, which reviewer rules are on (each can be silenced per site with a reason), minimum severity that sends an alert, and the existing Cloudflare settings (own addresses, HSTS, minimum TLS, login paths).
 
-## Open questions for the owner
-1. Is a 6-hour refresh the right default for the snapshot?
-2. May the console edit **settings** that Sitewright did not create (it never edits other people's **rules**)? Recommended: yes for settings, with the old value logged.
-3. Should high-severity reviewer findings be e-mailed, or only shown in the app and the weekly summary?
+## Phase 0 results (2026-12-01, read only, one zone on the free plan; no zone data recorded here)
+Answered with the owner's token (all paths below start with `/zones/{id}` unless noted):
+- **Work and shape known:** `dns_records`, `dnssec`, `dns_settings`, `settings` (56 settings, each `id, value, modified_on, editable`), `rulesets` (list), `rulesets/phases/{phase}/entrypoint` for `http_request_dynamic_redirect`, `http_request_cache_settings` and `http_request_firewall_custom` (the other phases answer 404 on a zone that has no ruleset in them: treat 404 as "none"), `pagerules`, `healthchecks`, `bot_management`, `ssl/universal/settings`, `ssl/certificate_packs`, `ssl/verification`, `custom_pages`, `managed_headers`, `settings/zaraz/config`, `page_shield`, `logpush/jobs`, `email/routing`, `snippets`, `cache/tiered_cache_smart_topology_enable`, `ai-audit/robots` (Cloudflare's parsed view of the live robots.txt: user agents and sitemaps).
+- **DMARC:** `GET/PATCH /zones/{id}/email/auth/dmarc-reports` gives status, `enabled`, `rua_prefix` and the DNS `records`; `status` can be `missing-dmarc-rua`, `missing-dmarc-report`, `multiple-dmarc-reports` or `cname-on-dmarc-record`. **The aggregated report data (who sends, pass and fail rates) is not in the API we found**; the console shows status and records and links to Cloudflare for the report charts unless a later check finds a data endpoint. This changes "DMARC reports view" in the design to "DMARC status, records and what is wrong with them".
+- **Bot and AI settings** live in `bot_management`: `ai_bots_protection`, `content_bots_protection`, `crawler_protection`, `ai_training`, `ai_search`, `ai_user`, `ai_agents` (per agent), `is_robots_txt_managed`, `cf_robots_variant`, `fight_mode`, `enable_js`. These are the controls behind AI Crawl Control and the content signals; there is no separate AI Crawl Control endpoint.
+- **Not available or different:** `rate_limits` (410, rate limits are rulesets in `http_ratelimit`), `firewall/access_rules` (error), `api_gateway` and `load_balancers` (403: missing permission group or plan), `security-center/insights` (needs `per_page` as a multiple of 5, otherwise to retry), `zone_versioning` (no such setting), no AI Crawl Control, content signals or DMARC report-data endpoints under the paths we tried, `snippets` answers empty.
+- **Consequence for the plan:** read each area through the paths above, treat 404 on a phase entrypoint as "no rules", show "not available on this plan or token" for 403, and keep `bot_management` the single source for the robots and AI controls.
