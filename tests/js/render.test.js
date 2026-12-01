@@ -1408,3 +1408,9 @@ test('Cloudflare page: DNS card has the editor container, Add, and Edit/Delete o
   assert.equal(box.querySelectorAll('[data-action="cfdns-edit"]').length, 2, 'not for NS'); assert.equal(box.querySelectorAll('[data-action="cfdns-delete"]').length, 2);
   assertInert(box, bad, 'dns card'); assert.match(box.textContent, /10 /);
 });
+
+test('Cloudflare page: the Rules card carries the container the Sitewright redirects load into', () => {
+  const { dom, SW, box } = load();
+  const d = { configured: true, zone: { name: 'x.example' }, fetched_at: '2026-12-01 10:00:00', review: { findings: [], silenced: [] }, areas: { rules: { data: { phases: {}, page_rules: [] } } } };
+  SW.renderCloudflareConsole(box, { id: 3, name: 'X' }, d); assert.ok(dom.window.document.getElementById('cfr-box'), 'redirect container');
+});

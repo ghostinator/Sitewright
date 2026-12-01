@@ -378,6 +378,33 @@
         try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(dnsCtx.site) + '/cloudflare/dns', body); if (preview) dnsShow(r, false); else { showToast(r.message || 'Saved'); loadCloudflareConsole(); } }
         catch (e) { setContent(o, el('div', { class: 'alert alert-error', text: e.message })); }
     }
+    const rdCtx = { site: 0, rules: {}, id: '' };
+    const rdLabel = r => (r.match === 'starts_with' ? 'starts with ' : '') + r.path + ' to ' + r.target + ' (' + r.status + ')';
+    function renderCfRedirects(box, d) {
+        rdCtx.rules = {}; (d.rules || []).forEach(r => { rdCtx.rules[r.id] = r; });
+        const rows = (d.rules || []).map(r => [r.complex ? r.description : rdLabel(r), r.enabled ? 'on' : 'off', el('span', {}, smallButton(r.enabled ? 'Switch off' : 'Switch on', 'cfrd-toggle', r.id), ' ', r.complex ? '' : smallButton('Edit', 'cfrd-edit', r.id), ' ', smallButton('Delete', 'cfrd-delete', r.id))]);
+        setContent(box, el('h5', { text: 'Redirects Sitewright made here' }), rows.length ? cfTable(['Redirect', 'State', ''], rows) : muted('None yet. Rules written by others are listed below and never changed by Sitewright.'), el('p', {}, smallButton('Add a redirect', 'cfrd-add', rdCtx.site, 'btn-primary')), el('div', { attrs: { id: 'cfrd-editor' } }));
+    }
+    async function loadCfRedirects(siteId) { const b = document.getElementById('cfr-box'); if (!b) return; rdCtx.site = siteId; try { renderCfRedirects(b, await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/cloudflare/redirects')); } catch (e) { setContent(b, el('div', { class: 'alert alert-warn', text: 'Redirects not read: ' + e.message })); } }
+    function renderRdForm(rec) {
+        const h = document.getElementById('cfrd-editor'); if (!h) return; rdCtx.id = rec ? rec.id : '';
+        const fld = (label, node) => el('label', {}, el('span', { text: label }), node), inp = (k, v, extra) => el('input', { attrs: Object.assign({ id: 'cfrd-' + k, value: v === null || v === undefined ? '' : String(v), maxlength: '2000' }, extra || {}) });
+        const sel = (k, opts, cur) => el('select', { attrs: { id: 'cfrd-' + k } }, ...opts.map(([v, t]) => el('option', { text: t, attrs: Object.assign({ value: String(v) }, String(cur) === String(v) ? { selected: 'selected' } : {}) })));
+        setContent(h, el('div', { class: 'cfd-box' }, el('h5', { text: rec ? 'Change this redirect' : 'Add a redirect' }), el('div', { class: 'cfd-form' },
+            fld('When the address', sel('match', [['eq', 'is exactly'], ['starts_with', 'starts with']], rec ? rec.match : 'eq')), fld('Old address (starts with /)', inp('path', rec ? rec.path : '')), el('div', { class: 'cfd-wide' }, fld('Send visitors to (full address, or a path starting with /)', inp('target', rec ? rec.target : ''))),
+            fld('Kind', sel('status', [[302, '302 temporary (use while testing)'], [301, '301 permanent'], [307, '307 temporary, same method'], [308, '308 permanent, same method']], rec ? rec.status : 302)),
+            el('label', { class: 'cfd-check' }, el('input', { attrs: Object.assign({ id: 'cfrd-keep', type: 'checkbox' }, !rec || rec.keep_query ? { checked: 'checked' } : {}) }), el('span', { text: 'Keep the ?query part' }))),
+            el('p', {}, smallButton('Preview', 'cfrd-preview', rdCtx.site), ' ', smallButton('Save to Cloudflare', 'cfrd-save', rdCtx.site, 'btn-primary'), ' ', el('button', { class: 'btn btn-sm btn-secondary', text: 'Cancel', attrs: { type: 'button' }, data: { action: 'cfrd-cancel' } })), el('div', { attrs: { id: 'cfrd-out' } })));
+    }
+    async function rdSend(action, preview, extra) {
+        const o = document.getElementById('cfrd-out') || document.getElementById('cfr-box'), g = k => document.getElementById('cfrd-' + k), old = rdCtx.rules[rdCtx.id];
+        const f = action === 'create' || action === 'update' ? { match: g('match').value, path: g('path').value.trim(), target: g('target').value.trim(), status: Number(g('status').value), keep_query: g('keep').checked } : {};
+        try {
+            const r = await apiRequest('POST', '/sites/' + encodeURIComponent(rdCtx.site) + '/cloudflare/redirects', Object.assign(f, { action, preview, id: rdCtx.id || undefined, expect: old && !old.complex ? { enabled: old.enabled, path: old.path, target: old.target } : undefined }, extra || {}));
+            if (!preview) { showToast(r.message || 'Done'); loadCloudflareConsole(); return; }
+            setContent(o, el('p', { class: 'text-muted', text: action === 'delete' ? 'This would be deleted.' : action === 'toggle' ? 'This would be switched ' + (r.after.enabled ? 'on' : 'off') + '.' : 'The redirect would be:' }), r.after && !r.after.complex ? el('pre', { class: 'rb-pre', text: rdLabel(r.after) }) : null, r.before && !r.before.complex ? muted('It was: ' + rdLabel(r.before)) : null, ...(r.warnings || []).map(w => el('div', { class: 'alert alert-warn', text: w })));
+        } catch (e) { setContent(o, el('div', { class: 'alert alert-error', text: e.message })); }
+    }
     function renderCloudflareConsole(box, site, d) {
         const A = d.areas || {}, dat = k => (A[k] && A[k].data) || null, kids = [];
         const when = d.fetched_at ? 'Read ' + d.fetched_at + ' UTC' : 'Not read yet';
@@ -395,7 +422,7 @@
         if (dns) push(cfCard('DNS (' + dns.total + ' records)', A.dns, el('p', {}, smallButton('Add a record', 'cfdns-add', site.id, 'btn-primary')), el('div', { attrs: { id: 'cfd-editor' } }), cfTable(['Type', 'Name', 'Content', 'Proxied', 'TTL', ''], dns.records.map(r => [r.type, r.name, (r.type === 'MX' && r.priority !== null && r.priority !== undefined ? r.priority + ' ' : '') + r.content, r.proxied ? 'yes' : 'no', r.ttl === 1 ? 'auto' : r.ttl, DNS_TYPES.includes(r.type) ? el('span', {}, smallButton('Edit', 'cfdns-edit', r.id), ' ', smallButton('Delete', 'cfdns-delete', r.id)) : ''])), dns.truncated ? muted('Only the first ' + dns.records.length + ' are kept.') : null, muted('DNSSEC: ' + (dns.dnssec ? dns.dnssec.status : 'not read') + (dns.flatten_all_cnames ? '; all CNAMEs flattened' : ''))));
         const rl = dat('rules'); if (rl) {
             const rows = []; Object.entries(rl.phases || {}).forEach(([k, ph]) => (ph.rules || []).forEach(r => rows.push([k.replace(/_/g, ' '), r.description || '(no description)', r.action, r.enabled ? 'on' : 'off', r.expression])));
-            push(cfCard('Rules and cache', A.rules, rows.length ? cfTable(['Kind', 'Description', 'Action', 'State', 'When'], rows) : muted('No rules in redirects, cache, firewall, transform, origin, rate limiting or error pages.'), (rl.page_rules || []).length ? cfTable(['Page rule', 'Status', 'Actions'], rl.page_rules.map(p => [(p.targets || []).join(', '), p.status, (p.actions || []).map(a => a.id).join(', ')])) : muted('No page rules.')));
+            push(cfCard('Rules and cache', A.rules, el('div', { attrs: { id: 'cfr-box' } }), rows.length ? cfTable(['Kind', 'Description', 'Action', 'State', 'When'], rows) : muted('No rules in redirects, cache, firewall, transform, origin, rate limiting or error pages.'), (rl.page_rules || []).length ? cfTable(['Page rule', 'Status', 'Actions'], rl.page_rules.map(p => [(p.targets || []).join(', '), p.status, (p.actions || []).map(a => a.id).join(', ')])) : muted('No page rules.')));
         }
         const st = dat('settings') || {}, pick = ['ssl', 'min_tls_version', 'tls_1_3', 'always_use_https', 'automatic_https_rewrites', 'security_level', 'browser_cache_ttl', 'security_header', 'brotli', 'http3', 'early_hints', 'rocket_loader', 'email_obfuscation', 'hotlink_protection', 'waf', 'challenge_ttl', 'development_mode', 'cache_level'];
         push(cfCard('SSL and security', A.security, cfTable(['Setting', 'Value'], pick.filter(k => st[k]).map(k => [k, st[k].value])), (sec.certificates || []).length ? cfTable(['Certificate', 'Hosts', 'Status', 'Valid days'], sec.certificates.map(c => [c.type, (c.hosts || []).join(', '), c.status, c.validity_days])) : null, muted('Health checks: ' + ((sec.healthchecks || []).length) + '. Managed headers and Page Shield are read too.')));
@@ -403,6 +430,7 @@
         push(el('details', { class: 'card cf-full' }, el('summary', { text: 'All ' + Object.keys(st).length + ' zone settings' }), cfTable(['Setting', 'Value', 'Changed'], Object.entries(st).map(([k, v]) => [k, v.value, v.modified_on]))));
         kids.push(el('div', { class: 'cf-grid' }, ...grid));
         setContent(box, ...kids);
+        if (dat('rules')) loadCfRedirects(site.id).catch(() => {});
     }
     function renderCloudflareOverview(box, rows) {
         const yn = v => v ? 'yes' : 'NO';
@@ -2623,6 +2651,13 @@
         'cloudflare-hide': async t => { const why = prompt('Why hide this finding for this site? (shown next to it, so you remember)', ''); if (why === null) return; try { await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/cloudflare/silence', { rule: t.dataset.rule, reason: why }); } catch (e) { showToast(e.message); } loadCloudflareConsole(); loadRedirectCf(); },
         'cloudflare-unhide': async t => { try { await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/cloudflare/unsilence', { rule: t.dataset.rule }); } catch (e) { showToast(e.message); } loadCloudflareConsole(); loadRedirectCf(); },
         'email-edit': async t => { const h = document.getElementById('email-editor'); if (!h) return; setContent(h, muted('Loading…')); try { renderEmailEditor(h, { id: t.dataset.id }, await apiRequest('GET', '/sites/' + encodeURIComponent(t.dataset.id) + '/cloudflare/email')); } catch (e) { setContent(h, el('div', { class: 'alert alert-error', text: e.message })); } },
+        'cfrd-add': () => renderRdForm(null),
+        'cfrd-edit': t => renderRdForm(rdCtx.rules[t.dataset.id]),
+        'cfrd-cancel': () => { const h = document.getElementById('cfrd-editor'); if (h) setContent(h); },
+        'cfrd-preview': () => rdSend(rdCtx.id ? 'update' : 'create', true),
+        'cfrd-save': () => { if (confirm('Save this redirect at Cloudflare now? Visitors to the old address are sent on at once. You can undo it from the Sites page.')) rdSend(rdCtx.id ? 'update' : 'create', false); },
+        'cfrd-toggle': t => { rdCtx.id = t.dataset.id; const r = rdCtx.rules[rdCtx.id]; if (r && confirm('Switch this redirect ' + (r.enabled ? 'off' : 'on') + ' at Cloudflare now?')) rdSend('toggle', false); },
+        'cfrd-delete': t => { rdCtx.id = t.dataset.id; const r = rdCtx.rules[rdCtx.id]; if (!r) return; const typed = prompt('Type the old address to delete this redirect:\n' + (r.path || r.description), ''); if (typed !== null) rdSend('delete', false, { confirm: typed }); },
         'cfdns-add': () => renderDnsForm(null),
         'cfdns-edit': t => renderDnsForm(dnsCtx.recs[t.dataset.id]),
         'cfdns-cancel': () => { const h = document.getElementById('cfd-editor'); if (h) setContent(h); },

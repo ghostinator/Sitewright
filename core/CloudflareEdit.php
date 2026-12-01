@@ -162,6 +162,13 @@ final class CloudflareEdit
         return ['ruleset_id' => (string)$set['id'], 'rule_id' => (string)$mine['id']];
     }
 
+    /** Changes some fields of one rule (the whole rule for an edit, just "enabled" for a switch). */
+    public function patchRule(string $zone, string $rulesetId, string $ruleId, array $fields): void
+    {
+        if (preg_match('/^[a-f0-9]{32}$/D', $rulesetId) !== 1 || preg_match('/^[a-f0-9]{32}$/D', $ruleId) !== 1) { throw new CloudflareException('Not a rule Cloudflare knows.'); }
+        $this->call('PATCH', '/zones/' . $zone . '/rulesets/' . $rulesetId . '/rules/' . $ruleId, $fields);
+    }
+
     public function deleteRule(string $zone, string $rulesetId, string $ruleId): void
     {
         if (preg_match('/^[a-f0-9]{32}$/D', $rulesetId) !== 1 || preg_match('/^[a-f0-9]{32}$/D', $ruleId) !== 1) { throw new CloudflareException('Not a rule Cloudflare knows.'); }
