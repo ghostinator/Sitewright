@@ -71,11 +71,13 @@ final class CloudflareEdit
 
     public function setting(string $zone, string $id): mixed
     {
+        if (str_starts_with($id, 'bot:')) { return $this->call('GET', '/zones/' . $zone . '/bot_management')['result'][substr($id, 4)] ?? null; }   // "bot:field" is a field of the zone's bot settings
         return $this->call('GET', '/zones/' . $zone . '/settings/' . rawurlencode($id))['result']['value'] ?? null;
     }
 
     public function setSetting(string $zone, string $id, mixed $value): void
     {
+        if (str_starts_with($id, 'bot:')) { $this->call('PUT', '/zones/' . $zone . '/bot_management', [substr($id, 4) => $value]); return; }
         $this->call('PATCH', '/zones/' . $zone . '/settings/' . rawurlencode($id), ['value' => $value]);
     }
 

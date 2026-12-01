@@ -96,7 +96,7 @@ final class RobotsManager
         return $t !== null && preg_match('/^#\s*(BEGIN|END) Cloudflare Managed|^Content-Signal:|^#\s*As a condition of accessing this website/mi', $t) === 1;
     }
 
-    /** What Cloudflare does to this domain's robots.txt, read only. @return array{in_file:bool,managed:?bool,ai_bots:?string,notes:list<string>,error:?string} */
+    /** What Cloudflare does to this domain's robots.txt, read only. @return array{in_file:bool,managed:?bool,ai_bots:?string,notes:list<array{text:string,fix:?string,label:string}>,error:?string} */
     public static function cloudflare(int $siteId, ?string $live, array $opt): array
     {
         $o = ['in_file' => self::cloudflareInText($live), 'managed' => null, 'ai_bots' => null, 'notes' => [], 'error' => null];
@@ -106,9 +106,11 @@ final class RobotsManager
                 if ($zone !== null) { $b = $cf->botSettings($zone['id']); $o['managed'] = $b['managed']; $o['ai_bots'] = $b['ai_bots']; }
             } catch (CloudflareException $e) { $o['error'] = $e->getMessage(); }
         }
-        $on = $o['managed'] === true || ($o['managed'] === null && $o['in_file']);
-        if ($on) { $o['notes'][] = 'Cloudflare adds its own robots.txt rules (its "managed robots.txt" and content signals) above this file for this domain. Yours still apply, but the AI crawlers Cloudflare turns away stay turned away whatever you write here, and its content signals state its AI choices. Change them in the Cloudflare dashboard (Security, Bots, or AI Crawl Control).'; }
-        if (($o['ai_bots'] ?? 'disabled') !== 'disabled' && $o['ai_bots'] !== null) { $o['notes'][] = 'Cloudflare is set to block AI bots at its edge (' . $o['ai_bots'] . '), so they never reach the site' . (($opt['ai'] ?? 'allow') === 'allow' ? ', even though your choice here is to let AI crawlers read it. To let them in, change it at Cloudflare.' : '.'); }
+        $on = $o['managed'] === true || ($o['managed'] === null && $o['in_file']); $ai = ($opt['ai'] ?? 'allow') === 'block' ? 'block' : 'disabled'; $has = $o['managed'] !== null || $o['ai_bots'] !== null;
+        if ($on) { $o['notes'][] = ['text' => 'Cloudflare adds its own robots.txt rules (its "managed robots.txt" and content signals) above this file for this domain. Yours still apply, but the AI crawlers Cloudflare turns away stay turned away whatever you write here, and its content signals state its AI choices.' . ($o['managed'] === true ? '' : ' Add the Cloudflare token for changes (Settings, Integrations) and Sitewright can switch it off for you.'), 'fix' => $o['managed'] === true ? 'cf_managed_robots' : null, 'label' => 'Turn off Cloudflare\'s managed robots.txt']; }
+        if ($o['ai_bots'] !== null && $o['ai_bots'] !== $ai && !($ai === 'disabled' && $o['ai_bots'] === 'disabled')) {
+            $o['notes'][] = ['text' => $ai === 'disabled' ? 'Cloudflare is set to block AI bots at its edge (' . $o['ai_bots'] . '), so they never reach the site, even though your choice here is to let AI crawlers read it.' : 'Your choice here is to turn AI crawlers away, but Cloudflare is not blocking them at its edge. robots.txt is only a request; Cloudflare can enforce it.', 'fix' => 'cf_ai_bots', 'label' => $ai === 'disabled' ? 'Let AI bots in at Cloudflare' : 'Block AI bots at Cloudflare'];
+        }
         return $o;
     }
 

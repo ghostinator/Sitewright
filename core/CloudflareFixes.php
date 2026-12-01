@@ -28,13 +28,16 @@ final class CloudflareFixes
         'early_hints' => ['Turn on Early Hints', 'Lets the browser start loading styles and scripts while the site is still working out the page.', 'setting', [], 'Safe; it can be switched off again.'],
         'brotli' => ['Turn on Brotli compression', 'Smaller downloads than gzip for browsers that support it.', 'setting', [], 'Safe; it can be switched off again.'],
         'http3' => ['Turn on HTTP/3', 'A faster connection setup for browsers that support it, mainly on phones.', 'setting', [], 'Safe; it can be switched off again.'],
+        'cf_managed_robots' => ['Stop Cloudflare adding its own robots.txt rules', 'Cloudflare\'s "managed robots.txt" puts its own rules and content signals above the site\'s file. Turning it off leaves only the file you manage in Sitewright.', 'setting', [], 'Cloudflare\'s own AI-crawler rules and content signals are no longer added; if you relied on them, the AI crawler choice on the Robots.txt page says the same in your file.'],
+        'cf_ai_bots' => ['Make Cloudflare\'s AI bot blocking match the site\'s robots.txt choice', 'The Robots.txt page says whether AI crawlers may read this site. This sets Cloudflare\'s own "block AI bots" to the same answer, so the edge and the file agree (robots.txt is a request; Cloudflare can enforce it).', 'setting', [], 'Letting AI crawlers in lets them read the site; turning them away blocks them at Cloudflare, also for people who use AI tools that fetch pages for them.'],
     ];
     /** setting id and wanted value per setting fix, and when it is already fine */
     /** @return array{0:string,1:mixed} the setting id and the value the fix sets */
-    private static function wanted(string $fix): array
+    private static function wanted(string $fix, int $siteId = 0): array
     {
         return match ($fix) {
             'hsts' => ['security_header', self::hsts()], 'always_https' => ['always_use_https', 'on'], 'min_tls' => ['min_tls_version', Config::get('cloudflare.min_tls') === '1.3' ? '1.3' : '1.2'],
+            'cf_managed_robots' => ['bot:is_robots_txt_managed', false], 'cf_ai_bots' => ['bot:ai_bots_protection', RobotsManager::options($siteId)['ai'] === 'block' ? 'block' : 'disabled'],
             'early_hints' => ['early_hints', 'on'], 'brotli' => ['brotli', 'on'], 'http3' => ['http3', 'on'],
         };
     }
@@ -79,7 +82,7 @@ final class CloudflareFixes
             }
             $db = Database::getInstance(); $before = null; $after = null;
             if (self::FIXES[$fix][2] === 'setting') {
-                [$sid, $want] = self::wanted($fix); $before = $cf->setting($zone['id'], $sid); $cf->setSetting($zone['id'], $sid, $want); $after = $want; $target = $sid; $ids = null;
+                [$sid, $want] = self::wanted($fix, $siteId); $before = $cf->setting($zone['id'], $sid); $cf->setSetting($zone['id'], $sid, $want); $after = $want; $target = $sid; $ids = null;
             } else {
                 $ids = []; $target = $fix;
                 if (!empty($st['change']['replace'])) {   // the list of addresses changed: the earlier Sitewright rule goes first
@@ -142,7 +145,8 @@ final class CloudflareFixes
         $db = Database::getInstance();
         $mine = $db->fetchOne('SELECT id FROM `' . $db->t('cloudflare_changes') . '` WHERE site_id = :s AND fix = :f AND undone_at IS NULL ORDER BY id DESC LIMIT 1', ['s' => $siteId, 'f' => $fix]);
         if (self::FIXES[$fix][2] === 'setting') {
-            [$sid, $want] = self::wanted($fix); $cur = $cf->setting($zone, $sid);
+            [$sid, $want] = self::wanted($fix, $siteId); try { $cur = $cf->setting($zone, $sid); } catch (CloudflareException $e) { if (!str_starts_with($sid, 'bot:')) { throw $e; } $cur = null; }   // bot settings need their own permission: say so instead of failing the panel
+            if ($cur === null && str_starts_with($sid, 'bot:')) { return ['status' => 'setup', 'note' => 'Cloudflare did not report this setting for the zone (the token may lack Bot Management permission, or the plan has no such setting).', 'change' => ['setting' => $sid, 'from' => null, 'to' => $want]]; }
             $change = ['setting' => $sid, 'from' => $cur, 'to' => $want];
             $fine = match ($fix) { 'hsts' => ($cur['strict_transport_security']['enabled'] ?? false) === true, 'min_tls' => in_array((string)$cur, $want === '1.3' ? ['1.3'] : ['1.2', '1.3'], true), default => $cur === $want };
             return $fine ? ['status' => 'done', 'note' => $mine ? 'Done by Sitewright.' : 'Already set at Cloudflare.', 'change' => $change] : ['status' => 'todo', 'note' => '', 'change' => $change];

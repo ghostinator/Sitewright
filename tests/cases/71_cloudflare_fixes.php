@@ -42,7 +42,7 @@ $skip = ['id' => md5('skip'), 'action' => 'skip', 'enabled' => true, 'descriptio
 test('panel: without the token it says so and touches nothing; with it, the zone is found and each fix says todo, done or covered with the exact change', function () use ($db, $reset, $web, $fix, &$st) {
     $id = $reset(); Config::set('cloudflare.skip_ips', ''); Config::set('cloudflare.write_token', ''); $p = CloudflareFixes::panel($id); eq($p['configured'], false); ok($p['error'] !== null && $p['fixes'] === []);
     Config::set('cloudflare.write_token', 'cf_' . str_repeat('x', 40)); $web(); $p = CloudflareFixes::panel($id);
-    eq([$p['zone']['name'], $p['platform']], ['shop.example', 'wordpress']); eq(array_column($p['fixes'], 'id'), ['skip_ips', 'shield', 'cache', 'hsts', 'always_https', 'min_tls', 'early_hints', 'brotli', 'http3']);
+    eq([$p['zone']['name'], $p['platform']], ['shop.example', 'wordpress']); eq(array_column($p['fixes'], 'id'), ['skip_ips', 'shield', 'cache', 'hsts', 'always_https', 'min_tls', 'early_hints', 'brotli', 'http3', 'cf_managed_robots', 'cf_ai_bots']);
     eq([$fix($p, 'shield')['status'], $fix($p, 'hsts')['status'], $fix($p, 'min_tls')['status'], $fix($p, 'brotli')['status']], ['todo', 'todo', 'todo', 'done']);
     eq($fix($p, 'min_tls')['change'], ['setting' => 'min_tls_version', 'from' => '1.0', 'to' => '1.2']); ok(str_contains($fix($p, 'shield')['change']['rules'][0]['expression'], '/wp-login.php'));
     ok(!array_filter($st['calls'], fn ($c) => str_starts_with($c, 'PATCH') || str_starts_with($c, 'POST') || str_starts_with($c, 'PUT') || str_starts_with($c, 'DELETE')), 'viewing changes nothing');
@@ -133,4 +133,13 @@ test('settings the owner can change: HSTS length and subdomains, the minimum TLS
     $id = $reset(); Config::set('cloudflare.shield_extra_paths', ['/members/login', 'bad path', '/shop/account']); $web(); $e = $fix(CloudflareFixes::panel($id), 'shield')['change']['rules'][0]['expression'];
     ok(str_contains($e, '(http.request.uri.path contains "/members/login")') && str_contains($e, '"/shop/account"') && !str_contains($e, 'bad path') && str_contains($e, '/wp-login.php'));
     Config::set('cloudflare.hsts_months', 6); Config::set('cloudflare.hsts_subdomains', false); Config::set('cloudflare.shield_extra_paths', []);
+});
+test('Cloudflare bot fixes: the managed robots.txt and AI bot blocking are shown with their state, changed with the same log and undo, and a zone that hides them says so instead of failing', function () use ($reset, $web, $ed, $API, $Z, &$st) {
+    $id = $reset(); $web(); $p = CloudflareFixes::panel($id); $f = array_column($p['fixes'], null, 'id'); eq([$f['cf_managed_robots']['status'], $f['cf_ai_bots']['status']], ['setup', 'setup']);   // the fake Cloudflare has no bot settings
+    $bot = ['is_robots_txt_managed' => true, 'ai_bots_protection' => 'block']; $ok = fn ($r) => [200, ['Content-Type' => 'application/json'], json_encode(['success' => true, 'errors' => [], 'result' => $r])]; $calls = [];
+    $pages = ["$API/zones?per_page=1&name=shop.example" => $ok([['id' => $Z, 'name' => 'shop.example']]), "$API/zones/$Z/bot_management" => function ($r) use (&$bot, $ok, &$calls) { if ($r['method'] === 'PUT') { $calls[] = json_decode((string)$r['body'], true); $bot = array_merge($bot, json_decode((string)$r['body'], true)); } return $ok($bot); }];
+    foreach (['security_header', 'always_use_https', 'min_tls_version', 'early_hints', 'brotli', 'http3'] as $sid) { $pages["$API/zones/$Z/settings/$sid"] = $ok(['value' => 'on']); }
+    fakeWeb($pages); $p = CloudflareFixes::panel($id); $f = array_column($p['fixes'], null, 'id'); eq([$f['cf_managed_robots']['status'], $f['cf_ai_bots']['status']], ['todo', 'todo']);
+    CloudflareFixes::apply($id, 'cf_managed_robots', false, $ed); CloudflareFixes::apply($id, 'cf_ai_bots', false, $ed); eq($calls, [['is_robots_txt_managed' => false], ['ai_bots_protection' => 'disabled']]);
+    $ch = $p = CloudflareFixes::panel($id)['changes']; ok(count($ch) >= 2); CloudflareFixes::undo($id, (int)$ch[0]['id'], $ed); eq(end($calls), ['ai_bots_protection' => 'block'], 'undo puts the old value back');
 });

@@ -349,8 +349,8 @@
             el('p', {}, smallButton('Copy', 'robots-copy', site.id), ' ', smallButton('Download robots.txt', 'robots-download', site.id), ' ', (d.can_apply || []).length ? profileButton('Apply to the ' + ((d.can_apply[0] === 'discourse') ? 'forum' : 'site'), 'robots-apply', site.id, d.can_apply[0], 'btn-primary') : null, ' ', d.applied ? smallButton('Remove Sitewright\'s robots.txt', 'robots-revert', site.id) : null),
             (d.can_apply || []).length ? muted(d.can_apply[0] === 'discourse' ? 'Applying changes the forum through its admin API (needs a key that may write); it is logged and can be undone from the forum\'s settings panel on the Sites page.' : 'Applying sends the text to the site through the Sitewright plugin (the site owner ticked this in the plugin settings); it is logged, and "Remove" brings the site\'s own robots.txt back.') : muted(d.apply_hint || 'Sitewright cannot change this site\'s file yet: download it and put it in the site\'s root folder as robots.txt (or paste it where the site keeps it).'),
             el('h4', { text: 'The site\'s live robots.txt' }), el('p', {}, state, ' ', d.live_at ? el('small', { class: 'text-muted', text: 'Read ' + d.live_at + ' UTC' }) : null), live, el('p', {}, smallButton('Read it now', 'robots-read', site.id)));
-        const cfn = (d.cloudflare && d.cloudflare.notes) || [];
-        setContent(container, el('div', {}, ...cfn.map(n => el('div', { class: 'alert alert-warn', text: n })), d.cloudflare && d.cloudflare.error ? muted('Cloudflare could not be read for this check: ' + d.cloudflare.error) : null, el('div', { class: 'rb-grid' }, form, preview)));
+        window.__rbCf = d.cloudflare || {}; const cfn = (d.cloudflare && d.cloudflare.notes) || [];
+        setContent(container, el('div', {}, ...cfn.map(n => el('div', { class: 'alert alert-warn' }, n.text, ' ', n.fix ? smallButton(n.label, 'robots-cf', site.id, 'btn-primary') : null)), d.cloudflare && d.cloudflare.error ? muted('Cloudflare could not be read for this check: ' + d.cloudflare.error) : null, el('div', { class: 'rb-grid' }, form, preview)));
     }
     const loadRobots = async () => {
         const box = document.getElementById('robots-manager'); if (!box) return;
@@ -2470,6 +2470,12 @@
         'piwigo-disconnect': async t => { if (!confirm('Disconnect the gallery? The stored key and everything read from it are deleted.')) return; await apiRequest('DELETE', '/sites/' + encodeURIComponent(t.dataset.id) + '/piwigo'); showToast('Disconnected'); loadPiwigo(); },
         'robots-save': async () => { try { await apiRequest('POST', '/sites/' + encodeURIComponent(siteId) + '/robots', robotsForm()); showToast('Saved'); } catch (e) { showToast(e.message, 'error'); } loadRobots(); },
         'robots-read': async () => { try { await apiRequest('POST', '/sites/' + encodeURIComponent(siteId) + '/robots/read', {}); showToast('Read the site\'s robots.txt'); } catch (e) { showToast(e.message, 'error'); } loadRobots(); },
+        'robots-cf': async t => {
+            const n = ((window.__rbCf || {}).notes || []).find(x => x.label === t.textContent); if (!n) return;
+            if (!confirm(n.label + ' for this domain at Cloudflare now? It is logged and can be undone from the Cloudflare panel on the Sites page.')) return;
+            try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/cloudflare/apply', { fix: n.fix, confirm: false }); showToast(r.message); } catch (e) { showToast(e.message); }
+            loadRobots();
+        },
         'robots-sm': t => { const b = document.getElementById('rb-sitemaps'), u = t.dataset.url; const ls = b.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean).filter(x => x !== u); if (t.dataset.op === 'add') ls.push(u); b.value = ls.join('\n'); showToast('Press "Save the choices" to keep it'); },
         'robots-copy': async () => { const t = document.getElementById('rb-result'); try { await navigator.clipboard.writeText(t.value); showToast('Copied'); } catch (e) { t.select(); showToast('Select and copy it (this browser did not allow copying)', 'error'); } },
         'robots-download': () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([document.getElementById('rb-result').value], { type: 'text/plain' })); a.download = 'robots.txt'; document.body.append(a); a.click(); a.remove(); },

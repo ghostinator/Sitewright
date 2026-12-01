@@ -85,11 +85,11 @@ test('Cloudflare: its block above the file is recognised, does not break "in syn
     $id = $reset(); Config::set('cloudflare.write_token', '');
     $v = RobotsManager::view($id); $final = $v['result'];
     fakeWeb(['https://shop.example/robots.txt' => [200, ['Content-Type' => 'text/plain'], $cfb . $final]]); RobotsManager::readLive($id);
-    $v = RobotsManager::view($id); eq($v['in_sync'], true, 'the file behind Cloudflare\'s block still matches'); ok(count($v['cloudflare']['notes']) === 1 && str_contains($v['cloudflare']['notes'][0], 'above this file'));
+    $v = RobotsManager::view($id); eq($v['in_sync'], true, 'the file behind Cloudflare\'s block still matches'); ok(count($v['cloudflare']['notes']) === 1 && str_contains($v['cloudflare']['notes'][0]['text'], 'above this file') && $v['cloudflare']['notes'][0]['fix'] === null);
     $API = 'https://api.cloudflare.com/client/v4'; $Z = str_repeat('b', 32); Config::set('cloudflare.write_token', 'cf_' . str_repeat('x', 40));
     $ok = fn ($r) => [200, ['Content-Type' => 'application/json'], json_encode(['success' => true, 'errors' => [], 'result' => $r])];
     fakeWeb(['https://shop.example/robots.txt' => [200, [], $final], "$API/zones?per_page=1&name=shop.example" => $ok([['id' => $Z, 'name' => 'shop.example']]), "$API/zones/$Z/bot_management" => $ok(['is_robots_txt_managed' => true, 'ai_bots_protection' => 'block'])]); RobotsManager::readLive($id);
-    $c = RobotsManager::view($id)['cloudflare']; eq([$c['managed'], $c['ai_bots'], count($c['notes'])], [true, 'block', 2]); ok(str_contains($c['notes'][1], 'even though your choice here is to let AI crawlers'));
+    $c = RobotsManager::view($id)['cloudflare']; eq([$c['managed'], $c['ai_bots'], count($c['notes'])], [true, 'block', 2]); eq([$c['notes'][0]['fix'], $c['notes'][1]['fix']], ['cf_managed_robots', 'cf_ai_bots']); ok(str_contains($c['notes'][1]['text'], 'even though your choice here is to let AI crawlers'));
     fakeWeb(['https://shop.example/robots.txt' => [200, [], $final], "$API/zones?per_page=1&name=shop.example" => $ok([['id' => $Z, 'name' => 'shop.example']]), "$API/zones/$Z/bot_management" => [403, [], '{}']]);
     $c = RobotsManager::view($id)['cloudflare']; ok($c['error'] !== null && $c['notes'] === []); Config::set('cloudflare.write_token', '');
 });
