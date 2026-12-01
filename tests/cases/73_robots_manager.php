@@ -93,3 +93,12 @@ test('Cloudflare: its block above the file is recognised, does not break "in syn
     fakeWeb(['https://shop.example/robots.txt' => [200, [], $final], "$API/zones?per_page=1&name=shop.example" => $ok([['id' => $Z, 'name' => 'shop.example']]), "$API/zones/$Z/bot_management" => [403, [], '{}']]);
     $c = RobotsManager::view($id)['cloudflare']; ok($c['error'] !== null && $c['notes'] === []); Config::set('cloudflare.write_token', '');
 });
+test('after robots.txt changes on the site, Cloudflare is asked to forget its cached copy; a refusal is told, never fatal; no token means nothing', function () use ($db, $reset) {
+    $id = $reset(); $m = new ReflectionMethod(RobotsManager::class, 'purge'); $m->setAccessible(true); $API = 'https://api.cloudflare.com/client/v4'; $Z = str_repeat('d', 32); $sent = null;
+    eq($m->invoke(null, $id), '', 'no token');
+    Config::set('cloudflare.write_token', 'cf_' . str_repeat('z', 40)); $ok = fn ($r) => [200, ['Content-Type' => 'application/json'], json_encode(['success' => true, 'errors' => [], 'result' => $r])];
+    fakeWeb(["$API/zones?per_page=1&name=shop.example" => $ok([['id' => $Z, 'name' => 'shop.example']]), "$API/zones/$Z/purge_cache" => function ($r) use (&$sent, $ok) { $sent = json_decode((string)$r['body'], true); return $ok(['id' => $Z ?? 'x']); }]);
+    ok(str_contains($m->invoke(null, $id), 'was cleared')); eq($sent, ['files' => ['https://shop.example/robots.txt']]);
+    fakeWeb(["$API/zones?per_page=1&name=shop.example" => $ok([['id' => $Z, 'name' => 'shop.example']]), "$API/zones/$Z/purge_cache" => [403, [], '{}']]); ok(str_contains($m->invoke(null, $id), 'could not be cleared'));
+    Config::set('cloudflare.write_token', '');
+});

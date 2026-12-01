@@ -86,10 +86,14 @@ test('Cloudflare refusing the token is a sentence, nothing is recorded, and the 
 });
 test('the Cloudflare routes are for administrators only, the sites list says whether the token is set, and deleting a site removes its change history', function () use ($db, $reset, $web) {
     $routes = require __DIR__ . '/../../config/routes.php'; $mine = array_values(array_filter($routes, fn ($r) => str_contains($r[1], '/cloudflare')));
-    eq(count($mine), 5); foreach ($mine as $r) { eq($r[3]['role'], 'admin'); }
+    eq(count($mine), 7); foreach ($mine as $r) { eq($r[3]['role'], 'admin'); }
     $id = $reset(); $d = resp(fn () => (new Sitewright\Core\SiteController())->list([])); eq($d['json']['data']['cloudflare_ready'], true);
     $db->insert('cloudflare_changes', ['site_id' => $id, 'zone_id' => str_repeat('a', 32), 'zone_name' => 'z', 'fix' => 'brotli', 'kind' => 'setting', 'target' => 'brotli']);
     resp(fn () => (new Sitewright\Core\SiteController())->delete(['id' => (string)$id])); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_cloudflare_changes')['n'], 0);
+});
+test('deleting a site also deletes its saved Cloudflare copy', function () use ($db, $reset) {
+    $id = $reset(); $db->insert('cloudflare_snapshot', ['site_id' => $id, 'area' => 'zone', 'data' => '{}', 'fetched_at' => gmdate('Y-m-d H:i:s')]);
+    resp(fn () => (new Sitewright\Core\SiteController())->delete(['id' => (string)$id])); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_cloudflare_snapshot')['n'], 0);
 });
 
 test('own addresses skip security: nothing without addresses; bad and wide ones are refused; the rule goes FIRST with the same skips the owner uses; a changed list replaces only our rule; a zone whose own skip rule already has them is covered', function () use ($db, $reset, $web, $fix, $ed, $skip, &$st) {

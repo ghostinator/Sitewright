@@ -17,10 +17,10 @@ foreach (App::pageHeaders() as $k => $v) { header("$k: $v"); }
 
 $views = [
     'dashboard' => 'Dashboard', 'seo-analysis' => 'SEO Analysis', 'competitor' => 'Competitor Analysis', 'watchlist' => 'Watchlist', 'site-audit' => 'Site Audit', 'opportunities' => 'Search Opportunities', 'analytics' => 'Analytics', 'traffic' => 'Traffic',
-    'content-ai' => 'Content AI', 'local-seo' => 'Local SEO', 'image-seo' => 'Image SEO', 'robots' => 'Robots.txt', 'sitemaps' => 'Sitemaps',
+    'content-ai' => 'Content AI', 'local-seo' => 'Local SEO', 'image-seo' => 'Image SEO', 'robots' => 'Robots.txt', 'sitemaps' => 'Sitemaps', 'cloudflare' => 'Cloudflare',
     '404-monitor' => '404 Log', 'redirections' => 'Redirect Rules', 'account' => 'My Account', 'sites' => 'Sites', 'certificates' => 'Certificates', 'alerts' => 'Alerts', 'users' => 'Users', 'audit' => 'Audit Log', 'settings' => 'Settings',
 ];
-$adminViews = ['sites', 'certificates', 'alerts', 'users', 'audit', 'settings', 'robots'];
+$adminViews = ['sites', 'certificates', 'alerts', 'users', 'audit', 'settings', 'robots', 'cloudflare'];
 $seoAdminViews = ['robots'];   // administrators only, but listed with the SEO tools
 $slug = trim(App::relativePath(), '/');
 $view = $slug === '' ? 'dashboard' : $slug;
@@ -334,6 +334,11 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                     </div>
                 </div></div>
 
+                <div class="view" id="view-cloudflare"><div class="card">
+                    <h3>Cloudflare</h3>
+                    <p class="text-muted">Everything Sitewright can read from the chosen site's Cloudflare zone, in one place: DNS, rules and cache, SSL and security, email, and the AI crawler controls. It shows a saved copy that refreshes by itself (Settings, Integrations); press <em>Refresh now</em> to read it again. Choose a site in the header.</p>
+                </div>
+                <div id="cloudflare-console" class="list-area"></div></div>
                 <div class="view" id="view-robots"><div class="card">
                     <h3>Robots.txt</h3>
                     <p class="text-muted">Tells search engines and AI crawlers which parts of the site to leave alone, and where the sitemaps are. Choose a site in the header: set what you want, see the file Sitewright would write next to the site's live one, then copy or download it, or apply it straight to a Discourse forum. <strong>Disallow</strong> stops crawling, not indexing: to keep a page out of search results use <strong>Pages to leave out</strong> on the Site Audit page.</p>

@@ -62,6 +62,19 @@ final class CloudflareEdit
         return null;
     }
 
+    /** A read-only GET for the snapshot: the decoded `result`, or null when Cloudflare has nothing there (404). Other refusals throw. */
+    public function read(string $path): mixed
+    {
+        $r = $this->call('GET', $path, null, true);
+        return ($r['__status'] ?? 0) === 404 ? null : ($r['result'] ?? null);
+    }
+
+    /** Asks Cloudflare to forget its cached copy of these addresses (they must be on the zone). */
+    public function purge(string $zone, array $urls): void
+    {
+        $this->call('POST', '/zones/' . $zone . '/purge_cache', ['files' => array_values($urls)]);
+    }
+
     /** What Cloudflare's bot settings say (read only): is its managed robots.txt on, and are AI bots blocked. @return array{managed:?bool,ai_bots:?string} */
     public function botSettings(string $zone): array
     {

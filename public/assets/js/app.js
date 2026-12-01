@@ -352,6 +352,39 @@
         window.__rbCf = d.cloudflare || {}; const cfn = (d.cloudflare && d.cloudflare.notes) || [];
         setContent(container, el('div', {}, ...cfn.map(n => el('div', { class: 'alert alert-warn' }, n.text, ' ', n.fix ? smallButton(n.label, 'robots-cf', site.id, 'btn-primary') : null)), d.cloudflare && d.cloudflare.error ? muted('Cloudflare settings not read: ' + d.cloudflare.error) : null, el('div', { class: 'rb-grid' }, form, preview)));
     }
+    // ---- the central Cloudflare page: the saved copy of everything read from the site's zone
+    const cfVal = v => v === null || v === undefined ? '-' : (typeof v === 'object' ? JSON.stringify(v) : String(v)).slice(0, 160);
+    const cfTable = (head, rows) => el('table', { class: 'table' }, el('thead', {}, el('tr', {}, ...head.map(h => el('th', { text: h })))), el('tbody', {}, ...rows.map(r => el('tr', {}, ...r.map(c => el('td', { text: cfVal(c) }))))));
+    const cfCard = (title, area, ...body) => el('div', { class: 'card' }, el('h4', { text: title }), area && area.error ? el('div', { class: 'alert alert-warn', text: 'Not read: ' + area.error }) : null, ...body);
+    function renderCloudflareConsole(box, site, d) {
+        const A = d.areas || {}, dat = k => (A[k] && A[k].data) || null, kids = [];
+        const when = d.fetched_at ? 'Read ' + d.fetched_at + ' UTC' : 'Not read yet';
+        kids.push(el('div', { class: 'card' }, el('p', {}, el('strong', { text: d.zone ? d.zone.name : site.name }), ' ', el('small', { class: 'text-muted', text: when }), ' ', smallButton('Refresh now', 'cloudflare-refresh', site.id, 'btn-primary'))));
+        if (!d.configured) { kids.push(el('div', { class: 'alert alert-warn', text: 'Add the Cloudflare token for changes first (Settings, Integrations).' })); setContent(box, ...kids); return; }
+        if (A.zone && A.zone.error) { kids.push(el('div', { class: 'alert alert-warn', text: A.zone.error })); setContent(box, ...kids); return; }
+        if (!d.fetched_at) { kids.push(muted('Nothing has been read for this site yet. Press Refresh now.')); setContent(box, ...kids); return; }
+        const z = dat('zone'); if (z) kids.push(cfCard('Zone', A.zone, cfTable(['Name', 'Status', 'Plan', 'Name servers'], [[z.name, z.status + (z.paused ? ' (paused)' : ''), z.plan, (z.name_servers || []).join(', ')]])));
+        const sec = dat('security') || {}, bot = sec.bot, ai = dat('ai');
+        kids.push(cfCard('AI and crawlers', A.ai, bot ? cfTable(['Setting', 'Value'], [['Cloudflare\'s managed robots.txt', bot.is_robots_txt_managed ? 'on' : 'off'], ['Block AI bots', bot.ai_bots_protection], ['AI training', bot.ai_training], ['AI search', bot.ai_search], ['AI user agents', bot.ai_user], ['AI agents', bot.ai_agents], ['Content bots', bot.content_bots_protection], ['Bot fight mode', bot.fight_mode ? 'on' : 'off'], ['Crawler protection', bot.crawler_protection]]) : muted('Cloudflare\'s bot settings were not read' + (sec.errors && sec.errors.bot ? ': ' + sec.errors.bot : '.')),
+            ai && ai.robots ? muted('What Cloudflare sees in the live robots.txt: ' + Object.keys(ai.robots.user_agents || {}).length + ' crowd(s) of crawlers, ' + (ai.robots.sitemaps || []).length + ' sitemap(s)' + (ai.robots.content_signals ? ', content signals ' + JSON.stringify(ai.robots.content_signals) : '') + '.') : null));
+        const dns = dat('dns'); if (dns) kids.push(cfCard('DNS (' + dns.total + ' records)', A.dns, cfTable(['Type', 'Name', 'Content', 'Proxied', 'TTL'], dns.records.map(r => [r.type, r.name, r.content, r.proxied ? 'yes' : 'no', r.ttl === 1 ? 'auto' : r.ttl])), dns.truncated ? muted('Only the first ' + dns.records.length + ' are kept.') : null, muted('DNSSEC: ' + (dns.dnssec ? dns.dnssec.status : 'not read') + (dns.flatten_all_cnames ? '; all CNAMEs flattened' : ''))));
+        const rl = dat('rules'); if (rl) {
+            const rows = []; Object.entries(rl.phases || {}).forEach(([k, ph]) => (ph.rules || []).forEach(r => rows.push([k.replace(/_/g, ' '), r.description || '(no description)', r.action, r.enabled ? 'on' : 'off', r.expression])));
+            kids.push(cfCard('Rules and cache', A.rules, rows.length ? cfTable(['Kind', 'Description', 'Action', 'State', 'When'], rows) : muted('No rules in redirects, cache, firewall, transform, origin, rate limiting or error pages.'), (rl.page_rules || []).length ? cfTable(['Page rule', 'Status', 'Actions'], rl.page_rules.map(p => [(p.targets || []).join(', '), p.status, (p.actions || []).map(a => a.id).join(', ')])) : muted('No page rules.')));
+        }
+        const st = dat('settings') || {}, pick = ['ssl', 'min_tls_version', 'tls_1_3', 'always_use_https', 'automatic_https_rewrites', 'security_level', 'browser_cache_ttl', 'security_header', 'brotli', 'http3', 'early_hints', 'rocket_loader', 'email_obfuscation', 'hotlink_protection', 'waf', 'challenge_ttl', 'development_mode', 'cache_level'];
+        kids.push(cfCard('SSL and security', A.security, cfTable(['Setting', 'Value'], pick.filter(k => st[k]).map(k => [k, st[k].value])), (sec.certificates || []).length ? cfTable(['Certificate', 'Hosts', 'Status', 'Valid days'], sec.certificates.map(c => [c.type, (c.hosts || []).join(', '), c.status, c.validity_days])) : null, muted('Health checks: ' + ((sec.healthchecks || []).length) + '. Managed headers and Page Shield are read too.')));
+        const em = dat('email'); if (em) kids.push(cfCard('Email (DMARC)', A.email, em.dmarc ? el('div', {}, el('p', { text: 'DMARC Management is ' + (em.dmarc.enabled ? 'on' : 'off') + (em.dmarc.status ? '. Cloudflare says: ' + em.dmarc.status.replace(/-/g, ' ') : '.') }), (em.dmarc.records || []).length ? cfTable(['Type', 'Name', 'Content'], em.dmarc.records.map(r => [r.type, r.name, r.content])) : null) : muted('DMARC Management was not read.'), em.routing ? muted('Email routing: ' + (em.routing.enabled ? 'on' : 'off')) : null));
+        kids.push(el('details', { class: 'card' }, el('summary', { text: 'All ' + Object.keys(st).length + ' zone settings' }), cfTable(['Setting', 'Value', 'Changed'], Object.entries(st).map(([k, v]) => [k, v.value, v.modified_on]))));
+        setContent(box, ...kids);
+    }
+    const loadCloudflareConsole = async () => {
+        const box = document.getElementById('cloudflare-console'); if (!box) return;
+        if (!siteId || !isAdmin()) { setContent(box, muted(isAdmin() ? 'Choose a site in the header.' : 'Only administrators can see this page.')); return; }
+        setContent(box, muted('Loading…'));
+        const site = siteList.find(x => x.id === Number(siteId)); if (!site) return;   // loadSiteOptions calls this again when the list arrives
+        try { renderCloudflareConsole(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/cloudflare/console')); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
+    };
     const loadRobots = async () => {
         const box = document.getElementById('robots-manager'); if (!box) return;
         if (!siteId || !isAdmin()) { setContent(box, muted(isAdmin() ? 'Choose a site in the header.' : 'Only administrators can manage robots.txt.')); return; }
@@ -1679,7 +1712,7 @@
     // ------------------------------------------------------------------ navigation
 
     const TITLES = { dashboard: 'Dashboard', 'seo-analysis': 'SEO Analysis', competitor: 'Competitor Analysis', watchlist: 'Watchlist', alerts: 'Alerts', 'site-audit': 'Site Audit', opportunities: 'Search Opportunities', analytics: 'Analytics', traffic: 'Traffic', 'content-ai': 'Content AI',
-        'local-seo': 'Local SEO', 'image-seo': 'Image SEO', robots: 'Robots.txt', sitemaps: 'Sitemaps', '404-monitor': '404 Log', redirections: 'Redirect Rules',
+        'local-seo': 'Local SEO', 'image-seo': 'Image SEO', robots: 'Robots.txt', cloudflare: 'Cloudflare', sitemaps: 'Sitemaps', '404-monitor': '404 Log', redirections: 'Redirect Rules',
         account: 'My Account', sites: 'Sites', certificates: 'Certificates', users: 'Users', audit: 'Audit Log', settings: 'Settings' };
     const viewUrl = v => BASE + (v === 'dashboard' ? '/' : '/' + v);
 
@@ -1706,7 +1739,7 @@
         document.getElementById('page-title').textContent = TITLES[view];
         document.title = 'Sitewright - ' + TITLES[view];
         if (push) history.pushState({ view }, '', viewUrl(view));
-        const loaders = { opportunities: () => { loadOpportunities(); loadForumSearches(); }, robots: loadRobots, 'image-seo': () => { loadImageSeo(); }, dashboard: loadDashboard, watchlist: loadWatchlist, alerts: loadAlerts, 'site-audit': () => { loadSiteAudits(); loadPageRules(); }, analytics: () => { loadAnalytics(); loadGsc(); loadGaLinks(); }, traffic: () => { loadTraffic(); loadTrafficSources(); loadGa(); loadVisits(); }, 'content-ai': loadAiStatus, 'local-seo': loadLocations, '404-monitor': load404, redirections: loadRedirections, sitemaps: loadSitemaps, account: loadAccount, sites: loadSites, certificates: loadCertificates, users: loadUsers, audit: () => loadAudit(false), settings: loadSettings };
+        const loaders = { opportunities: () => { loadOpportunities(); loadForumSearches(); }, robots: loadRobots, cloudflare: loadCloudflareConsole, 'image-seo': () => { loadImageSeo(); }, dashboard: loadDashboard, watchlist: loadWatchlist, alerts: loadAlerts, 'site-audit': () => { loadSiteAudits(); loadPageRules(); }, analytics: () => { loadAnalytics(); loadGsc(); loadGaLinks(); }, traffic: () => { loadTraffic(); loadTrafficSources(); loadGa(); loadVisits(); }, 'content-ai': loadAiStatus, 'local-seo': loadLocations, '404-monitor': load404, redirections: loadRedirections, sitemaps: loadSitemaps, account: loadAccount, sites: loadSites, certificates: loadCertificates, users: loadUsers, audit: () => loadAudit(false), settings: loadSettings };
         syncExportLinks();
         if (loaders[view]) loaders[view]();
         loadAllSitesSummary(view);
@@ -1743,7 +1776,7 @@
             sel.value = String(siteId);
         }
         prefillForms();
-        const rb = document.getElementById('robots-manager'); if (rb && rb.textContent.startsWith('Loading')) loadRobots();   // opened with a site already chosen: the list was not there yet when the page first asked
+        const rb = document.getElementById('robots-manager'); if (rb && rb.textContent.startsWith('Loading')) loadRobots(); const cb = document.getElementById('cloudflare-console'); if (cb && cb.textContent.startsWith('Loading')) loadCloudflareConsole();   // opened with a site already chosen: the list was not there yet when the page first asked
     }
     /** Results of the last analysis belong to the site that was chosen when it ran, so they go when the site changes (they would otherwise sit under another site's name). */
     const RUN_RESULTS = ['seo-results', 'competitor-results', 'ai-results', 'image-results', 'sitemap-results'];
@@ -2478,6 +2511,7 @@
             try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/cloudflare/apply', { fix: n.fix, confirm: false }); showToast(r.message); } catch (e) { showToast(e.message); }
             loadRobots();
         },
+        'cloudflare-refresh': async t => { t.disabled = true; t.textContent = 'Reading Cloudflare…'; try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/cloudflare/refresh', {}); showToast(r.message || 'Refreshed'); } catch (e) { showToast(e.message); } loadCloudflareConsole(); },
         'robots-sm': t => { const b = document.getElementById('rb-sitemaps'), u = t.dataset.url; const ls = b.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean).filter(x => x !== u); if (t.dataset.op === 'add') ls.push(u); b.value = ls.join('\n'); showToast('Press "Save the choices" to keep it'); },
         'robots-copy': async () => { const t = document.getElementById('rb-result'); try { await navigator.clipboard.writeText(t.value); showToast('Copied'); } catch (e) { t.select(); showToast('Select and copy it (this browser did not allow copying)', 'error'); } },
         'robots-download': () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([document.getElementById('rb-result').value], { type: 'text/plain' })); a.download = 'robots.txt'; document.body.append(a); a.click(); a.remove(); },

@@ -30,7 +30,7 @@ final class Jobs
     }
 
     /** Work that is queued on purpose and waits its turn: not counted against the per-user quota, but bounded together by limits.waiting_jobs. */
-    public const WAITING_TYPES = ['site_audit', 'site_seo', 'site_profile', 'site_expiry', 'site_sync', 'discourse_sync', 'piwigo_sync', 'piwigo_plugin_sync', 'piwigo_scan', 'piwigo_suggest', 'piwigo_apply', 'discourse_reports', 'media_scan', 'gsc_sync', 'ga_sync', 'traffic_sync', 'clarity_pull'];
+    public const WAITING_TYPES = ['site_audit', 'site_seo', 'site_profile', 'site_expiry', 'site_sync', 'discourse_sync', 'cloudflare_snapshot', 'piwigo_sync', 'piwigo_plugin_sync', 'piwigo_scan', 'piwigo_suggest', 'piwigo_apply', 'discourse_reports', 'media_scan', 'gsc_sync', 'ga_sync', 'traffic_sync', 'clarity_pull'];
 
     /** @param array<string,mixed> $payload */
     public static function enqueue(string $type, array $payload, ?int $userId = null, int $delaySeconds = 0, int $maxAttempts = 1): int
@@ -151,7 +151,7 @@ final class Jobs
         $db = Database::getInstance();
         $db->query("UPDATE `{$db->t('jobs')}` SET status = 'failed', finished_at = NOW(), error = :e, error_status = :s WHERE id = :id", ['e' => mb_substr($message, 0, 500), 's' => $status, 'id' => $id]);
         Logger::warn('job_failed', ['job' => $id, 'type' => $job['type'], 'status' => $status, 'reason' => $message]);
-        if (!in_array($job['type'], ['mail', 'alert', 'site_sync', 'gsc_sync', 'site_profile', 'site_expiry', 'cert_issue', 'media_scan', 'site_import', 'discourse_sync', 'piwigo_sync', 'piwigo_plugin_sync', 'piwigo_scan', 'piwigo_suggest', 'piwigo_apply', 'discourse_reports', 'site_seo', 'traffic_sync', 'clarity_pull', 'ga_sync'], true)) {   // a failing alert must not raise another alert; syncs raise their own, more specific one; a site that cannot be read is no outage
+        if (!in_array($job['type'], ['mail', 'alert', 'site_sync', 'gsc_sync', 'site_profile', 'site_expiry', 'cert_issue', 'media_scan', 'site_import', 'discourse_sync', 'cloudflare_snapshot', 'piwigo_sync', 'piwigo_plugin_sync', 'piwigo_scan', 'piwigo_suggest', 'piwigo_apply', 'discourse_reports', 'site_seo', 'traffic_sync', 'clarity_pull', 'ga_sync'], true)) {   // a failing alert must not raise another alert; syncs raise their own, more specific one; a site that cannot be read is no outage
             Alerts::notify('job_failed', "Job #$id ({$job['type']}) failed: $message", 'warning');
         }
     }
@@ -171,6 +171,7 @@ final class Jobs
         if ($type === 'cert_issue') { return Certificates::handleJob($payload); }
         if ($type === 'site_import') { return SiteImport::handleJob($payload); }
         if ($type === 'media_scan') { return MediaFill::handleJob($payload); }
+        if ($type === 'cloudflare_snapshot') { return CloudflareSnapshot::handleJob($payload); }
         if ($type === 'discourse_sync') { return Discourse::handleJob($payload); }
         if ($type === 'piwigo_sync') { return Piwigo::handleJob($payload); }
         if ($type === 'piwigo_plugin_sync') { return PiwigoPlugin::handleJob($payload); }

@@ -234,6 +234,17 @@ final class RobotsManager
         } catch (JobRetryException $e) { throw new JobFailedException('Could not reach the site: ' . $e->getMessage(), 502); }
     }
 
+    /** After robots.txt changed on the site: ask Cloudflare to forget its cached copy (best effort; never fails the apply). @return string a sentence for the user, or '' */
+    private static function purge(int $siteId): string
+    {
+        if (!CloudflareEdit::configured() || ($cf = CloudflareEdit::fromConfig()) === null) { return ''; }
+        try {
+            $db = Database::getInstance(); $site = $db->fetchOne('SELECT base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]); $base = rtrim((string)($site['base_url'] ?? ''), '/'); $zone = $cf->zoneFor((string)parse_url($base, PHP_URL_HOST));
+            if ($zone === null || $base === '') { return ''; }
+            $cf->purge($zone['id'], [$base . '/robots.txt']); return ' Cloudflare\'s cached copy of robots.txt was cleared.';
+        } catch (CloudflareException $e) { return ' Cloudflare\'s cached copy could not be cleared (' . mb_substr($e->getMessage(), 0, 120) . ').'; }
+    }
+
     private static function remember(int $siteId, ?string $method): void
     {
         $db = Database::getInstance();
@@ -249,14 +260,15 @@ final class RobotsManager
             if ($v['blocks_everything'] && !$confirm) { throw new JobFailedException('This text keeps every search engine out of the whole site.', 409); }
             $now = self::pluginCall($siteId, $method, 'GET', null);
             if ($method === 'wordpress' && ($now['physical_file'] ?? false) === true) { throw new JobFailedException('A real robots.txt file sits in this site\'s folder, and the web server shows that file instead of WordPress\'s. Delete or rename it (it is not touched from here), then apply again.', 409); }
-            self::pluginCall($siteId, $method, 'POST', ['text' => $v['result']]); self::remember($siteId, $method); self::readLive($siteId);
+            self::pluginCall($siteId, $method, 'POST', ['text' => $v['result']]); self::remember($siteId, $method); $pg = self::purge($siteId); self::readLive($siteId);
             Audit::log('robots_apply', isset($user['id']) ? (int)$user['id'] : null, (string)($user['username'] ?? ''), 'site #' . $siteId . ', ' . $method);
-            return ['message' => 'robots.txt is now set on the site. You can take it away again with "Remove Sitewright\'s robots.txt".'];
+            return ['message' => 'robots.txt is now set on the site. You can take it away again with "Remove Sitewright\'s robots.txt".' . $pg];
         }
         if ($method !== 'discourse' || !Discourse::status($siteId)['connected']) { throw new JobFailedException('This site cannot be changed from here: copy or download the text and put it in the site\'s root as robots.txt.', 409); }
         $v = self::view($siteId); $o = $v['options'];
         $text = $o['mode'] === 'block' ? self::merge(DiscourseSeo::robots($siteId)['text'], $v['generated']) : $v['generated'];   // the forum's own text is the base, not the public file (a CDN may add to that one)
-        $r = DiscourseSeo::saveRobots($siteId, $text, $confirm, $user); self::readLive($siteId);
+        $r = DiscourseSeo::saveRobots($siteId, $text, $confirm, $user); $pg = self::purge($siteId); self::readLive($siteId);
+        if ($pg !== '' && isset($r['message']) && is_string($r['message'])) { $r['message'] .= $pg; }
         return $r;
     }
 
@@ -265,8 +277,8 @@ final class RobotsManager
     {
         $db = Database::getInstance(); $row = $db->fetchOne('SELECT applied_method FROM `' . $db->t('site_robots') . '` WHERE site_id = :s', ['s' => $siteId]);
         $m = (string)($row['applied_method'] ?? ''); if (!in_array($m, ['wordpress', 'piwigo'], true)) { throw new JobFailedException('Sitewright has not put a robots.txt on this site.', 409); }
-        self::pluginCall($siteId, $m, 'POST', ['text' => null]); self::remember($siteId, null); self::readLive($siteId);
+        self::pluginCall($siteId, $m, 'POST', ['text' => null]); self::remember($siteId, null); $pg = self::purge($siteId); self::readLive($siteId);
         Audit::log('robots_revert', isset($user['id']) ? (int)$user['id'] : null, (string)($user['username'] ?? ''), 'site #' . $siteId . ', ' . $m);
-        return ['message' => 'Sitewright\'s robots.txt is removed; the site\'s own file is back.'];
+        return ['message' => 'Sitewright\'s robots.txt is removed; the site\'s own file is back.' . $pg];
     }
 }

@@ -84,7 +84,7 @@ final class Config
                 'endpoint' => 'https://generativelanguage.googleapis.com/v1beta/models',
             ],
             'azure' => ['endpoint' => '', 'deployment' => '', 'api_key' => '', 'api_version' => 'v1'],
-            'cloudflare' => ['write_token' => '', 'skip_ips' => '', 'hsts_months' => 6, 'hsts_subdomains' => false, 'min_tls' => '1.2', 'shield_extra_paths' => []],
+            'cloudflare' => ['write_token' => '', 'skip_ips' => '', 'hsts_months' => 6, 'hsts_subdomains' => false, 'min_tls' => '1.2', 'shield_extra_paths' => [], 'refresh_hours' => 6],
             'piwigo' => ['batch_size' => 25, 'batch_minutes' => 10],
             'piwigo_ai' => ['voice' => 'Describe plainly what the photo shows: the subject, the setting and the light. Be factual and neutral, in the third person. No jokes, opinions, drama or commentary, and no first person.', 'batch' => 20, 'geocode' => 'off', 'picture_size' => 'xlarge', 'detail' => 'high'],
             'session' => [

@@ -122,7 +122,7 @@ final class SiteController
         $id = Validator::id($params['id'] ?? null);
         $site = $this->find($id);
         Database::getInstance()->delete('sites', ['id' => $id]);
-        foreach (['site_profile', 'site_remote', 'site_pages', 'site_seo', 'site_expiry', 'media_missing', 'site_discourse', 'site_piwigo', 'site_piwigo_plugin', 'cloudflare_changes', 'discourse_changes', 'discourse_reports', 'site_robots', 'piwigo_photos', 'site_clarity', 'clarity_pulls', 'ga_links', 'ga_daily', 'ga_rows', 'traffic_links', 'traffic_daily', 'traffic_paths', 'traffic_referrers', 'traffic_breakdown'] as $t) { Database::getInstance()->delete($t, ['site_id' => $id]); }
+        foreach (['site_profile', 'site_remote', 'site_pages', 'site_seo', 'site_expiry', 'media_missing', 'site_discourse', 'site_piwigo', 'site_piwigo_plugin', 'cloudflare_changes', 'cloudflare_snapshot', 'discourse_changes', 'discourse_reports', 'site_robots', 'piwigo_photos', 'site_clarity', 'clarity_pulls', 'ga_links', 'ga_daily', 'ga_rows', 'traffic_links', 'traffic_daily', 'traffic_paths', 'traffic_referrers', 'traffic_breakdown'] as $t) { Database::getInstance()->delete($t, ['site_id' => $id]); }
         Audit::log('site_removed', null, '', $site['name']);
         Response::success('Site removed (its rules and 404 entries are kept)');
     }

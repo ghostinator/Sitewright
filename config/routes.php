@@ -120,6 +120,8 @@ return [
     ['GET',    '/api/sites/{id}/page-rules',       $C . 'SiteRulesController@show',   ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/page-rules',       $C . 'SiteRulesController@save',   ['role' => 'admin']],
     ['GET',    '/api/sites/{id}/cloudflare',       $C . 'CloudflareController@show',  ['role' => 'admin']],
+    ['GET',    '/api/sites/{id}/cloudflare/console', $C . 'CloudflareController@console', ['role' => 'admin']],
+    ['POST',   '/api/sites/{id}/cloudflare/refresh', $C . 'CloudflareController@refresh', ['role' => 'admin', 'limit' => 'media']],
     ['POST',   '/api/sites/{id}/cloudflare/apply', $C . 'CloudflareController@apply', ['role' => 'admin', 'limit' => 'media']],
     ['POST',   '/api/sites/{id}/cloudflare/ips',   $C . 'CloudflareController@ips',   ['role' => 'admin']],
     ['POST',   '/api/cloudflare/apply-all',        $C . 'CloudflareController@applyAll', ['role' => 'admin', 'limit' => 'media']],
