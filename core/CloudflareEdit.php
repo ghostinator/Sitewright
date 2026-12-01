@@ -62,6 +62,13 @@ final class CloudflareEdit
         return null;
     }
 
+    /** What Cloudflare's bot settings say (read only): is its managed robots.txt on, and are AI bots blocked. @return array{managed:?bool,ai_bots:?string} */
+    public function botSettings(string $zone): array
+    {
+        $r = $this->call('GET', '/zones/' . $zone . '/bot_management')['result'] ?? [];
+        return ['managed' => isset($r['is_robots_txt_managed']) ? (bool)$r['is_robots_txt_managed'] : null, 'ai_bots' => isset($r['ai_bots_protection']) && is_string($r['ai_bots_protection']) ? $r['ai_bots_protection'] : null];
+    }
+
     public function setting(string $zone, string $id): mixed
     {
         return $this->call('GET', '/zones/' . $zone . '/settings/' . rawurlencode($id))['result']['value'] ?? null;

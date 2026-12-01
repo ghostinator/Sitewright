@@ -349,7 +349,8 @@
             el('p', {}, smallButton('Copy', 'robots-copy', site.id), ' ', smallButton('Download robots.txt', 'robots-download', site.id), ' ', (d.can_apply || []).length ? profileButton('Apply to the ' + ((d.can_apply[0] === 'discourse') ? 'forum' : 'site'), 'robots-apply', site.id, d.can_apply[0], 'btn-primary') : null, ' ', d.applied ? smallButton('Remove Sitewright\'s robots.txt', 'robots-revert', site.id) : null),
             (d.can_apply || []).length ? muted(d.can_apply[0] === 'discourse' ? 'Applying changes the forum through its admin API (needs a key that may write); it is logged and can be undone from the forum\'s settings panel on the Sites page.' : 'Applying sends the text to the site through the Sitewright plugin (the site owner ticked this in the plugin settings); it is logged, and "Remove" brings the site\'s own robots.txt back.') : muted(d.apply_hint || 'Sitewright cannot change this site\'s file yet: download it and put it in the site\'s root folder as robots.txt (or paste it where the site keeps it).'),
             el('h4', { text: 'The site\'s live robots.txt' }), el('p', {}, state, ' ', d.live_at ? el('small', { class: 'text-muted', text: 'Read ' + d.live_at + ' UTC' }) : null), live, el('p', {}, smallButton('Read it now', 'robots-read', site.id)));
-        setContent(container, el('div', { class: 'rb-grid' }, form, preview));
+        const cfn = (d.cloudflare && d.cloudflare.notes) || [];
+        setContent(container, el('div', {}, ...cfn.map(n => el('div', { class: 'alert alert-warn', text: n })), d.cloudflare && d.cloudflare.error ? muted('Cloudflare could not be read for this check: ' + d.cloudflare.error) : null, el('div', { class: 'rb-grid' }, form, preview)));
     }
     const loadRobots = async () => {
         const box = document.getElementById('robots-manager'); if (!box) return;

@@ -90,6 +90,28 @@ final class RobotsManager
         return $out;
     }
 
+    /** True when the file as served carries Cloudflare's managed block or content signals (Cloudflare adds them above the site's own file). */
+    public static function cloudflareInText(?string $t): bool
+    {
+        return $t !== null && preg_match('/^#\s*(BEGIN|END) Cloudflare Managed|^Content-Signal:|^#\s*As a condition of accessing this website/mi', $t) === 1;
+    }
+
+    /** What Cloudflare does to this domain's robots.txt, read only. @return array{in_file:bool,managed:?bool,ai_bots:?string,notes:list<string>,error:?string} */
+    public static function cloudflare(int $siteId, ?string $live, array $opt): array
+    {
+        $o = ['in_file' => self::cloudflareInText($live), 'managed' => null, 'ai_bots' => null, 'notes' => [], 'error' => null];
+        if (CloudflareEdit::configured() && ($cf = CloudflareEdit::fromConfig()) !== null) {
+            try {
+                $db = Database::getInstance(); $site = $db->fetchOne('SELECT base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]); $zone = $cf->zoneFor((string)parse_url((string)($site['base_url'] ?? ''), PHP_URL_HOST));
+                if ($zone !== null) { $b = $cf->botSettings($zone['id']); $o['managed'] = $b['managed']; $o['ai_bots'] = $b['ai_bots']; }
+            } catch (CloudflareException $e) { $o['error'] = $e->getMessage(); }
+        }
+        $on = $o['managed'] === true || ($o['managed'] === null && $o['in_file']);
+        if ($on) { $o['notes'][] = 'Cloudflare adds its own robots.txt rules (its "managed robots.txt" and content signals) above this file for this domain. Yours still apply, but the AI crawlers Cloudflare turns away stay turned away whatever you write here, and its content signals state its AI choices. Change them in the Cloudflare dashboard (Security, Bots, or AI Crawl Control).'; }
+        if (($o['ai_bots'] ?? 'disabled') !== 'disabled' && $o['ai_bots'] !== null) { $o['notes'][] = 'Cloudflare is set to block AI bots at its edge (' . $o['ai_bots'] . '), so they never reach the site' . (($opt['ai'] ?? 'allow') === 'allow' ? ', even though your choice here is to let AI crawlers read it. To let them in, change it at Cloudflare.' : '.'); }
+        return $o;
+    }
+
     /** The robots.txt (or, in "block" mode, the managed block) for these choices. @param list<string> $sitemaps */
     public static function build(array $opt, string $platform, array $sitemaps): string
     {
@@ -164,9 +186,10 @@ final class RobotsManager
         $o = self::options($siteId); if ($forum && !self::hasSaved($siteId)) { $o['mode'] = 'block'; $o['platform_rules'] = false; }   // a forum keeps Discourse's own file and gets a block added
         $sm = self::sitemapsFor($siteId, $platform, $o); $gen = self::build($o, $platform, $sm); $live = self::stored($siteId);
         $final = $o['mode'] === 'block' ? self::merge((string)$live['text'], $gen) : $gen;
-        $inSync = $live['text'] !== null && self::normalize($live['text']) === self::normalize($final);
+        $cfl = self::cloudflare($siteId, $live['text'], $o); $nf = self::normalize($final); $nl = $live['text'] === null ? '' : self::normalize($live['text']);
+        $inSync = $live['text'] !== null && ($nl === $nf || ($cfl['in_file'] && str_ends_with($nl, $nf)));   // Cloudflare puts its block above the site's own file
         [$can, $hint] = self::targets($siteId, $platform, $forum); $db = Database::getInstance(); $ap = $db->fetchOne('SELECT applied_method, applied_at FROM `' . $db->t('site_robots') . '` WHERE site_id = :s', ['s' => $siteId]);
-        return ['platform' => $platform, 'options' => $o, 'ai_agents' => self::AI_AGENTS, 'platform_defaults' => self::platformRules($platform), 'sitemaps' => $sm, 'sitemap_advice' => self::advice($siteId, $platform, $sm, $live['text']), 'generated' => $gen, 'result' => $final, 'live' => $live['text'], 'live_status' => $live['status'], 'live_at' => $live['at'], 'in_sync' => $inSync,
+        return ['platform' => $platform, 'options' => $o, 'ai_agents' => self::AI_AGENTS, 'platform_defaults' => self::platformRules($platform), 'sitemaps' => $sm, 'cloudflare' => $cfl, 'sitemap_advice' => self::advice($siteId, $platform, $sm, $live['text']), 'generated' => $gen, 'result' => $final, 'live' => $live['text'], 'live_status' => $live['status'], 'live_at' => $live['at'], 'in_sync' => $inSync,
             'can_apply' => $can, 'apply_hint' => $hint, 'applied' => ($ap['applied_method'] ?? null) !== null ? ['method' => $ap['applied_method'], 'at' => $ap['applied_at']] : null, 'blocks_everything' => DiscourseSeo::blocksEverything($final)];
     }
 
