@@ -733,3 +733,12 @@ details.how-to ol { margin: 6px 0 0; padding-left: 20px; } details.how-to li { m
 .rules-field textarea, .sg-style textarea { display: block; width: 100%; box-sizing: border-box; min-height: 130px; padding: 10px; font-size: 1rem; font-family: inherit; }
 .sg-style input[type="text"], .sg-style input:not([type]) { display: block; width: 100%; box-sizing: border-box; padding: 9px; font-size: 1rem; }
 .sg-style select { max-width: 100%; }
+
+/* Discourse SEO tools: cards in a grid, each setting on its own row */
+.dt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 0 24px; align-items: start; }
+.dt-grid > .card { min-width: 0; }
+.dt-setting { padding: 10px 0; border-bottom: 1px solid var(--border); }
+.dt-setting:last-child { border-bottom: 0; }
+.dt-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+.dt-row input[type="text"] { flex: 1 1 200px; min-width: 0; padding: 8px; font-size: 1rem; }
+#dt-robots { display: block; width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: .95rem; padding: 10px; }

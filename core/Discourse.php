@@ -38,7 +38,7 @@ final class Discourse
     }
 
     /** @return array{user:string,key:string}|null */
-    private static function credentials(int $siteId): ?array
+    public static function credentials(int $siteId): ?array
     {
         $db = Database::getInstance();
         $r = $db->fetchOne('SELECT api_user, key_enc FROM `' . $db->t('site_discourse') . '` WHERE site_id = :s', ['s' => $siteId]);

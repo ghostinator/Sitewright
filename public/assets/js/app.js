@@ -294,7 +294,7 @@
      */
     function renderDiscourse(container, site, d) {
         const nodes = [el('h4', { text: 'Discourse forum: ' + site.name })];
-        if (!d.connected) nodes.push(muted('Connect the forum\'s admin API (no plugin to install) and Sitewright reads, with GET requests only: the Discourse version and whether a newer one exists, plugins, themes and components that are behind, the problems Discourse lists on its admin dashboard, and the public community counts. In Discourse: Admin, API, New API Key, User level "Single User" (an administrator), Scope "Read-only".'));
+        if (!d.connected) nodes.push(muted('Connect the forum\'s admin API (no plugin to install) and Sitewright reads (a key that may also write unlocks the SEO tools, and nothing is changed unless an administrator presses its button): the Discourse version and whether a newer one exists, plugins, themes and components that are behind, the problems Discourse lists on its admin dashboard, and the public community counts. In Discourse: Admin, API, New API Key, User level "Single User" (an administrator). Scope "Read-only" is enough for reading; to use the SEO tools (settings, robots.txt, permalinks) make the key "Global" or give it write access to those, and connect it again.'));
         else {
             if (d.state === 'error' && d.error) nodes.push(el('div', { class: 'alert alert-error', text: d.error }));
             if (d.data) {
@@ -309,7 +309,7 @@
                 const on = (x.plugins || []).filter(p => p.enabled).length;
                 if ((x.plugins || []).length) nodes.push(muted(on + ' of ' + x.plugins.length + ' plugins enabled: ' + x.plugins.filter(p => p.enabled).map(p => p.name + (p.version ? ' ' + p.version : '')).join(', ')));
             } else nodes.push(muted(d.state === 'unknown' ? 'Reading the forum…' : 'Nothing read yet.'));
-            nodes.push(el('p', {}, smallButton('Check now', 'discourse-check', site.id, 'btn-primary'), ' ', smallButton('Disconnect', 'discourse-disconnect', site.id)));
+            nodes.push(el('p', {}, smallButton('Open the SEO tools', 'discourse-tools', site.id, 'btn-primary'), ' ', smallButton('Check now', 'discourse-check', site.id), ' ', smallButton('Disconnect', 'discourse-disconnect', site.id)));
         }
         const form = el('form', { class: 'form', attrs: { id: 'discourse-form', autocomplete: 'off' }, data: { id: site.id } },
             el('div', { class: 'form-row' }, el('label', { text: 'Discourse user name ', attrs: { for: 'discourse-user' } }, el('input', { attrs: { id: 'discourse-user', required: 'required', maxlength: '60' } })),
@@ -319,6 +319,46 @@
         nodes.push(el('details', {}, el('summary', { text: d.connected ? 'Change the key' : 'Connect' }), form));
         if (!d.connected) form.parentNode.setAttribute('open', 'open');
         setContent(container, ...nodes); addClose(container);
+    }
+
+    // ------------------------------------------------------------------ Discourse SEO tools (the admin API; each change logged and undoable)
+    const DSET_HELP = { allow_index_in_robots_txt: 'Off tells search engines to stay away from the whole forum.', login_required: 'On hides the forum from visitors and search engines.' };
+    function renderDiscourseSettings(container, site, d) {
+        const rows = (d.settings || []).map(x => {
+            const input = x.type === 'bool' ? el('select', { attrs: { id: 'dts-' + x.name, 'aria-label': x.name } }, el('option', { text: 'on (true)', attrs: { value: 'true' } }), el('option', { text: 'off (false)', attrs: { value: 'false' } })) : el('input', { attrs: { id: 'dts-' + x.name, type: 'text', maxlength: '500', 'aria-label': x.name } });
+            input.value = x.value;
+            return el('div', { class: 'dt-setting' }, el('strong', { text: x.name }), x.changed ? el('span', { class: 'badge', text: 'changed from default' }) : null, x.description ? muted(x.description) : null, DSET_HELP[x.name] ? el('small', { class: 'text-muted', text: DSET_HELP[x.name] }) : null,
+                el('div', { class: 'dt-row' }, input, smallButton('Save', 'discourse-setting-save', x.name, 'btn-primary')), x.changed ? muted('Default: ' + (x.default || '(empty)')) : null);
+        });
+        setContent(container, el('h4', { text: 'Search settings' }), muted('The forum\'s own settings that matter for search. Each change is shown here first, kept with the old value and can be undone below.'), ...(rows.length ? rows : [muted('The forum has none of the settings Sitewright manages.')]));
+    }
+    function renderDiscourseRobots(container, site, d) {
+        const ta = el('textarea', { attrs: { id: 'dt-robots', rows: '14', maxlength: '100000', spellcheck: 'false' } }); ta.value = d.text || '';
+        setContent(container, el('h4', { text: 'robots.txt' }), muted(d.overridden ? 'This forum uses a robots.txt that was edited (not Discourse\'s own).' : 'This forum uses Discourse\'s own robots.txt. Saving a change replaces it with your text.'), ta,
+            el('p', {}, smallButton('Save robots.txt', 'discourse-robots-save', site.id, 'btn-primary'), ' ', d.overridden ? smallButton('Back to Discourse\'s own', 'discourse-robots-reset', site.id) : null), muted('A file that tells every crawler to stay away from the whole forum asks for a confirmation.'));
+    }
+    function renderDiscoursePermalinks(container, site, d) {
+        const type = el('select', { attrs: { id: 'dtp-type', 'aria-label': 'Goes to' } }, ...(d.types || []).map(t => el('option', { text: { topic_id: 'a topic (its number)', post_id: 'a post (its number)', category_id: 'a category (its number)', tag_name: 'a tag (its name)', user_id: 'a user (their number)', external_url: 'an address' }[t] || t, attrs: { value: t } })));
+        const rows = (d.permalinks || []).map(p => el('tr', {}, el('td', { class: 'break-all', text: p.url }), el('td', { text: p.kind }), el('td', { class: 'break-all', text: p.target }), el('td', {}, smallButton('Remove', 'discourse-permalink-remove', p.id, 'btn-danger'))));
+        setContent(container, el('h4', { text: 'Permalinks (the forum\'s redirects)' }), muted('An old path on the forum that now goes to a topic, category, tag or address. The old path must start with /.'),
+            el('div', { class: 'dt-row' }, el('input', { attrs: { id: 'dtp-url', type: 'text', maxlength: '300', placeholder: '/old-page', 'aria-label': 'Old path' } }), type, el('input', { attrs: { id: 'dtp-value', type: 'text', maxlength: '500', placeholder: '42', 'aria-label': 'Where it goes' } }), smallButton('Add', 'discourse-permalink-add', site.id, 'btn-primary')),
+            rows.length ? tableOf(['Old path', 'Goes to', 'Which', ''], rows) : muted('No permalinks yet.'));
+    }
+    function renderDiscourseReports(container, site, d) {
+        const HOURS = { 0: 'only when I ask', 6: 'every 6 hours', 12: 'every 12 hours', 24: 'every day', 72: 'every 3 days', 168: 'every week' };
+        const timer = el('select', { attrs: { id: 'dt-timer', 'aria-label': 'Refresh the reports' }, data: { change: 'discourse-timer' } }, ...(d.choices || [0, 6, 12, 24, 72, 168]).map(h => el('option', { text: HOURS[h] || (h + ' hours'), attrs: { value: String(h) } })));
+        timer.value = String(Number(d.refresh_hours) || 0);
+        const blocks = Object.keys(d.reports || {}).map(k => {
+            const r = d.reports[k]; const rows = (r.rows || []).slice(0, 30).map(row => el('tr', {}, ...row.map(c => el('td', { class: 'break-all', text: c === null || c === undefined ? '' : String(c) }))));
+            return el('div', {}, el('h5', { text: r.label }), r.error ? el('div', { class: 'alert alert-error', text: r.error }) : null, r.fetched_at ? el('small', { class: 'text-muted', text: 'Read ' + r.fetched_at + ' UTC' }) : null,
+                rows.length ? el('div', { class: 'scroll-box scroll-tall' }, tableOf(r.columns || [], rows)) : muted(r.fetched_at ? 'Nothing in the last 30 days.' : 'Not read yet.'));
+        });
+        setContent(container, el('h4', { text: 'What members search for, and who visits' }), muted('The forum\'s own reports for the last 30 days, kept in Sitewright: opening this asks the forum nothing. Searches that find nothing are topics your forum could answer.'),
+            el('p', {}, smallButton('Read the reports now', 'discourse-reports-refresh', site.id, 'btn-primary'), ' ', el('label', { class: 'inline-label' }, 'Refresh on its own: ', timer)), ...blocks);
+    }
+    function renderDiscourseChanges(container, site, d) {
+        const rows = (d.changes || []).map(c => el('li', {}, c.kind + ' ' + c.target + ' | ' + c.at + ' UTC by ' + (c.by || 'unknown') + ' ', c.undone_at ? el('span', { class: 'badge', text: 'undone' }) : smallButton('Undo', 'discourse-change-undo', c.id)));
+        setContent(container, ...(rows.length ? [el('h4', { text: 'Changes Sitewright made on the forum' }), el('ul', {}, ...rows)] : []));
     }
 
     const CLARITY_PART = { all: 'Totals for the last 24 hours', URL: 'By page', Source: 'By source' };
@@ -1481,7 +1521,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderPiwigoWording, renderCloudflare, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderDiscourseSettings, renderDiscourseRobots, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -1808,6 +1848,18 @@
         catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); box.classList.remove('hidden'); }
     };
     let discourseSiteId = null;
+    const DT = { settings: ['dt-settings', 'seo-settings', renderDiscourseSettings], robots: ['dt-robots-card', 'robots', renderDiscourseRobots], permalinks: ['dt-permalinks', 'permalinks', renderDiscoursePermalinks], reports: ['dt-reports', 'reports', renderDiscourseReports], changes: ['dt-changes', 'changes', renderDiscourseChanges] };
+    const loadDiscourseTool = async which => {
+        const [id, path, fn] = DT[which], box = document.getElementById(id), site = siteList.find(x => x.id === Number(discourseSiteId)); if (!box || !site) return;
+        try { fn(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(discourseSiteId) + '/discourse/' + path)); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
+    };
+    const loadDiscourseTools = () => {
+        const box = document.getElementById('discourse-tools'); if (!box) return;
+        setContent(box, el('h4', { text: 'Discourse SEO tools' }), muted('Through the forum\'s admin API. Changing things needs an API key that may write; reading works with any admin key.'),
+            el('div', { class: 'dt-grid' }, ...Object.values(DT).map(([id]) => el('div', { class: 'card', attrs: { id } }, muted('Loading…')))));
+        addClose(box); box.classList.remove('hidden');
+        for (const k of Object.keys(DT)) loadDiscourseTool(k);
+    };
     const loadDiscourse = async () => {
         const box = document.getElementById('discourse-panel'); if (!box || !discourseSiteId) return;
         const site = siteList.find(s => s.id === Number(discourseSiteId)); if (!site) return;
@@ -2209,6 +2261,7 @@
     window.addEventListener('beforeunload', e => { if (settingsData && Object.keys(settingsState.edits).length) { e.preventDefault(); e.returnValue = ''; } });
     document.addEventListener('input', e => {
         if (e.target.id === 'settings-search') { settingsState.q = e.target.value.trim(); if (settingsData) drawSettings(); return; }
+        if (e.target.dataset && e.target.dataset.change === 'discourse-timer') { apiRequest('POST', '/sites/' + encodeURIComponent(discourseSiteId) + '/discourse/reports/timer', { hours: Number(e.target.value) }).then(() => showToast('Saved: the reports refresh ' + e.target.options[e.target.selectedIndex].text + '.')).catch(err => showToast(err.message, 'error')); return; }
         if (e.target.dataset && e.target.dataset.change === 'piwigo-scan-timer') { apiRequest('POST', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/scan-timer', { hours: Number(e.target.value) }).then(() => showToast('Saved: the photo list refreshes ' + e.target.options[e.target.selectedIndex].text + '.')).catch(err => showToast(err.message, 'error')); return; }
         if (e.target.dataset && e.target.dataset.change === 'piwigo-album') { piwigoAlbum = Number(e.target.value) || 0; piwigoPhotos.offset = 0; piwigoSuggest.offset = 0; piwigoSuggest.editing = null; loadPiwigoPhotos(); loadPiwigoSuggest(); return; }
         if (e.target.dataset && e.target.dataset.change === 'piwigo-sg-preset') { const p = sgPresets[Number(e.target.value)]; const ta = document.getElementById('sg-style'); if (p && ta) ta.value = p.text; return; }
@@ -2364,6 +2417,34 @@
         },
         'piwigo-plugin-unpair': async t => { if (!confirm('Unpair the plugin? The stored secret is deleted; the plugin stays installed in the gallery.')) return; await apiRequest('DELETE', '/sites/' + encodeURIComponent(t.dataset.id) + '/piwigo/plugin'); showToast('Unpaired'); loadPiwigo(); },
         'piwigo-disconnect': async t => { if (!confirm('Disconnect the gallery? The stored key and everything read from it are deleted.')) return; await apiRequest('DELETE', '/sites/' + encodeURIComponent(t.dataset.id) + '/piwigo'); showToast('Disconnected'); loadPiwigo(); },
+        'discourse-tools': t => { discourseSiteId = t.dataset.id; loadDiscourseTools(); const b = document.getElementById('discourse-tools'); if (b && b.scrollIntoView) b.scrollIntoView({ block: 'nearest' }); },
+        'discourse-setting-save': async t => {
+            const name = t.dataset.id, v = document.getElementById('dts-' + name).value;
+            if (!confirm('Change "' + name + '" on the forum to "' + v + '"? It is logged with the old value and can be undone.')) return;
+            try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(discourseSiteId) + '/discourse/seo-settings', { name, value: v }); showToast(r.message); } catch (e) { showToast(e.message, 'error'); }
+            loadDiscourseTool('settings'); loadDiscourseTool('changes');
+        },
+        'discourse-robots-save': async () => {
+            const text = document.getElementById('dt-robots').value; let confirmed = false;
+            try { await apiRequest('POST', '/sites/' + encodeURIComponent(discourseSiteId) + '/discourse/robots', { text }); showToast('robots.txt saved'); }
+            catch (e) { if (/whole forum/.test(e.message) && confirm(e.message + ' Save it anyway?')) { try { await apiRequest('POST', '/sites/' + encodeURIComponent(discourseSiteId) + '/discourse/robots', { text, confirm: true }); showToast('robots.txt saved'); confirmed = true; } catch (e2) { showToast(e2.message, 'error'); } } else if (!/whole forum/.test(e.message)) showToast(e.message, 'error'); }
+            loadDiscourseTool('robots'); loadDiscourseTool('changes');
+        },
+        'discourse-robots-reset': async () => { if (!confirm('Go back to Discourse\'s own robots.txt?')) return; try { const r = await apiRequest('DELETE', '/sites/' + encodeURIComponent(discourseSiteId) + '/discourse/robots'); showToast(r.message); } catch (e) { showToast(e.message, 'error'); } loadDiscourseTool('robots'); loadDiscourseTool('changes'); },
+        'discourse-permalink-add': async () => {
+            try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(discourseSiteId) + '/discourse/permalinks', { url: document.getElementById('dtp-url').value, type: document.getElementById('dtp-type').value, value: document.getElementById('dtp-value').value }); showToast(r.message); } catch (e) { showToast(e.message, 'error'); }
+            loadDiscourseTool('permalinks'); loadDiscourseTool('changes');
+        },
+        'discourse-permalink-remove': async t => { if (!confirm('Remove this permalink from the forum? It can be undone.')) return; try { const r = await apiRequest('DELETE', '/sites/' + encodeURIComponent(discourseSiteId) + '/discourse/permalinks/' + encodeURIComponent(t.dataset.id)); showToast(r.message); } catch (e) { showToast(e.message, 'error'); } loadDiscourseTool('permalinks'); loadDiscourseTool('changes'); },
+        'discourse-change-undo': async t => {
+            if (!confirm('Undo this change on the forum?')) return;
+            try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(discourseSiteId) + '/discourse/changes/' + encodeURIComponent(t.dataset.id) + '/undo', {}); showToast(r.message); } catch (e) { showToast(e.message, 'error'); }
+            for (const k of Object.keys(DT)) loadDiscourseTool(k);
+        },
+        'discourse-reports-refresh': async () => {
+            const box = document.getElementById('dt-reports'); try { await runJob('/sites/' + encodeURIComponent(discourseSiteId) + '/discourse/reports/refresh', {}, box, 'Reading the forum\'s reports'); showToast('Reports read'); } catch (e) { showToast(e.message, 'error'); }
+            loadDiscourseTool('reports');
+        },
         'discourse-open': t => { discourseSiteId = t.dataset.id; loadDiscourse().then(() => { const b = document.getElementById('discourse-panel'); if (b && b.scrollIntoView) b.scrollIntoView({ block: 'nearest' }); }); },
         'discourse-check': async t => {
             const box = document.getElementById('discourse-panel');

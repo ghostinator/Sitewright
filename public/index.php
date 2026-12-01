@@ -433,6 +433,7 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                 <div id="site-panels">
                     <div id="site-profile" class="list-area site-panel hidden"></div>
                     <div id="discourse-panel" class="list-area site-panel hidden"></div>
+                    <div id="discourse-tools" class="list-area site-panel hidden"></div>
                     <div id="piwigo-panel" class="list-area site-panel hidden"></div>
                     <div id="cloudflare-panel" class="list-area site-panel hidden"></div>
                     <div id="clarity-panel" class="list-area site-panel hidden"></div>

@@ -1068,7 +1068,7 @@ test('discourse: before connecting it explains what is needed and shows only the
   const { SW, box } = load();
   const site = { id: 5, name: 'Forum' };
   SW.renderDiscourse(box, site, { connected: false, api_user: null, state: null, error: null, fetched_at: null, data: null });
-  assert.match(box.textContent, /no plugin to install.*GET requests only.*Read-only/s); assert.equal(box.querySelector('#discourse-key').type, 'password'); assert.equal(box.querySelector('#discourse-form').dataset.id, '5');
+  assert.match(box.textContent, /no plugin to install.*Sitewright reads.*Read-only.*SEO tools/s); assert.equal(box.querySelector('#discourse-key').type, 'password'); assert.equal(box.querySelector('#discourse-form').dataset.id, '5');
   assert.equal(box.querySelector('details').hasAttribute('open'), true); assert.equal(box.querySelectorAll('[data-action]').length, 0);
   const data = { installed: '3.4.1', latest: '3.5.0', behind: 2, plugins: [{ name: 'solved', version: '0.1', enabled: true }, { name: 'poll', version: null, enabled: false }], themes_total: 3,
     themes_behind: [{ name: 'Tag Icons', component: true, commits_behind: 1 }], problems: [{ priority: 'high', message: 'Email is not working' }, { priority: 'low', message: 'Slow' }], stats: { topics_count: 1200, users_count: 340, bogus: 5 }, title: 'T' };
@@ -1076,7 +1076,7 @@ test('discourse: before connecting it explains what is needed and shows only the
   assert.match(box.textContent, /Discourse 3\.4\.1.*3\.5\.0 is available \(2 versions behind\).*read 2026-11-28 10:00:00 UTC/s); assert.match(box.textContent, /Tag Icons \(component\), 1 commit/);
   assert.match(box.textContent, /Email is not working/); assert.ok(box.querySelector('.badge-bad')); assert.match(box.textContent, /Topics1,200/); assert.match(box.textContent, /Members340/); assert.ok(!/bogus/i.test(box.textContent));
   assert.match(box.textContent, /1 of 2 plugins enabled: solved 0\.1/); assert.equal(box.querySelector('#discourse-user').value, 'adm'); assert.equal(box.querySelector('#discourse-key').value, '');
-  assert.deepEqual([...box.querySelectorAll('[data-action]')].map(b => b.dataset.action), ['discourse-check', 'discourse-disconnect']); assert.equal(box.querySelector('details').hasAttribute('open'), false);
+  assert.deepEqual([...box.querySelectorAll('[data-action]')].map(b => b.dataset.action), ['discourse-tools', 'discourse-check', 'discourse-disconnect']); assert.equal(box.querySelector('details').hasAttribute('open'), false);
   box.replaceChildren(); SW.renderDiscourse(box, site, { connected: true, api_user: 'adm', state: 'error', error: 'The forum refused the key.', fetched_at: null, data: null }); assert.match(box.querySelector('.alert-error').textContent, /refused the key/); assert.match(box.textContent, /Nothing read yet/);
   box.replaceChildren(); SW.renderDiscourse(box, site, { connected: true, api_user: 'adm', state: 'ok', error: null, fetched_at: 'x', data: { ...data, behind: 0, latest: '3.4.1', themes_behind: [], problems: [] } }); assert.match(box.textContent, /Up to date/); assert.match(box.textContent, /None\./);
   for (const p of PAYLOADS) { box.replaceChildren(); SW.renderDiscourse(box, { id: 5, name: p }, { connected: true, api_user: 'a', state: 'ok', error: p, fetched_at: p, data: { ...data, installed: p, themes_behind: [{ name: p, component: false, commits_behind: 1 }], problems: [{ priority: 'high', message: p }], plugins: [{ name: p, version: p, enabled: true }] } });
@@ -1347,4 +1347,25 @@ test('renderPageRules: two boxes with the saved rules, what the plugin will do i
   box.replaceChildren(); SW.renderPageRules(box, site, { audit: '', noindex: '', global: [], plugin: { paired: true, noindex: false, version: '1.2.0' } }); assert.match(box.textContent, /does not have "noindex" switched on/);
   box.replaceChildren(); SW.renderPageRules(box, site, { audit: '', noindex: '', global: [], plugin: { paired: false, noindex: false, version: null } }); assert.match(box.textContent, /no Sitewright plugin for Piwigo paired/);
   for (const p of PAYLOADS) { box.replaceChildren(); SW.renderPageRules(box, { id: 1, name: p }, { audit: p, noindex: p, global: [p], plugin: { paired: true, noindex: true, version: p } }); box.querySelectorAll('textarea').forEach(f => f.remove()); assertInert(box, p, 'renderPageRules'); }
+});
+
+test('discourse SEO tools: settings with save buttons (bool as a choice), robots.txt with save and reset, permalinks with add and remove, reports as kept tables with a timer, changes with undo; hostile text from the forum stays inert', () => {
+  const { SW, box } = load(); const site = { id: 4, name: 'Forum' };
+  SW.renderDiscourseSettings(box, site, { settings: [{ name: 'title', value: 'My forum', default: 'Discourse', description: 'The name', type: 'string', changed: true }, { name: 'allow_index_in_robots_txt', value: 'true', default: 'true', description: '', type: 'bool', changed: false }] });
+  assert.equal(box.querySelector('#dts-title').value, 'My forum'); assert.equal(box.querySelector('select#dts-allow_index_in_robots_txt').value, 'true'); assert.equal(box.querySelectorAll('[data-action="discourse-setting-save"]').length, 2); assert.match(box.textContent, /changed from default/); assert.match(box.textContent, /Default: Discourse/); assert.match(box.textContent, /stay away from the whole forum/);
+  box.replaceChildren(); SW.renderDiscourseSettings(box, site, { settings: [] }); assert.match(box.textContent, /none of the settings/);
+  box.replaceChildren(); SW.renderDiscourseRobots(box, site, { text: 'User-agent: *\nDisallow: /admin/\n', overridden: true }); assert.equal(box.querySelector('#dt-robots').value, 'User-agent: *\nDisallow: /admin/\n'); assert.ok(box.querySelector('[data-action="discourse-robots-reset"]'));
+  box.replaceChildren(); SW.renderDiscourseRobots(box, site, { text: 'x', overridden: false }); assert.equal(box.querySelector('[data-action="discourse-robots-reset"]'), null);
+  box.replaceChildren(); SW.renderDiscoursePermalinks(box, site, { permalinks: [{ id: 3, url: '/old', kind: 'topic', target: '42' }], types: ['topic_id', 'external_url'] }); assert.equal(box.querySelector('[data-action="discourse-permalink-remove"]').dataset.id, '3'); assert.equal(box.querySelector('#dtp-type').options.length, 2); assert.ok(box.querySelector('[data-action="discourse-permalink-add"]'));
+  box.replaceChildren(); SW.renderDiscourseReports(box, site, { refresh_hours: 24, choices: [0, 6, 12, 24, 72, 168], reports: { search_terms: { label: 'What members search for', fetched_at: '2026-12-01 10:00:00', error: null, columns: ['Term', 'Searches'], rows: [['sacred plants', 12]] }, web_crawlers: { label: 'Crawlers', fetched_at: null, error: null, columns: [], rows: [] }, top_referred_topics: { label: 'Topics', fetched_at: '2026-12-01', error: 'This forum does not have the report', columns: [], rows: [] } } });
+  assert.equal(box.querySelector('select[data-change="discourse-timer"]').value, '24'); assert.match(box.textContent, /sacred plants/); assert.match(box.textContent, /Not read yet/); assert.match(box.textContent, /does not have the report/);
+  box.replaceChildren(); SW.renderDiscourseChanges(box, site, { changes: [{ id: 1, kind: 'setting', target: 'title', by: 'adm', at: '2026-12-01 10:00:00', undone_at: null }, { id: 2, kind: 'robots', target: 'robots.txt', by: 'adm', at: 'x', undone_at: 'y' }] }); assert.equal(box.querySelectorAll('[data-action="discourse-change-undo"]').length, 1); assert.match(box.textContent, /undone/);
+  for (const p of PAYLOADS) {
+    const strip = () => box.querySelectorAll('textarea,input,select').forEach(f => f.remove());   // the forms are legitimate controls
+    box.replaceChildren(); SW.renderDiscourseSettings(box, site, { settings: [{ name: p, value: p, default: p, description: p, type: 'string', changed: true }] }); strip(); assertInert(box, p, 'discourse settings');
+    box.replaceChildren(); SW.renderDiscourseRobots(box, site, { text: p, overridden: true }); strip(); assertInert(box, p, 'discourse robots');
+    box.replaceChildren(); SW.renderDiscoursePermalinks(box, site, { permalinks: [{ id: 1, url: p, kind: p, target: p }], types: [p] }); strip(); assertInert(box, p, 'discourse permalinks');
+    box.replaceChildren(); SW.renderDiscourseReports(box, site, { refresh_hours: 6, choices: [6], reports: { x: { label: p, fetched_at: p, error: p, columns: [p], rows: [[p, null, 3]] } } }); strip(); assertInert(box, p, 'discourse reports');
+    box.replaceChildren(); SW.renderDiscourseChanges(box, site, { changes: [{ id: 1, kind: p, target: p, by: p, at: p, undone_at: null }] }); assertInert(box, p, 'discourse changes');
+  }
 });
