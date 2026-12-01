@@ -355,7 +355,8 @@
     const loadRobots = async () => {
         const box = document.getElementById('robots-manager'); if (!box) return;
         if (!siteId || !isAdmin()) { setContent(box, muted(isAdmin() ? 'Choose a site in the header.' : 'Only administrators can manage robots.txt.')); return; }
-        const site = siteList.find(x => x.id === Number(siteId)); if (!site) return;
+        setContent(box, muted('Loading… (reading the site\'s live robots.txt and, if it uses Cloudflare, its settings)'));
+        const site = siteList.find(x => x.id === Number(siteId)); if (!site) return;   // the site list is still loading: loadSiteOptions calls this again when it arrives
         try { renderRobots(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/robots')); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
     };
     const robotsForm = () => ({
@@ -1742,6 +1743,7 @@
             sel.value = String(siteId);
         }
         prefillForms();
+        const rb = document.getElementById('robots-manager'); if (rb && rb.textContent.startsWith('Loading')) loadRobots();   // opened with a site already chosen: the list was not there yet when the page first asked
     }
     /** Results of the last analysis belong to the site that was chosen when it ran, so they go when the site changes (they would otherwise sit under another site's name). */
     const RUN_RESULTS = ['seo-results', 'competitor-results', 'ai-results', 'image-results', 'sitemap-results'];
