@@ -149,7 +149,7 @@ body {
 
 .trend { display: block; } .trend polyline { fill: none; stroke: var(--primary-color); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 
-.all-sites-summary { margin: 0 0 18px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+.all-sites-summary { }
 .all-sites-summary h4 { margin-bottom: 6px; }
 
 .data-table tr.row-selected td { background: #eef4ff; }
@@ -771,3 +771,42 @@ details.how-to ol { margin: 6px 0 0; padding-left: 20px; } details.how-to li { m
 .cf-wrap td, .cf-wrap th { overflow-wrap: anywhere; word-break: break-word; max-width: 360px; vertical-align: top; }
 .cf-finding code, #cloudflare-console code, #redirect-cf code { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
 #cloudflare-console .card, #redirect-cf .card { min-width: 0; }
+
+
+/* ---- Layout polish: room to breathe inside cards, tables that are not squashed, long text kept to a readable width ---- */
+.card h3 { margin-bottom: 16px; }
+.card h4 { font-size: 16px; color: var(--dark); margin: 0 0 12px; }
+.card > h4:not(:first-child), .card > div > h4:not(:first-child) { margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--border); }
+.card > h3 + p, .card > h4 + p { max-width: 80ch; margin-bottom: 20px; }
+.card p { margin-bottom: 14px; }
+.card p > .btn, .card p > .btn-sm { margin: 2px 6px 2px 0; }
+.card > .btn + .btn { margin-left: 8px; }
+.card form + p, .card form + .text-muted { margin-top: 16px; }
+.table, .data-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.table th, .table td, .data-table th, .data-table td { padding: 11px 16px 11px 0; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+.table th, .data-table th { font-weight: 600; color: var(--text-light); white-space: nowrap; padding-bottom: 10px; }
+.table tr:last-child td, .data-table tr:last-child td { border-bottom: 0; }
+.table td:last-child, .data-table td:last-child { padding-right: 0; }
+.table-wrap { margin: 4px 0 8px; }
+.list-item { gap: 20px; padding: 16px 18px; margin-bottom: 12px; }
+.list-item input[type="checkbox"] { margin-right: 10px; }
+.list-item-actions { flex-wrap: wrap; justify-content: flex-end; }
+.rb-field { margin: 24px 0; }
+.rb-field > strong, .rb-field > label:not(.rb-opt) { display: block; margin: 0 0 8px; font-weight: 600; }
+.rb-opt { padding: 4px 0; }
+.rb-grid { gap: 0 28px; }
+.rb-grid > .card:last-child { position: sticky; top: 16px; }
+.view.active.cols { gap: 0 28px; }
+.dashboard-grid, .stats-grid { gap: 24px; }
+.form-inline { gap: 14px; margin: 20px 0; }
+@media (max-width: 1000px) { .rb-grid > .card:last-child { position: static; } }
+.card details { margin: 0 0 18px; }
+.card details > summary { cursor: pointer; padding: 2px 0; }
+#sites-list + .card, .card + .card:not(.card-wide) { margin-top: 0; }
+.rb-grid { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.rb-grid > .card:first-child { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 28px; align-content: start; }
+.rb-grid > .card:first-child > h4, .rb-grid > .card:first-child > p { grid-column: 1 / -1; }
+.rb-grid > .card:first-child .rb-field { margin: 0 0 22px; }
+.rb-grid > .card:first-child .rb-opt { padding: 3px 0; }
+@media (max-width: 1100px) { .rb-grid { grid-template-columns: minmax(0, 1fr); } .rb-grid > .card:first-child { grid-template-columns: minmax(0, 1fr); } }
+.rb-grid > .card:first-child .rb-field { align-self: start; }

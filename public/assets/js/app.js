@@ -1870,7 +1870,7 @@
         const card = document.querySelector('#view-' + view + ' .card'); if (!card) return;
         let box = document.getElementById('summary-' + view);
         if (siteId > 0 || !SUMMARY_VIEWS.has(view)) { if (box) box.remove(); return; }
-        if (!box) { box = el('div', { class: 'all-sites-summary', attrs: { id: 'summary-' + view } }); const h = card.querySelector(':scope > h3'); card.insertBefore(box, h ? h.nextSibling : card.firstChild); }
+        if (!box) { box = el('div', { class: 'card card-wide all-sites-summary', attrs: { id: 'summary-' + view } }); const v = document.getElementById('view-' + view); v.insertBefore(box, v.firstChild); }
         try { renderSiteSummary(box, await apiRequest('GET', '/site-summary?page=' + encodeURIComponent(view))); }
         catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: 'Could not load the all-sites summary: ' + e.message })); }
     }
