@@ -69,6 +69,36 @@ final class CloudflareEdit
         return ($r['__status'] ?? 0) === 404 ? null : ($r['result'] ?? null);
     }
 
+    /** Switches Cloudflare's DMARC Management for the zone on or off; Cloudflare also makes sure its reporting address is in the DMARC record when it is turned on. */
+    public function dmarcEnable(string $zone, bool $on): void
+    {
+        $this->call('PATCH', '/zones/' . $zone . '/email/auth/dmarc-reports', ['enabled' => $on]);
+    }
+
+    /** @return ?array{id:string,content:string} the zone's _dmarc TXT record, if there is one */
+    public function dmarcRecord(string $zone, string $zoneName): ?array
+    {
+        foreach ((array)$this->read('/zones/' . $zone . '/dns_records?type=TXT&name=' . rawurlencode('_dmarc.' . $zoneName)) as $r) {
+            if (is_array($r) && is_string($r['id'] ?? null) && is_string($r['content'] ?? null) && stripos(trim($r['content'], '"'), 'v=dmarc1') === 0) { return ['id' => $r['id'], 'content' => $r['content']]; }
+        }
+        return null;
+    }
+
+    public function dnsSetContent(string $zone, string $id, string $content): void
+    {
+        $this->call('PATCH', '/zones/' . $zone . '/dns_records/' . rawurlencode($id), ['content' => $content]);
+    }
+
+    public function dnsCreateTxt(string $zone, string $name, string $content, string $comment): string
+    {
+        return (string)($this->call('POST', '/zones/' . $zone . '/dns_records', ['type' => 'TXT', 'name' => $name, 'content' => $content, 'ttl' => 3600, 'comment' => $comment])['result']['id'] ?? '');
+    }
+
+    public function dnsDelete(string $zone, string $id): void
+    {
+        $this->call('DELETE', '/zones/' . $zone . '/dns_records/' . rawurlencode($id), null, true);
+    }
+
     /** Asks Cloudflare to forget its cached copy of these addresses (they must be on the zone). */
     public function purge(string $zone, array $urls): void
     {

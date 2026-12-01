@@ -23,6 +23,8 @@ final class CloudflareFixes
         'shield' => ['Challenge visitors at the login and admin pages', 'Bots hammer the login and admin addresses of almost every site. A Managed Challenge lets real visitors through after a moment and stops most bots, and it is never a block.', 'rules', [], 'Someone who fails the challenge cannot sign in until they pass it; scripts that call the admin address (not the usual API paths) will be challenged too.'],
         'cache' => ['Cache public pages at Cloudflare', 'Pages are kept at Cloudflare for as long as the site allows, so visitors get them without waiting for the site. Logged-in visitors, carts, checkout and the admin are never cached.', 'rules', ['wordpress'], 'A change you publish can take until the cache expires to show; purge the cache in Cloudflare to show it at once.'],
         'hsts' => ['Turn on HSTS (6 months)', 'Tells browsers to use https only for this site, which closes a downgrade attack and clears the audit\'s HSTS finding. Also sends X-Content-Type-Options: nosniff.', 'setting', [], 'Browsers remember it for 6 months, so every page and subdomain-free address of the site must work on https first. Press only when the whole site does.'],
+        'dmarc_enable' => ['Turn on DMARC reports at Cloudflare', 'Cloudflare collects the DMARC reports for the domain and makes sure its reporting address is in the DMARC record, so you can see who sends mail as the domain.', 'dmarc', [], 'Cloudflare adds or fixes the _dmarc record. A new record starts in monitor mode (p=none): it changes nothing about how mail is delivered.'],
+        'dmarc_custom' => ['Add your extra address to the DMARC record', 'Adds the address(es) from Settings, Integrations to the report list of the domain\'s DMARC record (keeping Cloudflare\'s and every other tag), or creates a monitor-mode record when the domain has none.', 'dmarc', [], 'Only the report address list changes. An address on another domain needs that domain to publish an authorization record before receivers send reports.'],
         'always_https' => ['Always redirect http to https', 'Anyone who types or follows an http address is sent to https.', 'setting', [], 'Nothing breaks if the site works on https.'],
         'min_tls' => ['Refuse old TLS (1.0 and 1.1)', 'TLS 1.0 and 1.1 are broken; browsers stopped using them years ago. Sets the minimum to 1.2.', 'setting', [], 'A visitor on a very old device or program that only speaks TLS 1.0 or 1.1 can no longer connect.'],
         'early_hints' => ['Turn on Early Hints', 'Lets the browser start loading styles and scripts while the site is still working out the page.', 'setting', [], 'Safe; it can be switched off again.'],
@@ -81,7 +83,9 @@ final class CloudflareFixes
                 if (!$confirm) { Response::error('HSTS is hard to undo: browsers keep enforcing it for 6 months. Confirm that every page of the site works on https, then try again.', 409); }
             }
             $db = Database::getInstance(); $before = null; $after = null;
-            if (self::FIXES[$fix][2] === 'setting') {
+            if (self::FIXES[$fix][2] === 'dmarc') {
+                [$before, $after, $target] = self::dmarcApply($cf, $zone, $fix, $st['change']); $ids = null;
+            } elseif (self::FIXES[$fix][2] === 'setting') {
                 [$sid, $want] = self::wanted($fix, $siteId); $before = $cf->setting($zone['id'], $sid); $cf->setSetting($zone['id'], $sid, $want); $after = $want; $target = $sid; $ids = null;
             } else {
                 $ids = []; $target = $fix;
@@ -94,7 +98,7 @@ final class CloudflareFixes
                 $after = $st['change']['rules'];
             }
         } catch (CloudflareException $e) { Response::error($e->getMessage(), 502); }
-        $db->insert('cloudflare_changes', ['site_id' => $siteId, 'zone_id' => $zone['id'], 'zone_name' => $zone['name'], 'fix' => $fix, 'kind' => self::FIXES[$fix][2] === 'setting' ? 'setting' : 'rules', 'target' => $target,
+        $db->insert('cloudflare_changes', ['site_id' => $siteId, 'zone_id' => $zone['id'], 'zone_name' => $zone['name'], 'fix' => $fix, 'kind' => self::FIXES[$fix][2] === 'dmarc' ? 'dmarc' : (self::FIXES[$fix][2] === 'setting' ? 'setting' : 'rules'), 'target' => $target,
             'before_json' => json_encode($before), 'after_json' => json_encode(['value' => $after, 'rules' => $ids]), 'user_id' => isset($user['id']) ? (int)$user['id'] : null, 'username' => mb_substr((string)($user['username'] ?? ''), 0, 100)]);
         Audit::log('cloudflare_change', isset($user['id']) ? (int)$user['id'] : null, (string)($user['username'] ?? ''), $zone['name'] . ': ' . self::FIXES[$fix][0] . ' (' . $target . ')' . ($before !== null ? ', was ' . mb_substr((string)json_encode($before), 0, 120) : ''));
         return ['message' => self::FIXES[$fix][0] . ': done on ' . $zone['name'] . '. You can undo it from the list below.', 'fix' => $fix];
@@ -124,7 +128,9 @@ final class CloudflareFixes
         $cf = CloudflareEdit::fromConfig() ?? Response::error('Add the Cloudflare token for changes first (Settings, Integrations).', 409);
         try {
             $after = json_decode((string)$c['after_json'], true) ?: [];
-            if ($c['kind'] === 'setting') {
+            if ($c['kind'] === 'dmarc') {
+                self::dmarcUndo($cf, (string)$c['zone_id'], (string)$c['zone_name'], (string)$c['fix'], json_decode((string)$c['before_json'], true), $after['value'] ?? null);
+            } elseif ($c['kind'] === 'setting') {
                 $now = $cf->setting((string)$c['zone_id'], (string)$c['target']);
                 if (json_encode($now) !== json_encode($after['value'] ?? null)) { Response::error('The setting was changed at Cloudflare since Sitewright set it, so it is left as it is now.', 409); }
                 $cf->setSetting((string)$c['zone_id'], (string)$c['target'], json_decode((string)$c['before_json'], true));
@@ -137,6 +143,69 @@ final class CloudflareFixes
         return ['message' => 'Undone on ' . $c['zone_name'] . '.'];
     }
 
+    // ------------------------------------------------------------------ DMARC
+
+    /** @return list<string> the extra report addresses the owner set (Settings, Integrations) */
+    public static function dmarcExtra(): array
+    {
+        return array_values(array_unique(array_filter(array_map('strtolower', array_map('strval', (array)Config::get('cloudflare.dmarc_rua'))), static fn ($a) => preg_match('/^[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,190}\.[a-z]{2,}$/D', $a) === 1)));
+    }
+
+    /** The report addresses (rua) a DMARC record lists, lower case, as "mailto:..." entries. @return list<string> */
+    public static function dmarcRua(string $content): array
+    {
+        foreach (explode(';', trim($content, '" ')) as $part) { if (preg_match('/^\s*rua\s*=\s*(.+?)\s*$/i', $part, $m)) { return array_values(array_filter(array_map(static fn ($x) => strtolower(trim($x)), explode(',', $m[1])))); } }
+        return [];
+    }
+
+    /** A DMARC record's text with the extra addresses added to its report list; every other tag is kept, a missing record starts in monitor mode (p=none). */
+    public static function dmarcContent(?string $existing, array $extra): string
+    {
+        $tags = []; foreach (explode(';', trim((string)$existing, '" ')) as $part) { $part = trim($part); if ($part === '' || !str_contains($part, '=')) { continue; } [$k, $v] = array_map('trim', explode('=', $part, 2)); $tags[strtolower($k)] = [$k, $v]; }
+        $out = ['v' => ['v', 'DMARC1']] + $tags; if (!isset($out['p'])) { $out['p'] = ['p', 'none']; }
+        $rua = isset($out['rua']) ? array_values(array_filter(array_map('trim', explode(',', $out['rua'][1])))) : [];
+        foreach ($extra as $a) { $m = 'mailto:' . $a; if (!in_array(strtolower($m), array_map('strtolower', $rua), true)) { $rua[] = $m; } }
+        if ($rua) { $out['rua'] = ['rua', implode(',', $rua)]; }
+        return implode('; ', array_map(static fn ($t) => $t[0] . '=' . $t[1], $out));
+    }
+
+    /** @return array{status:string,note:string,change:array<string,mixed>} */
+    private static function dmarcState(CloudflareEdit $cf, string $zone, string $fix, bool $mine): array
+    {
+        try {
+            $name = (string)(((array)$cf->read('/zones/' . $zone))['name'] ?? ''); if ($name === '') { return ['status' => 'setup', 'note' => 'The zone\'s name could not be read.', 'change' => []]; }
+            if ($fix === 'dmarc_enable') {
+                $d = (array)$cf->read('/zones/' . $zone . '/email/auth/dmarc-reports'); $fine = ($d['enabled'] ?? false) === true && empty($d['status']);
+                return ['status' => $fine ? 'done' : 'todo', 'note' => $fine ? ($mine ? 'Done by Sitewright.' : 'Already on at Cloudflare.') : '', 'change' => ['enable' => true, 'status' => $d['status'] ?? null]];
+            }
+            $extra = self::dmarcExtra();
+            if (!$extra) { return ['status' => 'setup', 'note' => 'Add the extra report address in Settings, Integrations (Cloudflare: extra DMARC report address) first.', 'change' => []]; }
+            $rec = $cf->dmarcRecord($zone, $name); $new = self::dmarcContent($rec['content'] ?? null, $extra);
+            $fine = $rec !== null && !array_diff($extra, array_map(static fn ($x) => preg_replace('/^mailto:/', '', $x), self::dmarcRua($rec['content'])));
+            return ['status' => $fine ? 'done' : 'todo', 'note' => $fine ? 'Your address is already in the record.' : '', 'change' => ['record' => '_dmarc.' . $name, 'from' => $rec['content'] ?? null, 'to' => $new, 'create' => $rec === null]];
+        } catch (CloudflareException $e) {
+            return ['status' => 'setup', 'note' => 'Cloudflare did not let the token read this (' . mb_substr($e->getMessage(), 0, 120) . ').', 'change' => []];
+        }
+    }
+
+    /** @return array{0:mixed,1:mixed,2:string} before, after, target */
+    private static function dmarcApply(CloudflareEdit $cf, array $zone, string $fix, array $change): array
+    {
+        if ($fix === 'dmarc_enable') { $cf->dmarcEnable($zone['id'], true); return [['enabled' => false, 'status' => $change['status'] ?? null], ['enabled' => true], 'dmarc-reports']; }
+        $name = '_dmarc.' . $zone['name'];
+        if (!empty($change['create'])) { $id = $cf->dnsCreateTxt($zone['id'], $name, (string)$change['to'], 'Sitewright: DMARC record'); return [null, ['id' => $id, 'content' => $change['to']], $name]; }
+        $rec = $cf->dmarcRecord($zone['id'], $zone['name']); if ($rec === null || $rec['content'] !== $change['from']) { throw new CloudflareException('The DMARC record changed since it was shown. Refresh and look again.'); }
+        $cf->dnsSetContent($zone['id'], $rec['id'], (string)$change['to']); return [['id' => $rec['id'], 'content' => $rec['content']], ['id' => $rec['id'], 'content' => $change['to']], $name];
+    }
+
+    private static function dmarcUndo(CloudflareEdit $cf, string $zone, string $zoneName, string $fix, mixed $before, mixed $after): void
+    {
+        if ($fix === 'dmarc_enable') { $now = (array)$cf->read('/zones/' . $zone . '/email/auth/dmarc-reports'); if (($now['enabled'] ?? null) !== true) { Response::error('DMARC Management was changed at Cloudflare since Sitewright turned it on, so it is left as it is.', 409); } $cf->dmarcEnable($zone, false); return; }
+        $rec = $cf->dmarcRecord($zone, $zoneName); $afterContent = is_array($after) ? (string)($after['content'] ?? '') : '';
+        if ($rec === null || trim($rec['content'], '"') !== trim($afterContent, '"')) { Response::error('The DMARC record was changed since Sitewright edited it, so it is left as it is.', 409); }
+        if (is_array($before) && isset($before['content'])) { $cf->dnsSetContent($zone, $rec['id'], (string)$before['content']); } else { $cf->dnsDelete($zone, $rec['id']); }
+    }
+
     // ------------------------------------------------------------------ one fix's state
 
     /** @return array{status:string,note:string,change:array<string,mixed>} status: todo | done | covered */
@@ -144,6 +213,7 @@ final class CloudflareFixes
     {
         $db = Database::getInstance();
         $mine = $db->fetchOne('SELECT id FROM `' . $db->t('cloudflare_changes') . '` WHERE site_id = :s AND fix = :f AND undone_at IS NULL ORDER BY id DESC LIMIT 1', ['s' => $siteId, 'f' => $fix]);
+        if (self::FIXES[$fix][2] === 'dmarc') { return self::dmarcState($cf, $zone, $fix, $mine !== null); }
         if (self::FIXES[$fix][2] === 'setting') {
             [$sid, $want] = self::wanted($fix, $siteId); try { $cur = $cf->setting($zone, $sid); } catch (CloudflareException $e) { if (!str_starts_with($sid, 'bot:')) { throw $e; } $cur = null; }   // bot settings need their own permission: say so instead of failing the panel
             if ($cur === null && str_starts_with($sid, 'bot:')) { return ['status' => 'setup', 'note' => 'Cloudflare did not report this setting for the zone (the token may lack Bot Management permission, or the plan has no such setting).', 'change' => ['setting' => $sid, 'from' => null, 'to' => $want]]; }

@@ -50,3 +50,11 @@ test('a finding can be hidden with a reason and shown again; the weekly line cou
     CloudflareReview::silence($id, 'ssl_off', 'origin is behind a tunnel', $u); $r = CloudflareReview::review($id); ok(!isset($rules($r)['ssl_off']) && isset($rules($r)['perf_brotli'])); eq($r['silenced'][0]['reason'], 'origin is behind a tunnel'); eq(CloudflareReview::summaryLine($id), '');
     CloudflareReview::unsilence($id, 'ssl_off'); ok(isset($rules(CloudflareReview::review($id))['ssl_off']));
 });
+test('DMARC with an extra report address: a record that already names any report address raises no "reports cannot arrive"; a missing record offers the custom fix when an address is set; an address outside the domain explains the authorization record', function () use ($reset, $rules) {
+    $txt = fn ($c) => ['type' => 'TXT', 'name' => '_dmarc.shop.example', 'content' => $c]; $st = ['dmarc' => ['enabled' => true, 'status' => 'missing-dmarc-rua']];
+    $id = $reset(['dns' => ['records' => [$txt('"v=DMARC1; p=none; rua=mailto:me@shop.example"')]], 'email' => $st]); Config::set('cloudflare.dmarc_rua', ['me@shop.example']); $s = $rules(CloudflareReview::review($id)); ok(!isset($s['dmarc_no_rua']) && !isset($s['dmarc_extra_missing']) && !isset($s['dmarc_external_auth']));
+    $id = $reset(['dns' => ['records' => [$txt('v=DMARC1; p=none; rua=mailto:far@other.example')]], 'email' => $st]); $s = $rules(CloudflareReview::review($id)); ok(!isset($s['dmarc_no_rua'])); eq($s['dmarc_external_auth'], 'info');
+    $id = $reset(['dns' => ['records' => [$txt('v=DMARC1; p=none')]], 'email' => $st]); Config::set('cloudflare.dmarc_rua', ['me@shop.example']); $r = CloudflareReview::review($id); $s = $rules($r); eq([$s['dmarc_no_rua'], $s['dmarc_extra_missing']], ['medium', 'info']); eq(array_column($r['findings'], 'fix', 'rule')['dmarc_extra_missing'], 'dmarc_custom');
+    $id = $reset(['dns' => ['records' => []], 'email' => ['dmarc' => ['enabled' => false]]]); Config::set('cloudflare.dmarc_rua', []); eq(array_column(CloudflareReview::review($id)['findings'], 'fix', 'rule')['dmarc_missing'], 'dmarc_enable');
+    Config::set('cloudflare.dmarc_rua', ['me@shop.example']); eq(array_column(CloudflareReview::review($id)['findings'], 'fix', 'rule')['dmarc_missing'], 'dmarc_custom'); Config::set('cloudflare.dmarc_rua', []);
+});

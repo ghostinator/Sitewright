@@ -42,7 +42,7 @@ $skip = ['id' => md5('skip'), 'action' => 'skip', 'enabled' => true, 'descriptio
 test('panel: without the token it says so and touches nothing; with it, the zone is found and each fix says todo, done or covered with the exact change', function () use ($db, $reset, $web, $fix, &$st) {
     $id = $reset(); Config::set('cloudflare.skip_ips', ''); Config::set('cloudflare.write_token', ''); $p = CloudflareFixes::panel($id); eq($p['configured'], false); ok($p['error'] !== null && $p['fixes'] === []);
     Config::set('cloudflare.write_token', 'cf_' . str_repeat('x', 40)); $web(); $p = CloudflareFixes::panel($id);
-    eq([$p['zone']['name'], $p['platform']], ['shop.example', 'wordpress']); eq(array_column($p['fixes'], 'id'), ['skip_ips', 'shield', 'cache', 'hsts', 'always_https', 'min_tls', 'early_hints', 'brotli', 'http3', 'cf_managed_robots', 'cf_ai_bots']);
+    eq([$p['zone']['name'], $p['platform']], ['shop.example', 'wordpress']); eq(array_column($p['fixes'], 'id'), ['skip_ips', 'shield', 'cache', 'hsts', 'dmarc_enable', 'dmarc_custom', 'always_https', 'min_tls', 'early_hints', 'brotli', 'http3', 'cf_managed_robots', 'cf_ai_bots']);
     eq([$fix($p, 'shield')['status'], $fix($p, 'hsts')['status'], $fix($p, 'min_tls')['status'], $fix($p, 'brotli')['status']], ['todo', 'todo', 'todo', 'done']);
     eq($fix($p, 'min_tls')['change'], ['setting' => 'min_tls_version', 'from' => '1.0', 'to' => '1.2']); ok(str_contains($fix($p, 'shield')['change']['rules'][0]['expression'], '/wp-login.php'));
     ok(!array_filter($st['calls'], fn ($c) => str_starts_with($c, 'PATCH') || str_starts_with($c, 'POST') || str_starts_with($c, 'PUT') || str_starts_with($c, 'DELETE')), 'viewing changes nothing');
@@ -146,4 +146,29 @@ test('Cloudflare bot fixes: the managed robots.txt and AI bot blocking are shown
     fakeWeb($pages); $p = CloudflareFixes::panel($id); $f = array_column($p['fixes'], null, 'id'); eq([$f['cf_managed_robots']['status'], $f['cf_ai_bots']['status']], ['todo', 'todo']);
     CloudflareFixes::apply($id, 'cf_managed_robots', false, $ed); CloudflareFixes::apply($id, 'cf_ai_bots', false, $ed); eq($calls, [['is_robots_txt_managed' => false], ['ai_bots_protection' => 'disabled']]);
     $ch = $p = CloudflareFixes::panel($id)['changes']; ok(count($ch) >= 2); CloudflareFixes::undo($id, (int)$ch[0]['id'], $ed); eq(end($calls), ['ai_bots_protection' => 'block'], 'undo puts the old value back');
+});
+test('DMARC text: extra addresses are added to the report list, every other tag is kept, a missing record starts in monitor mode, nothing is added twice', function () {
+    $f = 'Sitewright\Core\CloudflareFixes';
+    eq($f::dmarcContent('"v=DMARC1; p=quarantine; pct=50; rua=mailto:cf@dmarc-reports.cloudflare.net"', ['me@shop.example']), 'v=DMARC1; p=quarantine; pct=50; rua=mailto:cf@dmarc-reports.cloudflare.net,mailto:me@shop.example');
+    eq($f::dmarcContent(null, ['me@shop.example']), 'v=DMARC1; p=none; rua=mailto:me@shop.example'); eq($f::dmarcContent('v=DMARC1; p=none; rua=mailto:ME@shop.example', ['me@shop.example']), 'v=DMARC1; p=none; rua=mailto:ME@shop.example');
+    eq($f::dmarcRua('"v=DMARC1; p=none; rua=mailto:A@x.example, mailto:b@y.example"'), ['mailto:a@x.example', 'mailto:b@y.example']);
+});
+test('DMARC fixes: Cloudflare turns reports on, the extra address is added to or creates the _dmarc record, each is logged and undoable, and a record changed meanwhile is left alone', function () use ($reset, $ed, $API, $Z) {
+    $id = $reset(); Config::set('cloudflare.dmarc_rua', ['me@shop.example']); $ok = fn ($r) => [200, ['Content-Type' => 'application/json'], json_encode(['success' => true, 'errors' => [], 'result' => $r])];
+    $cfg = ['enabled' => false, 'status' => 'missing-dmarc-report']; $rec = null; $calls = [];
+    $pages = ["$API/zones?per_page=1&name=shop.example" => $ok([['id' => $Z, 'name' => 'shop.example']]), "$API/zones/$Z" => $ok(['id' => $Z, 'name' => 'shop.example']),
+        "$API/zones/$Z/email/auth/dmarc-reports" => function ($r) use (&$cfg, $ok, &$calls) { if ($r['method'] === 'PATCH') { $b = json_decode((string)$r['body'], true); $calls[] = ['dmarc', $b]; $cfg = ['enabled' => $b['enabled']] + (!empty($b['enabled']) ? [] : ['status' => 'missing-dmarc-report']); } return $ok($cfg); },
+        "$API/zones/$Z/dns_records?type=TXT&name=_dmarc.shop.example" => function ($r) use (&$rec, $ok) { return $ok($rec ? [$rec] : []); },
+        "$API/zones/$Z/dns_records" => function ($r) use (&$rec, $ok, &$calls) { $b = json_decode((string)$r['body'], true); $calls[] = ['create', $b['name'], $b['content']]; $rec = ['id' => 'rec1', 'content' => '"' . $b['content'] . '"']; return $ok($rec); },
+        "$API/zones/$Z/dns_records/rec1" => function ($r) use (&$rec, $ok, &$calls) { if ($r['method'] === 'PATCH') { $b = json_decode((string)$r['body'], true); $calls[] = ['set', $b['content']]; $rec['content'] = $b['content']; } if ($r['method'] === 'DELETE') { $calls[] = ['delete']; $rec = null; } return $ok(['id' => 'rec1']); }];
+    fakeWeb($pages);
+    CloudflareFixes::apply($id, 'dmarc_enable', false, $ed); eq($calls[0], ['dmarc', ['enabled' => true]]);
+    CloudflareFixes::apply($id, 'dmarc_custom', false, $ed); eq($calls[1], ['create', '_dmarc.shop.example', 'v=DMARC1; p=none; rua=mailto:me@shop.example']);
+    $rec['content'] = '"v=DMARC1; p=none; rua=mailto:me@shop.example,mailto:cf@dmarc-reports.cloudflare.net"'; $chg = Sitewright\Core\Database::getInstance()->fetchAll('SELECT id, fix FROM sw_cloudflare_changes ORDER BY id'); eq(array_column($chg, 'fix'), ['dmarc_enable', 'dmarc_custom']);
+    try { CloudflareFixes::undo($id, (int)$chg[1]['id'], $ed); ok(false); } catch (ResponseException $e) { ok(str_contains($e->body, 'changed since')); }   // someone edited the record after Sitewright created it
+    $rec['content'] = '"v=DMARC1; p=none; rua=mailto:me@shop.example"'; CloudflareFixes::undo($id, (int)$chg[1]['id'], $ed); eq(end($calls), ['delete'], 'a record Sitewright created is removed again');
+    CloudflareFixes::undo($id, (int)$chg[0]['id'], $ed); eq($calls[count($calls) - 1], ['dmarc', ['enabled' => false]]);
+    $rec = ['id' => 'rec1', 'content' => '"v=DMARC1; p=reject; pct=100"']; CloudflareFixes::apply($id, 'dmarc_custom', false, $ed); eq(end($calls), ['set', 'v=DMARC1; p=reject; pct=100; rua=mailto:me@shop.example']);
+    $ch = Sitewright\Core\Database::getInstance()->fetchAll('SELECT id FROM sw_cloudflare_changes WHERE undone_at IS NULL ORDER BY id DESC LIMIT 1'); CloudflareFixes::undo($id, (int)$ch[0]['id'], $ed); eq(end($calls), ['set', '"v=DMARC1; p=reject; pct=100"']);
+    Config::set('cloudflare.dmarc_rua', []);
 });
