@@ -853,7 +853,7 @@ test('image results: with a site chosen each image has alt text and title boxes,
   const { SW, box } = load();
   const data = (over = {}) => ({ images: [{ id: 5, src: 'https://s.example/a.png', alt: 'Existing alt', title: 'T', has_alt: true, size: 1000, dimensions: '1x1', optimized: true }, { id: 6, src: 'https://s.example/b.png', alt: '', title: '', has_alt: false, size: 1000, dimensions: '1x1', optimized: false }], found: 2, skipped: 0, truncated: false, limit: 50, project_id: 3, ...over });
   SW.renderImageResults(box, data(), true);
-  const items = [...box.querySelectorAll('.img-result')]; assert.equal(items.length, 2); assert.equal(items[0].querySelector('img').getAttribute('src'), 'https://s.example/a.png', 'the picture is shown'); assert.ok(items[0].querySelector('[data-action="image-preview"]'), 'and can be looked at larger');
+  const items = [...box.querySelectorAll('.img-result')]; assert.equal(items.length, 2); assert.equal(items[0].querySelector('img').getAttribute('src'), '/api/image-proxy?u=' + encodeURIComponent('https://s.example/a.png'), 'the picture is shown (through Sitewright, which the page\'s image policy needs)'); assert.ok(items[0].querySelector('[data-action="image-preview"]'), 'and can be looked at larger');
   assert.deepEqual([items[0].querySelector('.image-alt').value, items[0].querySelector('.image-title').value, items[1].querySelector('.image-alt').value], ['Existing alt', 'T', '']);
   assert.deepEqual([...items[0].querySelectorAll('[data-action]')].map(b => b.dataset.action), ['image-preview', 'image-suggest', 'image-save', 'image-apply']);
   const apply = items[1].querySelector('[data-action="image-apply"]'); assert.deepEqual([apply.dataset.id, apply.dataset.project, apply.dataset.src], ['6', '3', 'https://s.example/b.png']);
@@ -1179,7 +1179,7 @@ test('piwigo suggestions: waiting ones can be applied, edited or skipped; applie
   assert.ok(box.querySelector('[data-action="piwigo-sg-apply-all"]')); assert.match(box.textContent, /Morning light/); assert.ok(box.textContent.includes(evil)); assert.equal(box.querySelectorAll('img,script').length, 0);
   assert.equal(box.querySelector('a').href, 'https://gallery.example/admin.php?page=photo-101');
   SW.renderPiwigoSuggestions(box, site, { azure: true, counts: {}, left: 0, state: 'pending', items: [{ ...item(1, 'pending'), thumb: 'https://gallery.example/_data/i/1-sm.jpg', page_url: 'https://gallery.example/picture.php?/1' }, { ...item(2, 'pending'), thumb: 'javascript:alert(1)' }] });
-  assert.equal(box.querySelectorAll('img.sg-thumb').length, 1, 'a picture only for an http(s) address'); assert.equal(box.querySelector('img.sg-thumb').getAttribute('src'), 'https://gallery.example/_data/i/1-sm.jpg'); assert.equal(box.querySelectorAll('.sg-card').length, 2); assert.equal(box.querySelector('[data-sg-form]'), null, 'editing happens in the big editor, not inline');
+  assert.equal(box.querySelectorAll('img.sg-thumb').length, 1, 'a picture only for an http(s) address'); assert.equal(box.querySelector('img.sg-thumb').getAttribute('src'), '/api/image-proxy?u=' + encodeURIComponent('https://gallery.example/_data/i/1-sm.jpg')); assert.equal(box.querySelectorAll('.sg-card').length, 2); assert.equal(box.querySelector('[data-sg-form]'), null, 'editing happens in the big editor, not inline');
   SW.renderPiwigoSuggestions(box, site, { azure: true, counts: { applied: 1 }, left: 0, state: 'applied', items: [item(3, 'applied')] });
   assert.ok(box.querySelector('[data-action="piwigo-sg-undo"]')); assert.equal(box.querySelector('[data-action="piwigo-sg-apply"]'), null);
   SW.renderPiwigoSuggestions(box, site, { azure: true, counts: { failed: 1 }, left: 0, state: 'failed', items: [item(4, 'failed', { error: 'Azure\'s content filter declined this photo.' })] });
@@ -1319,20 +1319,23 @@ test('renderCloudflare: a to-do fix shows the exact change, its risk and an Appl
   }
 });
 
-test('renderPiwigoSuggestions and renderPiwigoPhotos: the album picker lists the albums with their size and whether wording is set, the wording form shows the chosen album and what it inherits, the location lookup only appears for a real album; hostile album text stays inert', () => {
+test('album and wording card, photos and suggestions cards: the picker lists the albums with their size and whether wording is set, the wording form shows the chosen album and what it inherits, the location lookup only appears for a real album, the other cards say which album they follow; hostile album text stays inert', () => {
   const { SW, box } = load(); const site = { id: 3, name: 'Gallery', base_url: 'https://g.example' };
   const albums = [{ id: 8, name: 'Museums / Vehicles', count: 80, set: true }, { id: 20, name: 'Parks', count: 12, set: false }];
   const presets = [{ label: 'Objects', text: 'Focus on the main object.' }];
-  SW.renderPiwigoSuggestions(box, site, { azure: true, counts: { pending: 1 }, left: 4, state: 'pending', items: [], album: 8, albums, style: { style: 'Name the object.', location: 'Dubois, Wyoming', from: { style: null, location: null }, presets } });
+  SW.renderPiwigoWording(box, site, { album: 8, albums, style: { style: 'Name the object.', location: 'Dubois, Wyoming', from: { style: null, location: null }, presets } });
   const sel = box.querySelector('select[data-change="piwigo-album"]'); assert.ok(sel); assert.equal(sel.value, '8'); assert.equal(sel.options.length, 3); assert.match(sel.options[1].textContent, /Museums \/ Vehicles \(80\).*wording set/); assert.doesNotMatch(sel.options[2].textContent, /wording set/);
-  assert.equal(box.querySelector('#sg-style').value, 'Name the object.'); assert.equal(box.querySelector('#sg-location').value, 'Dubois, Wyoming'); assert.match(box.querySelector('summary').textContent, /Museums \/ Vehicles/); assert.ok(box.querySelector('[data-action="piwigo-sg-locate"]'));
-  box.replaceChildren(); SW.renderPiwigoSuggestions(box, site, { azure: true, counts: { pending: 0 }, left: 0, state: 'pending', items: [], album: 0, albums, style: { style: '', location: '', from: { style: 'Museums / Vehicles', location: null }, presets } });
+  assert.equal(box.querySelector('#sg-style').value, 'Name the object.'); assert.equal(box.querySelector('#sg-location').value, 'Dubois, Wyoming'); assert.match(box.textContent, /written for Museums \/ Vehicles/); assert.ok(box.querySelector('[data-action="piwigo-sg-locate"]')); assert.ok(box.querySelector('[data-action="piwigo-sg-style"]'));
+  box.replaceChildren(); SW.renderPiwigoWording(box, site, { album: 0, albums, style: { style: '', location: '', from: { style: 'Museums / Vehicles', location: null }, presets } });
   assert.equal(box.querySelector('[data-action="piwigo-sg-locate"]'), null, 'no lookup for all albums'); assert.match(box.textContent, /inherited/); assert.match(box.textContent, /Now using the wording of "Museums \/ Vehicles"/);
   box.replaceChildren(); SW.renderPiwigoPhotos(box, site, { summary: { total: 3, title: 1, description: 1, tags: 1, tags_known: true, scanned_at: '2026-11-30 10:00:00' }, items: [], albums, album: 20 }, { issue: 'any', offset: 0, limit: 50 });
-  assert.equal(box.querySelector('select[data-change="piwigo-album"]').value, '20');
+  assert.match(box.textContent, /Album: Parks/); assert.equal(box.querySelector('select[data-change="piwigo-album"]'), null, 'the picker is only in the wording card');
+  box.replaceChildren(); SW.renderPiwigoSuggestions(box, site, { azure: true, counts: { pending: 3 }, left: 2, state: 'pending', items: [], album: 8, albums, style: { style: '', location: '', from: {}, presets } });
+  assert.match(box.textContent, /Album: Museums \/ Vehicles/); assert.ok(box.querySelector('[data-action="piwigo-sg-clear"]'), 'waiting ones can be cleared'); assert.equal(box.querySelector('[data-action="piwigo-sg-undo-all"]'), null);
+  box.replaceChildren(); SW.renderPiwigoSuggestions(box, site, { azure: true, counts: { applied: 2 }, left: 0, state: 'applied', items: [], album: 0, albums, style: {} }); assert.ok(box.querySelector('[data-action="piwigo-sg-undo-all"]')); assert.equal(box.querySelector('[data-action="piwigo-sg-clear"]'), null, 'applied ones are undone first');
   for (const p of PAYLOADS) {
-    box.replaceChildren(); SW.renderPiwigoSuggestions(box, site, { azure: true, counts: { pending: 0 }, left: 0, state: 'pending', items: [], album: 1, albums: [{ id: 1, name: p, count: 1, set: true }], style: { style: p, location: p, from: { style: p, location: p }, presets: [{ label: p, text: p }] } });
-    box.querySelectorAll('textarea,input,select').forEach(f => f.remove()); assertInert(box, p, 'renderPiwigoSuggestions album');   // the wording form is a legitimate control
+    box.replaceChildren(); SW.renderPiwigoWording(box, site, { album: 1, albums: [{ id: 1, name: p, count: 1, set: true }], style: { style: p, location: p, from: { style: p, location: p }, presets: [{ label: p, text: p }] } });
+    box.querySelectorAll('textarea,input,select').forEach(f => f.remove()); assertInert(box, p, 'renderPiwigoWording');   // the wording form is a legitimate control
   }
 });
 

@@ -115,6 +115,24 @@ final class PiwigoController
         try { Response::success('Location', PiwigoSuggest::lookupLocation($id, max(0, (int)($in['album_id'] ?? 0)))); } catch (JobFailedException $e) { Response::error($e->getMessage(), $e->httpStatus >= 400 && $e->httpStatus < 600 ? $e->httpStatus : 502); }
     }
 
+    /** Remove suggestions that were not applied (of one state, for an album or all), so they can be written again. */
+    public function clearSuggestions(array $params): never
+    {
+        $id = $this->site($params); $in = Request::json();
+        try { $n = PiwigoSuggest::clear($id, (string)($in['state'] ?? ''), max(0, (int)($in['album_id'] ?? 0))); } catch (JobFailedException $e) { Response::error($e->getMessage(), $e->httpStatus >= 400 && $e->httpStatus < 600 ? $e->httpStatus : 502); }
+        Audit::log('piwigo_suggestions_cleared', null, '', 'site #' . $id . ', ' . $n . ' ' . (string)($in['state'] ?? ''));
+        Response::success($n . ' cleared.', ['cleared' => $n]);
+    }
+
+    /** Undo applied suggestions (up to 25 a call). */
+    public function undoAllSuggestions(array $params): never
+    {
+        $id = $this->site($params); $in = Request::json();
+        $r = PiwigoSuggest::undoAll($id, max(0, (int)($in['album_id'] ?? 0)));
+        Audit::log('piwigo_suggestions_undone_all', null, '', 'site #' . $id . ', ' . $r['undone'] . ' photos');
+        Response::success($r['undone'] . ' put back' . ($r['failed'] ? ', ' . $r['failed'] . ' could not be' : '') . ($r['left'] ? '; ' . $r['left'] . ' more: press again.' : '.'), $r);
+    }
+
     public function dismiss(array $params): never
     {
         $id = $this->site($params); $in = Request::json();

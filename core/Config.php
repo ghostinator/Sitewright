@@ -86,7 +86,7 @@ final class Config
             'azure' => ['endpoint' => '', 'deployment' => '', 'api_key' => '', 'api_version' => 'v1'],
             'cloudflare' => ['write_token' => '', 'skip_ips' => '', 'hsts_months' => 6, 'hsts_subdomains' => false, 'min_tls' => '1.2', 'shield_extra_paths' => []],
             'piwigo' => ['batch_size' => 25, 'batch_minutes' => 10],
-            'piwigo_ai' => ['voice' => 'Describe plainly what the photo shows: the subject, the setting and the light. Be factual and neutral, in the third person. No jokes, opinions, drama or commentary, and no first person.', 'batch' => 20, 'geocode' => 'off'],
+            'piwigo_ai' => ['voice' => 'Describe plainly what the photo shows: the subject, the setting and the light. Be factual and neutral, in the third person. No jokes, opinions, drama or commentary, and no first person.', 'batch' => 20, 'geocode' => 'off', 'picture_size' => 'xlarge', 'detail' => 'high'],
             'session' => [
                 'name' => 'sw_session', 'idle_timeout' => 1800, 'absolute_timeout' => 28800, 'secure' => null, 'remember_days' => 30,
             ],
@@ -262,6 +262,8 @@ final class Config
         foreach (['endpoint' => 'SW_AZURE_ENDPOINT', 'deployment' => 'SW_AZURE_DEPLOYMENT', 'api_key' => 'SW_AZURE_API_KEY', 'api_version' => 'SW_AZURE_API_VERSION'] as $k => $e) { if (($v = $env($e)) !== null) { $cfg['azure'][$k] = $v; } }
         if (($v = $env('SW_CLOUDFLARE_WRITE_TOKEN')) !== null) { $cfg['cloudflare']['write_token'] = $v; }
         if (($v = $env('SW_CLOUDFLARE_SKIP_IPS')) !== null) { $cfg['cloudflare']['skip_ips'] = $v; }
+        if (($v = $env('SW_PIWIGO_AI_PICTURE')) !== null) { $cfg['piwigo_ai']['picture_size'] = in_array($v, ['medium', 'large', 'xlarge', 'xxlarge'], true) ? $v : 'xlarge'; }
+        if (($v = $env('SW_PIWIGO_AI_DETAIL')) !== null) { $cfg['piwigo_ai']['detail'] = in_array($v, ['high', 'auto', 'low'], true) ? $v : 'high'; }
         if (($v = $env('SW_PIWIGO_AI_GEOCODE')) !== null) { $cfg['piwigo_ai']['geocode'] = $v === 'osm' ? 'osm' : 'off'; }
         if (($v = $env('SW_PIWIGO_BATCH_SIZE')) !== null) { $cfg['piwigo']['batch_size'] = max(5, min(50, (int)$v)); }
         if (($v = $env('SW_PIWIGO_BATCH_MINUTES')) !== null) { $cfg['piwigo']['batch_minutes'] = max(1, min(1440, (int)$v)); }

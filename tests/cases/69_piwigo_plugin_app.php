@@ -212,3 +212,13 @@ test('noindex push: with the noindex switch on (plugin 1.3.0+) the rules go in o
     fakeWeb([$url('/status') => $status()]); PiwigoPlugin::handleJob(['site_id' => $id]); eq(count($posts), 2, 'switch off: nothing sent');
     $routes = require __DIR__ . '/../../config/routes.php'; $m2 = array_values(array_filter($routes, fn ($x) => str_contains($x[1], 'page-rules'))); eq(count($m2), 2); foreach ($m2 as $x) { eq($x[3]['role'], 'admin'); }
 });
+
+test('picture proxy: shows a picture from a connected site\'s own host only (any size of it), only a real picture comes back, nothing else is fetched, and it is for editors and up', function () use ($db, $reset) {
+    $id = $reset(); $png = base64_decode(PNG_1X1); $calls = 0;
+    fakeWeb(['https://gallery.example/_data/i/1-sm.jpg' => function () use (&$calls, $png) { $calls++; return [200, ['Content-Type' => 'image/png'], $png]; }, 'https://gallery.example/page.html' => [200, ['Content-Type' => 'text/html'], '<b>x</b>'], 'https://evil.example/a.png' => function () use (&$calls, $png) { $calls++; return [200, ['Content-Type' => 'image/png'], $png]; }]);
+    $q = fn (string $u) => call(Sitewright\Core\ImageProxyController::class, 'show', ['query' => ['u' => $u]]);
+    $r = $q('https://gallery.example/_data/i/1-sm.jpg'); eq($r['status'], 200); eq($r['body'], $png); eq($r['headers']['Content-Type'], 'image/png'); ok(str_contains($r['headers']['Content-Security-Policy'], "default-src 'none'"));
+    eq($q('https://www.gallery.example/_data/i/1-sm.jpg')['status'], 502, 'the www form of a site host is allowed by name (this fake has no such page)');
+    eq([$q('https://evil.example/a.png')['status'], $calls], [403, 1], 'another host is refused before anything is fetched'); eq($q('javascript:alert(1)')['status'], 400); eq($q('')['status'], 400); eq($q('https://gallery.example/page.html')['status'], 415, 'not a picture');
+    $routes = require __DIR__ . '/../../config/routes.php'; $m = array_values(array_filter($routes, fn ($x) => str_contains($x[1], 'image-proxy'))); eq(count($m), 1); eq($m[0][3]['role'], 'editor');
+});

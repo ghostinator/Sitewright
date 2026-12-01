@@ -725,3 +725,11 @@ details.how-to ol { margin: 6px 0 0; padding-left: 20px; } details.how-to li { m
 .img-result .image-text input { display: block; width: 100%; box-sizing: border-box; padding: 9px; margin-top: 4px; font-size: 1rem; font-weight: 400; }
 .img-result-actions { margin-top: 6px; }
 .img-preview-big { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto 12px; object-fit: contain; }
+
+/* Page rules and the album wording: a label above its box, boxes the full width of their column */
+.rules-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; margin: 12px 0; }
+@media (max-width: 900px) { .rules-grid { grid-template-columns: minmax(0, 1fr); } }
+.rules-field label, .sg-style label { display: block; font-weight: 600; margin: 10px 0 4px; }
+.rules-field textarea, .sg-style textarea { display: block; width: 100%; box-sizing: border-box; min-height: 130px; padding: 10px; font-size: 1rem; font-family: inherit; }
+.sg-style input[type="text"], .sg-style input:not([type]) { display: block; width: 100%; box-sizing: border-box; padding: 9px; font-size: 1rem; }
+.sg-style select { max-width: 100%; }

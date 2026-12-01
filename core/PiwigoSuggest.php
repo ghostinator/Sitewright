@@ -198,10 +198,11 @@ final class PiwigoSuggest
     {
         $d = is_array($info['derivatives'] ?? null) ? $info['derivatives'] : [];
         $url = null;
-        foreach (['medium', 'large', 'small'] as $size) { if (is_string($d[$size]['url'] ?? null)) { $url = $d[$size]['url']; break; } }
+        $want = (string)Config::get('piwigo_ai.picture_size'); $order = ['medium' => ['medium', 'large', 'xlarge', 'small'], 'large' => ['large', 'xlarge', 'medium', 'small'], 'xlarge' => ['xlarge', 'large', 'xxlarge', 'medium', 'small'], 'xxlarge' => ['xxlarge', 'xlarge', 'large', 'medium', 'small']][$want] ?? ['xlarge', 'large', 'medium', 'small'];
+        foreach ($order as $size) { if (is_string($d[$size]['url'] ?? null)) { $url = $d[$size]['url']; break; } }   // a big enough picture to read a placard or a label; never the smallest unless it is all there is
         if ($url === null || !preg_match('#^https?://#i', $url)) { throw new JobFailedException('Piwigo gave no picture for this photo', 502); }
         $same = strcasecmp((string)parse_url($url, PHP_URL_HOST), (string)parse_url($base, PHP_URL_HOST)) === 0;   // the key goes only to the gallery's own host, for private albums
-        try { $r = SafeHttpClient::default()->request('GET', $url, ['headers' => $same ? ['X-Piwigo-API: ' . $key] : [], 'follow' => false, 'max_bytes' => 4194304, 'timeout' => 40, 'accept' => 'image/jpeg,image/png,image/webp']); }
+        try { $r = SafeHttpClient::default()->request('GET', $url, ['headers' => $same ? ['X-Piwigo-API: ' . $key] : [], 'follow' => false, 'max_bytes' => 8388608, 'timeout' => 60, 'accept' => 'image/jpeg,image/png,image/webp']); }
         catch (FetchException $e) { throw new JobFailedException('Could not get the picture: ' . $e->getMessage(), 502); }
         $type = (string)($r['content_type'] ?? '');
         if ((int)$r['status'] !== 200 || $r['body'] === '') { throw new JobFailedException('Could not get the picture (HTTP ' . (int)$r['status'] . ')', 502); }
@@ -369,6 +370,24 @@ final class PiwigoSuggest
             if (!$recent) { Jobs::enqueue('piwigo_apply', ['site_id' => (int)$r['site_id']], null, 0, 1); $n++; }
         }
         return $n;
+    }
+
+    /** Removes suggestions that were not applied (waiting, approved, skipped, no suggestion), so the next Suggest writes them again with the current wording. Applied ones are never removed here: undo them first. @return int removed */
+    public static function clear(int $siteId, string $state, int $albumId = 0): int
+    {
+        if (!in_array($state, ['pending', 'approved', 'dismissed', 'failed'], true)) { throw new JobFailedException('Applied suggestions are undone first (Undo), then they can be cleared.', 409); }
+        $db = Database::getInstance(); $sg = $db->t('piwigo_suggestions');
+        return $db->query("DELETE FROM `$sg` WHERE site_id = :s AND state = :t" . Piwigo::inAlbum($siteId, $albumId, "`$sg`.photo_id"), ['s' => $siteId, 't' => $state])->rowCount();
+    }
+
+    /** Undoes the applied suggestions of an album (or all), up to 25 a call; each goes back to waiting. @return array{undone:int,failed:int,left:int} */
+    public static function undoAll(int $siteId, int $albumId = 0): array
+    {
+        $db = Database::getInstance(); $sg = $db->t('piwigo_suggestions'); $undone = 0; $failed = 0;
+        $ids = array_map('intval', array_column($db->fetchAll("SELECT id FROM `$sg` WHERE site_id = :s AND state = 'applied'" . Piwigo::inAlbum($siteId, $albumId, "`$sg`.photo_id") . ' ORDER BY id LIMIT 25', ['s' => $siteId]), 'id'));
+        foreach ($ids as $id) { try { self::undo($siteId, $id); $undone++; } catch (JobFailedException | JobRetryException) { $failed++; } }
+        $left = (int)($db->fetchOne("SELECT COUNT(*) n FROM `$sg` WHERE site_id = :s AND state = 'applied'" . Piwigo::inAlbum($siteId, $albumId, "`$sg`.photo_id"), ['s' => $siteId])['n'] ?? 0);
+        return ['undone' => $undone, 'failed' => $failed, 'left' => $left];
     }
 
     /** Puts back what an applied suggestion replaced (the title and description as they were; tags as they were). */

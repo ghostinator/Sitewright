@@ -135,7 +135,7 @@
         if (typeof src !== 'string' || !/^https?:\/\//i.test(src)) return;
         if (typeof document.createElement('dialog').showModal !== 'function') { window.open(src, '_blank', 'noopener'); return; }
         const dlg = el('dialog', { class: 'sg-editor img-preview' }, el('p', { class: 'break-all' }, el('strong', { text: caption || src })),
-            el('img', { class: 'img-preview-big', attrs: { src, alt: caption || '' } }),
+            el('img', { class: 'img-preview-big', attrs: { src: proxied(src), alt: caption || '' } }),
             el('p', {}, el('a', { text: 'Open the image in a new tab', attrs: { href: src, target: '_blank', rel: 'noopener noreferrer' } }), ' ', el('button', { class: 'btn btn-secondary', text: 'Close', attrs: { type: 'button' }, data: { action: 'preview-close' } })));
         dlg.addEventListener('click', e => { if (e.target === dlg || (e.target.dataset && e.target.dataset.action === 'preview-close')) { dlg.close(); dlg.remove(); } });
         dlg.addEventListener('cancel', () => dlg.remove()); document.body.append(dlg); dlg.showModal();
@@ -145,7 +145,7 @@
         const project = Number(data.project_id) || 0;
         const items = data.images.map(img => {
             const editable = canEdit && img.id && !imageSiteIsPiwigo;
-            const pic = typeof img.src === 'string' && /^https?:\/\//i.test(img.src) ? el('button', { class: 'img-result-pic', attrs: { type: 'button', title: 'Look at this image', 'aria-label': 'Look at ' + img.src }, data: { action: 'image-preview', src: img.src } }, el('img', { attrs: { src: img.src, alt: '', loading: 'lazy' } })) : el('div', { class: 'img-result-pic' });
+            const pic = typeof img.src === 'string' && /^https?:\/\//i.test(img.src) ? el('button', { class: 'img-result-pic', attrs: { type: 'button', title: 'Look at this image', 'aria-label': 'Look at ' + img.src }, data: { action: 'image-preview', src: img.src } }, el('img', { attrs: { src: proxied(img.src), alt: '', loading: 'lazy' } })) : el('div', { class: 'img-result-pic' });
             const main = [el('a', { class: 'break-all img-result-url', text: img.src, attrs: { href: /^https?:\/\//i.test(String(img.src)) ? img.src : '#', target: '_blank', rel: 'noopener noreferrer' } }),
                 el('div', {}, el('small', { class: 'text-muted' }, checkTag(img.has_alt), ' ' + (img.has_alt ? 'Has alt text' : 'Missing alt text') + ' | Size: ' + fmtKB(img.size) + ' | ' + (img.dimensions || 'unknown dimensions')
                     + ' | Optimized: ' + (img.optimized === null ? 'unknown' : (img.optimized ? 'yes' : 'no'))))];
@@ -175,9 +175,8 @@
         const pl = d.plugin || {};
         const nodes = [el('h4', { text: 'Pages to leave out: ' + site.name }),
             muted('One rule per line: a path with its query, starting with / (or * for anything first), where * stands for anything. For example *lang=* matches every language variant of a page; a rule with no ? also matches the path alone.'),
-            el('label', { text: 'Leave these pages out of this site\'s audits (not crawled, not reported)', attrs: { for: 'rules-audit' } }), a,
-            (d.global || []).length ? muted('Also left out for every site (Settings, Crawl): ' + d.global.join(', ')) : null,
-            el('label', { text: 'Ask search engines not to index these pages (they are left out of audits too)', attrs: { for: 'rules-noindex' } }), n,
+            el('div', { class: 'rules-grid' }, el('div', { class: 'rules-field' }, el('label', { text: 'Leave these pages out of this site\'s audits (not crawled, not reported)', attrs: { for: 'rules-audit' } }), a, (d.global || []).length ? muted('Also left out for every site (Settings, Crawl): ' + d.global.join(', ')) : null),
+                el('div', { class: 'rules-field' }, el('label', { text: 'Ask search engines not to index these pages (they are left out of audits too)', attrs: { for: 'rules-noindex' } }), n)),
             muted(pl.paired ? (pl.noindex ? 'The gallery\'s Sitewright plugin is told these pages are "noindex" within a few minutes of saving.' : 'The gallery\'s plugin does not have "noindex" switched on yet (Piwigo, Administration, Plugins, Sitewright; plugin 1.3.0 or newer), so search engines are not asked yet. Audits already leave the pages out.') : 'This site has no Sitewright plugin for Piwigo paired, so search engines are not asked from here (use your SEO plugin or robots.txt); audits still leave the pages out.'),
             el('p', {}, smallButton('Save', 'page-rules-save', site.id, 'btn-primary'))];
         setContent(container, ...nodes);
@@ -455,7 +454,7 @@
     function renderPiwigoPhotos(container, site, data, state = { issue: 'any', offset: 0, limit: 50 }) {
         const s = data.summary, items = data.items || [], head = [el('h4', { text: 'Photos that need attention' })];
         if (!s.scanned_at) return setContent(container, ...head, muted('Not read yet. Sitewright can list the photos whose title is only the file name, that have no description, or that have no tags, with a link to edit each one in Piwigo. It only reads; nothing in the gallery is changed.'), el('p', {}, smallButton('Read the photos', 'piwigo-scan', site.id, 'btn-primary')));
-        const albumSel = (data.albums || []).length ? albumPicker(data.albums, data.album, 'piwigo-album-photos') : null;
+        const albumName = ((data.albums || []).find(a => a.id === Number(data.album)) || {}).name;
         const sel = el('select', { attrs: { id: 'piwigo-issue', 'aria-label': 'Show' }, data: { change: 'piwigo-issue' } }, ...[['any', 'Any issue'], ['title', 'Title is the file name'], ['description', 'No description'], ['tags', 'No tags']].map(([v, l]) => el('option', { text: l, attrs: { value: v } })));
         sel.value = state.issue;
         const base = String(site.base_url || '').replace(/\/+$/, '');
@@ -464,8 +463,9 @@
             el('td', {}, el('a', { text: 'Edit in Piwigo', attrs: { href: base + '/admin.php?page=photo-' + encodeURIComponent(String(i.id)), target: '_blank', rel: 'noopener noreferrer' } }), i.page_url ? ' ' : null, i.page_url ? el('a', { text: 'View', attrs: { href: i.page_url, target: '_blank', rel: 'noopener noreferrer' } }) : null)));
         const shown = state.issue === 'any' ? (Number(s.title) + Number(s.description) + (s.tags_known ? Number(s.tags) : 0) > 0) : true;
         const more = items.length === state.limit;
+        if (albumName) head.push(el('p', {}, el('strong', { text: 'Album: ' + albumName }), el('small', { class: 'text-muted', text: ' (change it in the card above)' })));
         setContent(container, ...head, el('p', { text: fmtInt(s.total) + ' photos read on ' + s.scanned_at + ' UTC: ' + fmtInt(s.title) + ' with the file name as the title, ' + fmtInt(s.description) + ' without a description, ' + (s.tags_known ? fmtInt(s.tags) + ' without tags.' : 'tags could not be read, so photos without tags are not listed.') }),
-            el('p', {}, smallButton('Read the photos again', 'piwigo-scan', site.id), ' ', albumSel, ' ', sel, ' ', smallButton('Select all shown', 'piwigo-pick-all', site.id), ' ', smallButton('Suggest for the selected', 'piwigo-suggest-selected', site.id, 'btn-primary')),
+            el('p', {}, smallButton('Read the photos again', 'piwigo-scan', site.id), ' ', sel, ' ', smallButton('Select all shown', 'piwigo-pick-all', site.id), ' ', smallButton('Suggest for the selected', 'piwigo-suggest-selected', site.id, 'btn-primary')),
             rows.length ? tableOf(['', 'Photo', 'What is missing', ''], rows) : muted(shown ? 'Nothing to show here.' : 'Every photo has a title, a description and tags.'),
             el('p', {}, state.offset > 0 ? smallButton('Previous ' + state.limit, 'piwigo-photos-prev', site.id) : null, ' ', more ? smallButton('Next ' + state.limit, 'piwigo-photos-next', site.id) : null));
     }
@@ -474,7 +474,10 @@
     let piwigoAlbum = 0;
     const piwigoSgItems = new Map();
     /** A photo's small picture: only an address on http(s) is ever used (the server keeps just the gallery's own). */
-    const thumbImg = (u, cls) => typeof u === 'string' && /^https?:\/\//i.test(u) ? el('img', { class: cls, attrs: { src: u, alt: '', loading: 'lazy' } }) : null;
+    /** Pictures from your sites are shown through Sitewright (the page's security policy only lets it load its own images). */
+    let imgBase = '';   // the app's base path, set where the app starts
+    const proxied = u => imgBase + '/api/image-proxy?u=' + encodeURIComponent(u);
+    const thumbImg = (u, cls) => typeof u === 'string' && /^https?:\/\//i.test(u) ? el('img', { class: cls, attrs: { src: proxied(u), alt: '', loading: 'lazy' } }) : null;
     /** The big editor for one suggestion: the photo, roomy fields with counters, Save or Save and apply. */
     function openSuggestionEditor(i, done) {
         if (typeof document.createElement('dialog').showModal !== 'function') { showToast('This browser cannot open the editor.', 'error'); return; }
@@ -510,23 +513,30 @@
      * Suggested titles, descriptions and tags for a gallery's photos (Azure writes them; nothing reaches the gallery until Apply).
      * d = {azure, counts:{pending,applied,dismissed,failed}, left, state, items:[{id,photo_id,name,file,issues,title,description,tags,state,error}]}; editing = suggestion id shown as a form.
      */
-    function renderPiwigoSuggestions(container, site, d, editing) {
-        const c = d.counts || {}, items = d.items || [];
-        const sel = el('select', { attrs: { id: 'piwigo-sg-state', 'aria-label': 'Show' }, data: { change: 'piwigo-sg-state' } }, ...SUGGEST_STATES.map(([v, l]) => el('option', { text: l + ' (' + fmtInt(c[v] || 0) + ')', attrs: { value: v } })));
-        sel.value = d.state || 'pending';
-        const head = [el('h5', { text: 'Suggested titles, descriptions and tags' })];
-        if (!d.azure) head.push(muted('To get suggestions, set up Azure OpenAI under Settings, Integrations (endpoint, deployment name and key). Each photo is sent to your Azure resource once, with its album and tag names; the wording is a setting (the default is a plain description of what is shown). Nothing is changed in the gallery until you press Apply.'));
+    /** The album picker and the wording for it: what to focus on, where the photos were taken. Sits above the photo and suggestion cards. */
+    function renderPiwigoWording(container, site, d) {
+        const head = [el('h4', { text: 'Album and wording' })];
         const st = d.style || {}; sgPresets = st.presets || []; const album = (d.albums || []).find(a => a.id === Number(d.album));
         const presets = el('select', { attrs: { id: 'sg-style-preset', 'aria-label': 'Start from' }, data: { change: 'piwigo-sg-preset' } }, el('option', { text: 'Start from an example…', attrs: { value: '' } }), ...(st.presets || []).map((p, n) => el('option', { text: p.label, attrs: { value: String(n) } })));
         const ta = el('textarea', { attrs: { id: 'sg-style', rows: '5', maxlength: '1000', placeholder: 'For example: focus on the main object, say what it is first, do not describe the room.' } });
         const loc = el('input', { attrs: { id: 'sg-location', maxlength: '200', placeholder: 'For example: Dubois, Wyoming' } });
         ta.value = st.style || ''; loc.value = st.location || ''; const from = st.from || {};
         const target = album ? album.name : 'all albums (the default)';
-        head.push(el('p', {}, el('strong', { text: 'Album: ' }), albumPicker(d.albums, d.album, 'piwigo-album-sg')));
-        head.push(el('details', { class: 'sg-style' }, el('summary', { text: 'How the suggestions are written for ' + target + (st.style || st.location ? ' (set)' : (from.style || from.location ? ' (inherited)' : '')) }),
+        head.splice(1, 0, el('p', {}, el('strong', { text: 'Album: ' }), albumPicker(d.albums, d.album, 'piwigo-album-sg'), el('small', { class: 'text-muted', text: ' The photo list and the suggestions below follow this choice.' })));
+        head.push(el('div', { class: 'sg-style' }, el('h5', { text: 'How the suggestions are written for ' + target + (st.style || st.location ? ' (set)' : (from.style || from.location ? ' (inherited)' : '')) }),
             muted('What the model should focus on for the photos in this album and the albums below it, and where they were taken so the wording is accurate. An album without wording uses the nearest album above it, then the all-albums default, then the general voice from Settings. The model is told never to invent names, places or dates beyond what you give. New suggestions use it; ones already written are not changed.' + (!st.style && from.style ? ' Now using the wording of "' + from.style + '".' : '')),
             el('p', {}, presets), el('label', { text: 'Instruction ', attrs: { for: 'sg-style' } }, ta), el('label', { text: 'Where the photos were taken (optional) ', attrs: { for: 'sg-location' } }, loc),
             el('p', {}, smallButton('Save', 'piwigo-sg-style', site.id, 'btn-primary'), ' ', album ? smallButton('Look up the location from the album name', 'piwigo-sg-locate', site.id) : null, album ? el('small', { class: 'text-muted', text: ' The model reads the album name only (no photos); you check it before saving.' }) : null)));
+        setContent(container, ...head);
+    }
+    function renderPiwigoSuggestions(container, site, d, editing) {
+        const c = d.counts || {}, items = d.items || [];
+        const sel = el('select', { attrs: { id: 'piwigo-sg-state', 'aria-label': 'Show' }, data: { change: 'piwigo-sg-state' } }, ...SUGGEST_STATES.map(([v, l]) => el('option', { text: l + ' (' + fmtInt(c[v] || 0) + ')', attrs: { value: v } })));
+        sel.value = d.state || 'pending';
+        const head = [el('h5', { text: 'Suggested titles, descriptions and tags' })];
+        if (!d.azure) head.push(muted('To get suggestions, set up Azure OpenAI under Settings, Integrations (endpoint, deployment name and key). Each photo is sent to your Azure resource once, with its album and tag names; the wording is a setting (the default is a plain description of what is shown). Nothing is changed in the gallery until you press Apply.'));
+        const album = (d.albums || []).find(a => a.id === Number(d.album));
+        head.push(muted('Album: ' + (album ? album.name : 'all albums') + '. Change it, and the wording, in the card above.'));
         const go = el('button', { class: 'btn btn-sm btn-primary', text: 'Suggest for the next photos', attrs: { type: 'button' }, data: { action: 'piwigo-suggest', id: site.id } });
         if (!(d.azure && Number(d.left) > 0)) go.disabled = true;
         head.push(el('p', {}, go, ' ', sel,
@@ -548,8 +558,11 @@
         const waiting = Number(d.counts && d.counts.pending) || 0, approved = Number(d.counts && d.counts.approved) || 0;
         const all = d.state === 'pending' && items.length > 1 ? el('p', {}, smallButton('Apply all ' + items.length + ' shown', 'piwigo-sg-apply-all', site.id, 'btn-primary'), ' ', waiting > 0 ? smallButton('Approve all ' + fmtInt(waiting) + ' to be written in batches', 'piwigo-sg-approve-all', site.id) : null)
             : d.state === 'approved' && approved > 0 ? el('p', {}, muted(fmtInt(approved) + ' approved. A few photos are written to the gallery every few minutes (Settings, Integrations) and each can be undone.'), smallButton('Stop the batches', 'piwigo-sg-unapprove', site.id)) : null;
+        const n = Number(d.counts && d.counts[d.state]) || 0;
+        const clear = d.state === 'applied' ? (n > 0 ? el('p', {}, smallButton('Undo all ' + fmtInt(n) + ' applied (25 at a time)', 'piwigo-sg-undo-all', site.id, 'btn-danger'), el('small', { class: 'text-muted', text: ' Puts the old text back; they return to "Waiting for you".' })) : null)
+            : (n > 0 ? el('p', {}, smallButton('Clear these ' + fmtInt(n), 'piwigo-sg-clear', site.id, 'btn-danger'), el('small', { class: 'text-muted', text: ' Removes them from Sitewright (nothing changes on the gallery) so Suggest can write them again with the current wording.' })) : null);
         const more = items.length === 25;
-        setContent(container, ...head, all, rows.length ? el('div', { class: 'sg-list' }, ...rows) : muted(Number(d.counts && d.counts[d.state]) === 0 ? 'Nothing here.' : 'Nothing to show.'),
+        setContent(container, ...head, all, clear, rows.length ? el('div', { class: 'sg-list' }, ...rows) : muted(Number(d.counts && d.counts[d.state]) === 0 ? 'Nothing here.' : 'Nothing to show.'),
             muted('Apply fills in only what is still missing: a title that is still a file name, an empty description, tags on a photo that has none. It never replaces text you wrote, and Undo puts back what was there.'),
             el('p', {}, more ? smallButton('Show the next 25', 'piwigo-sg-next', site.id) : null));
     }
@@ -1465,13 +1478,14 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderCloudflare, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderPiwigoWording, renderCloudflare, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
     if (!cfgNode) return; // loaded by a test harness
     const cfg = JSON.parse(cfgNode.textContent);
     const BASE = cfg.basePath || '';
+    imgBase = BASE;
     let csrf = cfg.csrfToken;
 
     // ------------------------------------------------------------------ API
@@ -1760,7 +1774,7 @@
     const loadPiwigoSuggest = async () => {
         const box = document.getElementById('piwigo-suggest'); if (!box || !piwigoSiteId) return;
         const site = siteList.find(s => s.id === Number(piwigoSiteId)); if (!site) return;
-        try { renderPiwigoSuggestions(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/suggestions?state=' + piwigoSuggest.state + '&limit=25&offset=' + piwigoSuggest.offset + '&album=' + piwigoAlbum), piwigoSuggest.editing); }
+        try { const d = await apiRequest('GET', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/suggestions?state=' + piwigoSuggest.state + '&limit=25&offset=' + piwigoSuggest.offset + '&album=' + piwigoAlbum); const wb = document.getElementById('piwigo-wording'); if (wb) renderPiwigoWording(wb, site, d); renderPiwigoSuggestions(box, site, d, piwigoSuggest.editing); }
         catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
     };
     async function runSuggest(siteId, photoIds) {
@@ -2303,6 +2317,16 @@
         },
         'piwigo-sg-locate': async () => {
             try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/suggest-location', { album_id: piwigoAlbum }); if (r.location) document.getElementById('sg-location').value = r.location; showToast(r.note || (r.location ? 'Check it, then Save.' : 'Nothing found.')); } catch (e) { showToast(e.message, 'error'); }
+        },
+        'piwigo-sg-clear': async () => {
+            if (!confirm('Remove these suggestions from Sitewright? Nothing changes on the gallery; Suggest can then write them again.')) return;
+            try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/suggestions/clear', { state: piwigoSuggest.state, album_id: piwigoAlbum }); showToast(r.message || 'Cleared'); } catch (e) { showToast(e.message, 'error'); }
+            piwigoSuggest.offset = 0; loadPiwigoSuggest(); loadPiwigoPhotos();
+        },
+        'piwigo-sg-undo-all': async () => {
+            if (!confirm('Put the old titles and descriptions back on the gallery for these photos (25 at a time)?')) return;
+            try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/suggestions/undo-all', { album_id: piwigoAlbum }); showToast(r.message || 'Done'); } catch (e) { showToast(e.message, 'error'); }
+            loadPiwigoSuggest(); loadPiwigoPhotos();
         },
         'piwigo-sg-approve-all': async t => {
             if (!confirm('Approve every waiting suggestion? A few photos at a time are then written to the gallery on their own, each filling in only what is missing; you can stop the batches and undo any photo.')) return;

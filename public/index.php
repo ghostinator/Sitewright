@@ -325,6 +325,7 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                 </div>
                 <div id="piwigo-workspace" class="hidden">
                     <p class="text-muted">This site is a Piwigo gallery. Piwigo has no alt text, so the work here is a real title, a description and tags for each photo.</p>
+                    <div class="card"><div id="piwigo-wording" class="list-area"></div></div>
                     <div class="pwg-grid">
                         <div class="card"><div id="piwigo-photos" class="list-area"></div></div>
                         <div class="card"><div id="piwigo-suggest" class="list-area"></div></div>

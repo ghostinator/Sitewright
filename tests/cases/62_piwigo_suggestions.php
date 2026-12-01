@@ -162,3 +162,26 @@ test('photo GPS: with "osm" chosen the rounded position (nothing else) is looked
     eq(Geocode::compose(['address' => ['tourism' => 'Old Faithful', 'county' => 'Teton County', 'state' => 'Wyoming', 'country' => 'United States']]), 'Old Faithful, Teton County, Wyoming, United States'); eq(Geocode::compose([]), '');
     Config::set('piwigo_ai', ['voice' => 'Plain.', 'batch' => 20, 'geocode' => 'off']);
 });
+
+test('picture sent to the model: the size is the owner\'s choice (xlarge by default, never the smallest when a bigger one exists, the next smaller one when the chosen size is missing) and the model is asked to look closely', function () use ($reset, $G, $ok, $info, $AZ, $azureAnswer, $db) {
+    $id = $reset(); $got = []; $der = fn (array $sizes) => ['derivatives' => array_combine($sizes, array_map(fn ($z) => ['url' => "$G/i/1-$z.jpg"], $sizes))];
+    $web = function (array $sizes) use (&$got, $G, $ok, $info, $AZ, $azureAnswer, $der, $db) { $db->query('TRUNCATE sw_piwigo_suggestions'); $got = ['asked' => [], 'detail' => null];
+        $pages = ["$G/ws.php?format=json&method=pwg.images.getInfo&image_id=1" => $ok($der($sizes) + $info(1)), "$G/ws.php?format=json&method=pwg.images.getInfo&image_id=2" => $ok($der($sizes) + $info(2)), $AZ => function ($r) use (&$got, $azureAnswer) { $b = json_decode($r['body'], true); $got['detail'] = $b['messages'][1]['content'][1]['image_url']['detail']; return $azureAnswer(['title' => 'T', 'description' => 'D', 'tags' => ['t']]); }];
+        foreach (['small', 'medium', 'large', 'xlarge', 'xxlarge'] as $z) { $pages["$G/i/1-$z.jpg"] = function () use (&$got, $z) { $got['asked'][] = $z; return [200, ['Content-Type' => 'image/jpeg'], 'J']; }; }
+        fakeWeb($pages); };
+    Config::set('piwigo_ai', ['voice' => 'Plain.', 'batch' => 1]); $web(['small', 'medium', 'large', 'xlarge']); PiwigoSuggest::handleJob(['site_id' => $id]); eq([$got['asked'], $got['detail']], [['xlarge'], 'high'], 'default: xlarge, high');
+    Config::set('piwigo_ai', ['voice' => 'Plain.', 'batch' => 1, 'picture_size' => 'xxlarge', 'detail' => 'low']); $web(['small', 'medium', 'large']); PiwigoSuggest::handleJob(['site_id' => $id]); eq([$got['asked'], $got['detail']], [['large'], 'low'], 'xxlarge chosen but missing: the next smaller');
+    Config::set('piwigo_ai', ['voice' => 'Plain.', 'batch' => 1, 'picture_size' => 'medium']); $web(['small', 'medium', 'large']); PiwigoSuggest::handleJob(['site_id' => $id]); eq($got['asked'], ['medium']);
+    $web(['small']); $db->query('TRUNCATE sw_piwigo_suggestions'); PiwigoSuggest::handleJob(['site_id' => $id]); eq($got['asked'], ['small'], 'only when it is all there is');
+});
+test('clearing suggestions: the chosen state only (never applied ones), for an album or all, so they can be written again; undo all puts applied ones back, 25 at a time', function () use ($reset, $db) {
+    $id = $reset(); foreach (['piwigo_albums', 'piwigo_photo_album'] as $t) { $db->query("TRUNCATE sw_$t"); }
+    $db->query("INSERT INTO sw_piwigo_albums (site_id, album_id, name, uppercats, nb_images, scanned_at) VALUES (:s, 8, 'A', '8', 1, NOW()), (:t, 9, 'B', '9', 1, NOW())", ['s' => $id, 't' => $id]);
+    foreach ([[1, 'pending', 8], [2, 'pending', 9], [3, 'dismissed', 8], [4, 'failed', 8], [5, 'applied', 8]] as [$p, $st, $a]) {
+        $db->query('INSERT INTO sw_piwigo_suggestions (site_id, photo_id, state, title, created_at) VALUES (:s, :p, :t, \'x\', NOW())', ['s' => $id, 'p' => $p, 't' => $st]); $db->query('INSERT INTO sw_piwigo_photo_album (site_id, photo_id, album_id) VALUES (:s, :p, :a)', ['s' => $id, 'p' => $p, 'a' => $a]); }
+    eq(PiwigoSuggest::clear($id, 'pending', 8), 1, 'only the album\'s'); eq((int)$db->fetchOne("SELECT COUNT(*) n FROM sw_piwigo_suggestions WHERE state = 'pending'")['n'], 1);
+    eq(PiwigoSuggest::clear($id, 'dismissed'), 1); eq(PiwigoSuggest::clear($id, 'failed'), 1); eq(PiwigoSuggest::clear($id, 'pending'), 1);
+    throws(JobFailedException::class, fn () => PiwigoSuggest::clear($id, 'applied')); eq((int)$db->fetchOne("SELECT COUNT(*) n FROM sw_piwigo_suggestions WHERE state = 'applied'")['n'], 1, 'applied ones stay');
+    $r = PiwigoSuggest::undoAll($id); eq([$r['undone'] + $r['failed'], $r['left']], [1, 1], 'nothing stored to put back: counted as failed, still there');
+    $routes = require __DIR__ . '/../../config/routes.php'; foreach (['suggestions/clear', 'suggestions/undo-all'] as $x) { $m = array_values(array_filter($routes, fn ($r) => str_contains($r[1], $x))); eq(count($m), 1); eq($m[0][3]['role'], 'admin'); }
+});
