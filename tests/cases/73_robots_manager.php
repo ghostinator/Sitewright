@@ -31,7 +31,7 @@ test('block mode keeps the rest of the live file: the Sitewright block is added 
     eq(RobotsManager::normalize("User-agent:  *  # all\r\n\r\nDisallow: /a/\n"), "User-agent: *\nDisallow: /a/");
 });
 test('view: the platform is known, sitemaps named from what Sitewright knows, the live file read and kept, and "in sync" says whether it already matches; a read that fails is kept as a status', function () use ($db, $reset) {
-    $id = $reset(); $db->insert('sitemaps', ['project_id' => $id, 'type' => 'general', 'url' => 'https://shop.example/sitemap_index.xml']); $o = RobotsManager::saveOptions($id, ['block_paths' => ['/private/']]); eq($o['block_paths'], ['/private/']);
+    $id = $reset(); $db->insert('site_profile', ['site_id' => $id, 'field' => 'sitemap_url', 'found' => 'https://shop.example/sitemap_index.xml', 'value' => null, 'state' => 'pending', 'updated_at' => gmdate('Y-m-d H:i:s')]); $o = RobotsManager::saveOptions($id, ['block_paths' => ['/private/']]); eq($o['block_paths'], ['/private/']);
     fakeWeb(['https://shop.example/robots.txt' => [200, ['Content-Type' => 'text/plain'], "User-agent: *\r\nDisallow: /nope/\r\n"]]); $l = RobotsManager::readLive($id); eq([$l['status'], $l['text']], [200, "User-agent: *\nDisallow: /nope/\n"]);
     $v = RobotsManager::view($id); eq([$v['platform'], $v['sitemaps'], $v['in_sync'], $v['live']], ['wordpress', ['https://shop.example/sitemap_index.xml'], false, "User-agent: *\nDisallow: /nope/\n"]); ok(str_contains($v['result'], 'Disallow: /private/'));
     fakeWeb(['https://shop.example/robots.txt' => [200, ['Content-Type' => 'text/plain'], $v['generated']]]); RobotsManager::readLive($id); eq(RobotsManager::view($id)['in_sync'], true, 'the live file matches what Sitewright would write');
@@ -70,4 +70,12 @@ test('a WordPress or Piwigo site: Apply goes through the plugin only when it is 
     RobotsManager::apply($pid, 'piwigo', false, $ed); ok(str_contains((string)$text, 'Disallow: /admin.php')); eq(RobotsManager::view($pid)['applied']['method'], 'piwigo'); RobotsManager::revert($pid, $ed); eq($text, null);
     fakeWeb(['https://art.example/plugins/sitewright/api.php?route=' . rawurlencode('/sitewright/v1/robots') => $json(['code' => 'sitewright_consent', 'message' => 'off'], 403)]); try { RobotsManager::apply($pid, 'piwigo', false, $ed); ok(false); } catch (JobFailedException $e) { ok(str_contains($e->getMessage(), '"robots"')); }
     fakeWeb(['https://art.example/plugins/sitewright/api.php?route=' . rawurlencode('/sitewright/v1/robots') => $json(['code' => 'sitewright_robots_failed', 'message' => 'not writable'], 409)]); try { RobotsManager::apply($pid, 'piwigo', false, $ed); ok(false); } catch (JobFailedException $e) { eq($e->getMessage(), 'not writable'); }
+});
+test('sitemap advice: a page is not a sitemap (remove, with why), the platform sitemap is suggested, and the old pages table is no longer named', function () use ($reset, $db) {
+    $id = $reset(); $db->insert('sitemaps', ['project_id' => $id, 'type' => 'general', 'url' => 'https://shop.example/about']);
+    eq(RobotsManager::sitemapsFor($id, 'WordPress', RobotsManager::options($id)), ['https://shop.example/wp-sitemap.xml']);
+    $a = RobotsManager::advice($id, 'wordpress', [], "User-agent: *\nSitemap: https://shop.example/\nSitemap: https://other.example/sitemap.xml\n");
+    eq(array_map(fn ($x) => $x['action'] . ' ' . $x['url'], $a), ['remove https://shop.example/', 'check https://other.example/sitemap.xml', 'add https://shop.example/wp-sitemap.xml']);
+    ok(str_contains($a[0]['why'], 'not a sitemap'));
+    eq(RobotsManager::advice($id, 'wordpress', ['https://shop.example/wp-sitemap.xml'], null), []);
 });

@@ -65,11 +65,29 @@ final class RobotsManager
         $db = Database::getInstance(); $site = $db->fetchOne('SELECT base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]); $base = rtrim((string)($site['base_url'] ?? ''), '/'); $out = $opt['sitemaps'];
         if ($opt['auto_sitemaps']) {
             foreach (PiwigoPlugin::sitemapsFor($siteId) as $u) { $out[] = $u; }
-            foreach ($db->fetchAll('SELECT url FROM `' . $db->t('sitemaps') . '` WHERE project_id = :p ORDER BY id LIMIT 5', ['p' => $siteId]) as $r) { $out[] = (string)$r['url']; }
+            $pf = $db->fetchOne('SELECT found, value, state FROM `' . $db->t('site_profile') . '` WHERE site_id = :s AND field = :f', ['s' => $siteId, 'f' => 'sitemap_url']); $pu = in_array($pf['state'] ?? '', ['used', 'manual'], true) && ($pf['value'] ?? '') !== '' ? (string)$pf['value'] : (string)($pf['found'] ?? ''); if (preg_match('#^https?://\\S+$#i', $pu)) { $out[] = $pu; }   // the sitemap the site profile found (the old `sitemaps` table lists pages, not sitemap files)
             if ($base !== '' && in_array(strtolower($platform), ['discourse'], true)) { $out[] = $base . '/sitemap.xml'; }
             if ($base !== '' && strtolower($platform) === 'wordpress' && !$out) { $out[] = $base . '/wp-sitemap.xml'; }
         }
         return array_slice(array_values(array_unique(array_filter($out, static fn ($u): bool => is_string($u) && preg_match('#^https?://#i', $u) === 1))), 0, 10);
+    }
+
+    /** What to change about the Sitemap lines and why. @param list<string> $named the addresses the file will name @return list<array{action:string,url:string,why:string}> */
+    public static function advice(int $siteId, string $platform, array $named, ?string $live): array
+    {
+        $db = Database::getInstance(); $site = $db->fetchOne('SELECT base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]); $base = rtrim((string)($site['base_url'] ?? ''), '/'); $host = strtolower((string)parse_url($base, PHP_URL_HOST));
+        $isFile = static fn (string $u): bool => preg_match('#\.(xml|php|gz|txt)(\?.*)?$#i', (string)parse_url($u, PHP_URL_PATH) . (parse_url($u, PHP_URL_QUERY) !== null ? '?' . parse_url($u, PHP_URL_QUERY) : '')) === 1 || stripos((string)parse_url($u, PHP_URL_PATH), 'sitemap') !== false;
+        $liveLines = []; foreach (preg_split('/\R/', (string)$live) ?: [] as $l) { if (preg_match('/^\s*sitemap:\s*(\S+)/i', $l, $m)) { $liveLines[] = $m[1]; } }
+        $out = []; $seen = [];
+        foreach (array_unique(array_merge($named, $liveLines)) as $u) {
+            if (!$isFile($u)) { $out[] = ['action' => 'remove', 'url' => $u, 'why' => 'This looks like a web page, not a sitemap file. Search engines expect an XML sitemap here and report an error when they get a page.']; $seen[$u] = 1; continue; }
+            $h = strtolower((string)parse_url($u, PHP_URL_HOST)); if ($host !== '' && $h !== '' && $h !== $host && $h !== 'www.' . $host && 'www.' . $h !== $host) { $out[] = ['action' => 'check', 'url' => $u, 'why' => 'It is on ' . $h . ', not on this site\'s address (' . $host . '). Search engines accept that only when you control both; if it is a different site or an old address, remove it.']; }
+        }
+        $cands = []; foreach (PiwigoPlugin::sitemapsFor($siteId) as $u) { $cands[$u] = 'The Sitewright plugin on the gallery publishes this sitemap with only the public photos and albums.'; }
+        if ($base !== '') { if (strtolower($platform) === 'wordpress') { $cands[$base . '/wp-sitemap.xml'] = 'WordPress builds this sitemap by itself (your SEO plugin may replace it with its own address).'; } if (strtolower($platform) === 'discourse') { $cands[$base . '/sitemap.xml'] = 'Discourse publishes this sitemap by itself.'; } }
+        foreach ($cands as $u => $why) { if (!in_array($u, $named, true) && !in_array($u, $liveLines, true)) { $out[] = ['action' => 'add', 'url' => $u, 'why' => $why . ' Naming it in robots.txt is how crawlers find it.']; } }
+        if (!$named && !$cands) { $out[] = ['action' => 'check', 'url' => '', 'why' => 'No sitemap is known for this site. Create one in your SEO plugin or site builder, then paste its address into "More sitemap addresses".']; }
+        return $out;
     }
 
     /** The robots.txt (or, in "block" mode, the managed block) for these choices. @param list<string> $sitemaps */
@@ -148,7 +166,7 @@ final class RobotsManager
         $final = $o['mode'] === 'block' ? self::merge((string)$live['text'], $gen) : $gen;
         $inSync = $live['text'] !== null && self::normalize($live['text']) === self::normalize($final);
         [$can, $hint] = self::targets($siteId, $platform, $forum); $db = Database::getInstance(); $ap = $db->fetchOne('SELECT applied_method, applied_at FROM `' . $db->t('site_robots') . '` WHERE site_id = :s', ['s' => $siteId]);
-        return ['platform' => $platform, 'options' => $o, 'ai_agents' => self::AI_AGENTS, 'platform_defaults' => self::platformRules($platform), 'sitemaps' => $sm, 'generated' => $gen, 'result' => $final, 'live' => $live['text'], 'live_status' => $live['status'], 'live_at' => $live['at'], 'in_sync' => $inSync,
+        return ['platform' => $platform, 'options' => $o, 'ai_agents' => self::AI_AGENTS, 'platform_defaults' => self::platformRules($platform), 'sitemaps' => $sm, 'sitemap_advice' => self::advice($siteId, $platform, $sm, $live['text']), 'generated' => $gen, 'result' => $final, 'live' => $live['text'], 'live_status' => $live['status'], 'live_at' => $live['at'], 'in_sync' => $inSync,
             'can_apply' => $can, 'apply_hint' => $hint, 'applied' => ($ap['applied_method'] ?? null) !== null ? ['method' => $ap['applied_method'], 'at' => $ap['applied_at']] : null, 'blocks_everything' => DiscourseSeo::blocksEverything($final)];
     }
 
