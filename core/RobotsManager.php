@@ -104,7 +104,7 @@ final class RobotsManager
             try {
                 $db = Database::getInstance(); $site = $db->fetchOne('SELECT base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]); $zone = $cf->zoneFor((string)parse_url((string)($site['base_url'] ?? ''), PHP_URL_HOST));
                 if ($zone !== null) { $b = $cf->botSettings($zone['id']); $o['managed'] = $b['managed']; $o['ai_bots'] = $b['ai_bots']; }
-            } catch (CloudflareException $e) { $o['error'] = $e->getMessage(); }
+            } catch (CloudflareException $e) { $o['error'] = str_contains($e->getMessage(), 'did not allow') ? 'this token cannot read Bot Management on the zone. In Cloudflare (My Profile, API Tokens) edit the token for changes and add Zone, Bot Management, Edit for this zone (Edit also lets Sitewright make the changes offered here). The file itself is still checked without it.' : $e->getMessage(); }
         }
         $on = $o['managed'] === true || ($o['managed'] === null && $o['in_file']); $ai = ($opt['ai'] ?? 'allow') === 'block' ? 'block' : 'disabled'; $has = $o['managed'] !== null || $o['ai_bots'] !== null;
         if ($on) { $o['notes'][] = ['text' => 'Cloudflare adds its own robots.txt rules (its "managed robots.txt" and content signals) above this file for this domain. Yours still apply, but the AI crawlers Cloudflare turns away stay turned away whatever you write here, and its content signals state its AI choices.' . ($o['managed'] === true ? '' : ' Add the Cloudflare token for changes (Settings, Integrations) and Sitewright can switch it off for you.'), 'fix' => $o['managed'] === true ? 'cf_managed_robots' : null, 'label' => 'Turn off Cloudflare\'s managed robots.txt']; }
