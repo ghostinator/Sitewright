@@ -30,6 +30,7 @@ final class CloudflareSnapshot
             try { $data = call_user_func([self::class, 'read' . ucfirst($area)], $cf, $z, $zone); $err = null; } catch (CloudflareException $e) { $data = null; $err = $e->getMessage(); $errors++; }
             self::store($siteId, $area, $z, $zone['name'], $data, $err, $now);
         }
+        CloudflareReview::alert($siteId);
         return ['ok' => true, 'message' => 'Read ' . count(self::AREAS) . ' areas of ' . $zone['name'] . ($errors ? ' (' . $errors . ' could not be read)' : '') . '.', 'areas' => count(self::AREAS), 'errors' => $errors];
     }
 

@@ -379,6 +379,7 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                     <form id="redirection-form" class="form hidden">
                         <div class="form-row">
                             <div class="form-group"><label for="redir-source">Source path</label><input id="redir-source" placeholder="/old-page" required maxlength="1000"></div>
+                <div id="redirect-cf" class="list-area"></div>
                             <div class="form-group"><label for="redir-target">Target (path or URL)</label><input id="redir-target" placeholder="/new-page or https://…" maxlength="1000"></div>
                             <div class="form-group"><label for="redir-type">Type</label><select id="redir-type"><option>301</option><option>302</option><option>307</option><option>308</option><option>410</option><option>451</option></select></div>
                         </div>

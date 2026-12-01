@@ -17,14 +17,18 @@ final class CloudflareController
     public function show(array $params): never { Response::success('Cloudflare', CloudflareFixes::panel($this->site($params))); }
 
     /** The saved copy of everything read from Cloudflare for the site (the central Cloudflare page). */
-    public function console(array $params): never { Response::success('Cloudflare', CloudflareSnapshot::get($this->site($params))); }
+    public function console(array $params): never { $id = $this->site($params); Response::success('Cloudflare', CloudflareSnapshot::get($id) + ['review' => CloudflareReview::review($id)]); }
+
+    public function silence(array $params): never { $id = $this->site($params); $in = Request::json(); CloudflareReview::silence($id, (string)($in['rule'] ?? ''), (string)($in['reason'] ?? ''), Auth::user() ?? []); Response::success('Hidden', []); }
+
+    public function unsilence(array $params): never { $id = $this->site($params); $in = Request::json(); CloudflareReview::unsilence($id, (string)($in['rule'] ?? '')); Response::success('Shown again', []); }
 
     /** Reads the site's zone from Cloudflare now (the "Refresh now" button). */
     public function refresh(array $params): never
     {
         $id = $this->site($params); $r = CloudflareSnapshot::refresh($id);
         if (!$r['ok']) { Response::error($r['message'], 409); }
-        Response::success($r['message'], CloudflareSnapshot::get($id));
+        Response::success($r['message'], CloudflareSnapshot::get($id) + ['review' => CloudflareReview::review($id)]);
     }
 
     public function apply(array $params): never

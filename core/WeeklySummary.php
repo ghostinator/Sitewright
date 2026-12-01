@@ -83,6 +83,7 @@ final class WeeklySummary
                 if ($upd) { $lines[] = 'Gallery updates waiting: ' . implode(', ', $upd); }
                 if ((int)($d['counts']['comments_waiting'] ?? 0) > 0) { $lines[] = (int)$d['counts']['comments_waiting'] . ' gallery comment(s) waiting for approval'; }
             }
+            if (($cr = CloudflareReview::summaryLine($id)) !== '') { $lines[] = $cr; }
             if ((int)$s['sync_enabled'] === 1 && $s['last_status'] === 'error') { $lines[] = 'The last sync with the site failed'; }
             $block = "\n" . $s['name'] . ' (' . preg_replace('#^https?://#', '', rtrim((string)$s['base_url'], '/')) . ")\n" . ($lines ? '  ' . implode("\n  ", $lines) : '  Nothing to report') . "\n";
             if (mb_strlen($out . $block) > self::MAX_CHARS) { $out .= "\n…and " . (count($sites) - $shown) . ' more sites (see the Overview).'; break; }
