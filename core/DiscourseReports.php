@@ -9,7 +9,7 @@ namespace Sitewright\Core;
  */
 final class DiscourseReports
 {
-    public const TYPES = ['search_terms' => 'What members search for', 'web_crawlers' => 'Crawlers that visit the forum', 'top_referred_topics' => 'Topics that bring the most visitors'];
+    public const TYPES = ['trending_search' => 'What members search for (most popular terms and how often they are clicked)', 'web_crawlers' => 'Crawlers that visit the forum', 'top_referred_topics' => 'Topics that bring the most visitors'];
     public const CHOICES = [0, 6, 12, 24, 72, 168];
     private const DAYS = 30;
 
