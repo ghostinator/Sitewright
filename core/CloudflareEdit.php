@@ -94,6 +94,22 @@ final class CloudflareEdit
         return (string)($this->call('POST', '/zones/' . $zone . '/dns_records', ['type' => 'TXT', 'name' => $name, 'content' => $content, 'ttl' => 3600, 'comment' => $comment])['result']['id'] ?? '');
     }
 
+    /** @param array<string,mixed> $rec type, name, content, ttl, proxied, priority, comment (empty values are left out) @return array<string,mixed> the record Cloudflare made */
+    public function dnsCreate(string $zone, array $rec): array
+    {
+        return (array)($this->call('POST', '/zones/' . $zone . '/dns_records', self::dnsBody($rec))['result'] ?? []);
+    }
+
+    public function dnsUpdate(string $zone, string $id, array $rec): void
+    {
+        $this->call('PATCH', '/zones/' . $zone . '/dns_records/' . rawurlencode($id), self::dnsBody($rec) + ['comment' => (string)($rec['comment'] ?? '')]);
+    }
+
+    private static function dnsBody(array $rec): array
+    {
+        return array_filter(array_intersect_key($rec, array_flip(['type', 'name', 'content', 'ttl', 'proxied', 'priority', 'comment'])), static fn ($v) => $v !== null && $v !== '');
+    }
+
     public function dnsDelete(string $zone, string $id): void
     {
         $this->call('DELETE', '/zones/' . $zone . '/dns_records/' . rawurlencode($id), null, true);

@@ -1397,3 +1397,14 @@ test('Cloudflare page: the Email card has the editor container and the editor ha
   SW.renderEmailEditor(holder, { id: 3 }, { dmarc: { record: '_dmarc.x.example', content: 'v=DMARC1; p=none', fields: f, editable: true, note: '', cloudflare_address: 'abc@dmarc-reports.cloudflare.net' }, spf: { record: 'x.example', content: null, fields: { includes: [], ip4: [], ip6: [], a: false, mx: false, all: '-all', lookups: 0 }, editable: true, note: '' } });
   assert.ok(doc.getElementById('em-out-dmarc') && doc.getElementById('em-out-spf'), 'result containers'); assert.equal(holder.querySelectorAll('[data-action="email-save"]').length, 2); assert.ok(doc.getElementById('em-cf'));
 });
+
+// DNS editing on the Cloudflare page: the card must carry the editor container, edit and delete buttons only for types Sitewright changes, and hostile record text stays inert.
+test('Cloudflare page: DNS card has the editor container, Add, and Edit/Delete only for supported types; the form fills from the record', () => {
+  const { dom, SW, box } = load(); const bad = '<img src=x onerror=alert(1)>';
+  const recs = [{ id: 'a'.repeat(32), type: 'A', name: 'x.example', content: '192.0.2.1', proxied: true, ttl: 1, priority: null, comment: '' }, { id: 'b'.repeat(32), type: 'MX', name: 'x.example', content: bad, proxied: null, ttl: 300, priority: 10, comment: bad }, { id: 'c'.repeat(32), type: 'NS', name: 'sub.x.example', content: 'ns.example', proxied: null, ttl: 1, priority: null, comment: '' }];
+  const d = { configured: true, zone: { name: 'x.example' }, fetched_at: '2026-12-01 10:00:00', review: { findings: [], silenced: [] }, areas: { dns: { data: { records: recs, total: 3, truncated: false, dnssec: null } } } };
+  SW.renderCloudflareConsole(box, { id: 3, name: 'X' }, d); const doc = dom.window.document;
+  assert.ok(doc.getElementById('cfd-editor'), 'editor container'); assert.ok(box.querySelector('[data-action="cfdns-add"]'));
+  assert.equal(box.querySelectorAll('[data-action="cfdns-edit"]').length, 2, 'not for NS'); assert.equal(box.querySelectorAll('[data-action="cfdns-delete"]').length, 2);
+  assertInert(box, bad, 'dns card'); assert.match(box.textContent, /10 /);
+});

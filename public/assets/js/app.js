@@ -354,8 +354,29 @@
     }
     // ---- the central Cloudflare page: the saved copy of everything read from the site's zone
     const cfVal = v => v === null || v === undefined ? '-' : (typeof v === 'object' ? JSON.stringify(v) : String(v)).slice(0, 160);
-    const cfTable = (head, rows) => el('div', { class: 'table-wrap cf-wrap' }, el('table', { class: 'table' }, el('thead', {}, el('tr', {}, ...head.map(h => el('th', { text: h })))), el('tbody', {}, ...rows.map(r => el('tr', {}, ...r.map(c => el('td', { text: cfVal(c) })))))));
+    const cfTable = (head, rows) => el('div', { class: 'table-wrap cf-wrap' }, el('table', { class: 'table' }, el('thead', {}, el('tr', {}, ...head.map(h => el('th', { text: h })))), el('tbody', {}, ...rows.map(r => el('tr', {}, ...r.map(c => (c instanceof Node ? el('td', {}, c) : el('td', { text: cfVal(c) }))))))));
     const cfCard = (title, area, ...body) => el('div', { class: 'card' }, el('h4', { text: title }), area && area.error ? el('div', { class: 'alert alert-warn', text: 'Not read: ' + area.error }) : null, ...body);
+    const DNS_TYPES = ['A', 'AAAA', 'CNAME', 'TXT', 'MX'], dnsCtx = { site: 0, recs: {}, id: '' };
+    const dnsFields = () => { const g = k => document.getElementById('cfd-' + k); return { type: g('type').value, name: g('name').value.trim(), content: g('content').value, priority: g('prio').value === '' ? null : Number(g('prio').value), ttl: Number(g('ttl').value || 1), proxied: g('proxied').checked, comment: g('comment').value }; };
+    function renderDnsForm(rec) {
+        const h = document.getElementById('cfd-editor'); if (!h) return; dnsCtx.id = rec ? rec.id : '';
+        const fld = (label, node) => el('label', { class: 'form-group' }, el('span', { text: label }), node), inp = (k, v, extra) => el('input', { attrs: Object.assign({ id: 'cfd-' + k, value: v === null || v === undefined ? '' : String(v), maxlength: '2048' }, extra || {}) });
+        const type = el('select', { attrs: { id: 'cfd-type', 'aria-label': 'Type' } }, ...DNS_TYPES.map(t => el('option', { text: t, attrs: Object.assign({ value: t }, rec && rec.type === t ? { selected: 'selected' } : {}) })));
+        if (rec) type.disabled = true;
+        const proxied = el('input', { attrs: Object.assign({ id: 'cfd-proxied', type: 'checkbox' }, rec && rec.proxied ? { checked: 'checked' } : {}) });
+        setContent(h, el('div', { class: 'card' }, el('h5', { text: rec ? 'Change this record' : 'Add a record' }),
+            el('div', { class: 'form-row' }, fld('Type', type), fld('Name (@ is the bare domain)', inp('name', rec ? rec.name : '')), fld('Content', inp('content', rec ? rec.content : '')), fld('Priority (mail only)', inp('prio', rec ? rec.priority : '', { type: 'number', min: '0', max: '65535' }))),
+            el('div', { class: 'form-row' }, fld('Time to live (1 is automatic)', inp('ttl', rec ? rec.ttl : 1, { type: 'number', min: '1', max: '86400' })), fld('Comment', inp('comment', rec ? rec.comment : '', { maxlength: '100' })), el('label', {}, proxied, ' Proxied by Cloudflare (A, AAAA and CNAME)')),
+            el('p', {}, smallButton('Preview', 'cfdns-preview', dnsCtx.site), ' ', smallButton('Save to DNS', 'cfdns-save', dnsCtx.site, 'btn-primary'), ' ', el('button', { class: 'btn btn-sm btn-secondary', text: 'Cancel', attrs: { type: 'button' }, data: { action: 'cfdns-cancel' } })), el('div', { attrs: { id: 'cfd-out' } })));
+    }
+    const dnsShow = (r, saved) => { const o = document.getElementById('cfd-out'); if (!o) return; const f = x => x ? x.type + ' ' + x.name + ' ' + (x.priority !== null && x.priority !== undefined ? x.priority + ' ' : '') + x.content + (x.proxied === null || x.proxied === undefined ? '' : x.proxied ? ' (proxied)' : ' (not proxied)') + ', TTL ' + (x.ttl === 1 ? 'auto' : x.ttl) : '(none)';
+        setContent(o, el('p', { class: 'text-muted', text: saved ? 'Done.' : (r.action === 'delete' ? 'This would be deleted:' : 'The record would be:') }), r.action === 'delete' ? null : el('pre', { class: 'rb-pre', text: f(r.after) }), r.before ? muted('It was: ' + f(r.before)) : null, ...(r.warnings || []).map(w => el('div', { class: 'alert alert-warn', text: w }))); };
+    async function dnsSend(action, preview, extra) {
+        const o = document.getElementById('cfd-out') || document.getElementById('cfd-editor'); const old = dnsCtx.recs[dnsCtx.id];
+        const body = Object.assign(action === 'delete' ? {} : dnsFields(), { action, preview, id: dnsCtx.id || undefined, expect: old ? { type: old.type, name: old.name, content: old.content, ttl: old.ttl, proxied: old.proxied, priority: old.priority, comment: old.comment } : undefined }, extra || {});
+        try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(dnsCtx.site) + '/cloudflare/dns', body); if (preview) dnsShow(r, false); else { showToast(r.message || 'Saved'); loadCloudflareConsole(); } }
+        catch (e) { setContent(o, el('div', { class: 'alert alert-error', text: e.message })); }
+    }
     function renderCloudflareConsole(box, site, d) {
         const A = d.areas || {}, dat = k => (A[k] && A[k].data) || null, kids = [];
         const when = d.fetched_at ? 'Read ' + d.fetched_at + ' UTC' : 'Not read yet';
@@ -368,7 +389,8 @@
         const sec = dat('security') || {}, bot = sec.bot, ai = dat('ai');
         kids.push(cfCard('AI and crawlers', A.ai, bot ? cfTable(['Setting', 'Value'], [['Cloudflare\'s managed robots.txt', bot.is_robots_txt_managed ? 'on' : 'off'], ['Block AI bots', bot.ai_bots_protection], ['AI training', bot.ai_training], ['AI search', bot.ai_search], ['AI user agents', bot.ai_user], ['AI agents', bot.ai_agents], ['Content bots', bot.content_bots_protection], ['Bot fight mode', bot.fight_mode ? 'on' : 'off'], ['Crawler protection', bot.crawler_protection]]) : muted('Cloudflare\'s bot settings were not read' + (sec.errors && sec.errors.bot ? ': ' + sec.errors.bot : '.')),
             ai && ai.robots ? muted('What Cloudflare sees in the live robots.txt: ' + Object.keys(ai.robots.user_agents || {}).length + ' crowd(s) of crawlers, ' + (ai.robots.sitemaps || []).length + ' sitemap(s)' + (ai.robots.content_signals ? ', content signals ' + JSON.stringify(ai.robots.content_signals) : '') + '.') : null));
-        const dns = dat('dns'); if (dns) kids.push(cfCard('DNS (' + dns.total + ' records)', A.dns, cfTable(['Type', 'Name', 'Content', 'Proxied', 'TTL'], dns.records.map(r => [r.type, r.name, r.content, r.proxied ? 'yes' : 'no', r.ttl === 1 ? 'auto' : r.ttl])), dns.truncated ? muted('Only the first ' + dns.records.length + ' are kept.') : null, muted('DNSSEC: ' + (dns.dnssec ? dns.dnssec.status : 'not read') + (dns.flatten_all_cnames ? '; all CNAMEs flattened' : ''))));
+        const dns = dat('dns'); if (dns) { dnsCtx.site = site.id; dnsCtx.recs = {}; dns.records.forEach(r => { dnsCtx.recs[r.id] = r; }); }
+        if (dns) kids.push(cfCard('DNS (' + dns.total + ' records)', A.dns, el('p', {}, smallButton('Add a record', 'cfdns-add', site.id, 'btn-primary')), el('div', { attrs: { id: 'cfd-editor' } }), cfTable(['Type', 'Name', 'Content', 'Proxied', 'TTL', ''], dns.records.map(r => [r.type, r.name, (r.type === 'MX' && r.priority !== null && r.priority !== undefined ? r.priority + ' ' : '') + r.content, r.proxied ? 'yes' : 'no', r.ttl === 1 ? 'auto' : r.ttl, DNS_TYPES.includes(r.type) ? el('span', {}, smallButton('Edit', 'cfdns-edit', r.id), ' ', smallButton('Delete', 'cfdns-delete', r.id)) : ''])), dns.truncated ? muted('Only the first ' + dns.records.length + ' are kept.') : null, muted('DNSSEC: ' + (dns.dnssec ? dns.dnssec.status : 'not read') + (dns.flatten_all_cnames ? '; all CNAMEs flattened' : ''))));
         const rl = dat('rules'); if (rl) {
             const rows = []; Object.entries(rl.phases || {}).forEach(([k, ph]) => (ph.rules || []).forEach(r => rows.push([k.replace(/_/g, ' '), r.description || '(no description)', r.action, r.enabled ? 'on' : 'off', r.expression])));
             kids.push(cfCard('Rules and cache', A.rules, rows.length ? cfTable(['Kind', 'Description', 'Action', 'State', 'When'], rows) : muted('No rules in redirects, cache, firewall, transform, origin, rate limiting or error pages.'), (rl.page_rules || []).length ? cfTable(['Page rule', 'Status', 'Actions'], rl.page_rules.map(p => [(p.targets || []).join(', '), p.status, (p.actions || []).map(a => a.id).join(', ')])) : muted('No page rules.')));
@@ -2598,6 +2620,16 @@
         'cloudflare-hide': async t => { const why = prompt('Why hide this finding for this site? (shown next to it, so you remember)', ''); if (why === null) return; try { await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/cloudflare/silence', { rule: t.dataset.rule, reason: why }); } catch (e) { showToast(e.message); } loadCloudflareConsole(); loadRedirectCf(); },
         'cloudflare-unhide': async t => { try { await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/cloudflare/unsilence', { rule: t.dataset.rule }); } catch (e) { showToast(e.message); } loadCloudflareConsole(); loadRedirectCf(); },
         'email-edit': async t => { const h = document.getElementById('email-editor'); if (!h) return; setContent(h, muted('Loading…')); try { renderEmailEditor(h, { id: t.dataset.id }, await apiRequest('GET', '/sites/' + encodeURIComponent(t.dataset.id) + '/cloudflare/email')); } catch (e) { setContent(h, el('div', { class: 'alert alert-error', text: e.message })); } },
+        'cfdns-add': () => renderDnsForm(null),
+        'cfdns-edit': t => renderDnsForm(dnsCtx.recs[t.dataset.id]),
+        'cfdns-cancel': () => { const h = document.getElementById('cfd-editor'); if (h) setContent(h); },
+        'cfdns-preview': () => dnsSend(dnsCtx.id ? 'update' : 'create', true),
+        'cfdns-save': () => { if (confirm('Write this record to the domain\'s DNS at Cloudflare now? The old record is kept in the log and you can undo it from the Sites page.')) dnsSend(dnsCtx.id ? 'update' : 'create', false); },
+        'cfdns-delete': async t => {
+            const r = dnsCtx.recs[t.dataset.id]; if (!r) return; dnsCtx.id = r.id; renderDnsForm(r); const o = document.getElementById('cfd-out');
+            try { const p = await apiRequest('POST', '/sites/' + encodeURIComponent(dnsCtx.site) + '/cloudflare/dns', { action: 'delete', id: r.id, preview: true }); dnsShow(p, false); } catch (e) { setContent(o, el('div', { class: 'alert alert-error', text: e.message })); return; }
+            const typed = prompt('Type the record name to delete it:\n' + r.name, ''); if (typed === null) return; dnsSend('delete', false, { confirm: typed });
+        },
         'email-preview': async t => emailSend(t, true),
         'email-save': async t => emailSend(t, false),
         'cloudflare-refresh-all': async t => { try { const r = await apiRequest('POST', '/cloudflare/refresh-all', {}); showToast(r.message); } catch (e) { showToast(e.message); } },

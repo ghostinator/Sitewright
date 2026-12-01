@@ -37,6 +37,15 @@ final class CloudflareController
         Response::success($r['message'] ?? 'Preview', $r);
     }
 
+    /** Previews or makes one DNS change (add, change, delete). */
+    public function dns(array $params): never
+    {
+        $id = $this->site($params); $in = Request::json(); $preview = ($in['preview'] ?? true) !== false;
+        $r = CloudflareDns::edit($id, (string)($in['action'] ?? ''), $in, $preview, Auth::user() ?? []);
+        if (!$preview) { CloudflareSnapshot::refresh($id); }
+        Response::success($r['message'] ?? 'Preview', $r);
+    }
+
     public function silence(array $params): never { $id = $this->site($params); $in = Request::json(); CloudflareReview::silence($id, (string)($in['rule'] ?? ''), (string)($in['reason'] ?? ''), Auth::user() ?? []); Response::success('Hidden', []); }
 
     public function unsilence(array $params): never { $id = $this->site($params); $in = Request::json(); CloudflareReview::unsilence($id, (string)($in['rule'] ?? '')); Response::success('Shown again', []); }
