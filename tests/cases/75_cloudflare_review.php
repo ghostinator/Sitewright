@@ -13,7 +13,7 @@ $reset = function (array $areas) use ($db) {
 $rules = fn (array $r) => array_column($r['findings'], 'severity', 'rule');
 test('nothing is said about a site that has no saved copy; a healthy zone has no findings', function () use ($reset, $rules) {
     eq(CloudflareReview::review($reset([]))['findings'], []);
-    $id = $reset(['settings' => ['ssl' => ['value' => 'strict'], 'min_tls_version' => ['value' => '1.2'], 'always_use_https' => ['value' => 'on'], 'brotli' => ['value' => 'on']], 'dns' => ['records' => [], 'dnssec' => ['status' => 'active']], 'security' => ['bot' => ['ai_bots_protection' => 'disabled', 'is_robots_txt_managed' => false], 'ssl' => ['universal' => ['enabled' => true]]]]);
+    $id = $reset(['settings' => ['ssl' => ['value' => 'strict'], 'min_tls_version' => ['value' => '1.2'], 'always_use_https' => ['value' => 'on'], 'brotli' => ['value' => 'on']], 'dns' => ['records' => [['type' => 'TXT', 'name' => 'shop.example', 'content' => 'v=spf1 -all'], ['type' => 'TXT', 'name' => '_dmarc.shop.example', 'content' => 'v=DMARC1; p=reject; rua=mailto:r@shop.example']], 'dnssec' => ['status' => 'active']], 'security' => ['bot' => ['ai_bots_protection' => 'disabled', 'is_robots_txt_managed' => false], 'ssl' => ['universal' => ['enabled' => true]]]]);
     eq($rules(CloudflareReview::review($id)), []);
 });
 test('SSL and security: off and Flexible, old TLS, no https redirect, a low security level, development mode, Rocket Loader and the free speed-ups are found, each with its severity and the existing fix', function () use ($reset, $rules) {

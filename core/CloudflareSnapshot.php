@@ -9,6 +9,8 @@ namespace Sitewright\Core;
  */
 final class CloudflareSnapshot
 {
+    /** @var ?callable(string,int):array a stand-in for the system resolver (tests) */
+    public static $resolver = null;
     public const AREAS = ['zone', 'settings', 'dns', 'rules', 'security', 'email', 'ai'];
     private const DNS_MAX = 500;
     private const RULE_PHASES = ['redirect' => 'http_request_dynamic_redirect', 'cache' => 'http_request_cache_settings', 'firewall' => 'http_request_firewall_custom', 'transform' => 'http_request_transform', 'response_headers' => 'http_response_headers_transform',
@@ -24,7 +26,7 @@ final class CloudflareSnapshot
         if ($cf === null) { return ['ok' => false, 'message' => 'Add the Cloudflare token for changes first (Settings, Integrations).', 'areas' => 0, 'errors' => 0]; }
         $host = (string)parse_url((string)$site['base_url'], PHP_URL_HOST); $now = gmdate('Y-m-d H:i:s');
         try { $zone = $cf->zoneFor($host); } catch (CloudflareException $e) { self::store($siteId, 'zone', null, null, null, $e->getMessage(), $now); self::clearOthers($siteId); return ['ok' => false, 'message' => $e->getMessage(), 'areas' => 1, 'errors' => 1]; }
-        if ($zone === null) { $m = 'This token cannot see a Cloudflare zone for ' . $host . '. Is the site on Cloudflare, and does the token cover its zone?'; self::store($siteId, 'zone', null, null, null, $m, $now); self::clearOthers($siteId); return ['ok' => false, 'message' => $m, 'areas' => 1, 'errors' => 1]; }
+        if ($zone === null) { $m = 'This token cannot see a Cloudflare zone for ' . $host . '. Is the site on Cloudflare, and does the token cover its zone? Its email records are read from public DNS instead.'; self::store($siteId, 'zone', null, null, null, $m, $now); self::clearOthers($siteId); self::store($siteId, 'public_email', null, null, self::publicEmail($host), null, $now); return ['ok' => false, 'message' => $m, 'areas' => 1, 'errors' => 1]; }
         $errors = 0; $z = $zone['id'];
         foreach (self::AREAS as $area) {
             try { $data = call_user_func([self::class, 'read' . ucfirst($area)], $cf, $z, $zone); $err = null; } catch (CloudflareException $e) { $data = null; $err = $e->getMessage(); $errors++; }
@@ -44,6 +46,22 @@ final class CloudflareSnapshot
             if ($out['fetched_at'] === null || (string)$r['fetched_at'] > $out['fetched_at']) { $out['fetched_at'] = (string)$r['fetched_at']; }
         }
         return $out;
+    }
+
+    /** The MX, SPF and DMARC records of a domain that is not on Cloudflare, from public DNS (the shortest parent domain that has any). @return array{domain:string,mx:list<string>,spf:list<string>,dmarc:list<string>,source:string} */
+    public static function publicEmail(string $host): array
+    {
+        $labels = explode('.', preg_replace('/^www\./', '', strtolower($host)) ?? ''); $best = null; $n = count($labels);
+        for ($i = 0; $i <= $n - 2; $i++) { $d = implode('.', array_slice($labels, $i)); $r = self::lookup($d); if ($r['mx'] || $r['spf'] || $r['dmarc']) { $best = $r; } }
+        return $best ?? self::lookup(implode('.', array_slice($labels, max(0, $n - 2))));
+    }
+
+    private static function lookup(string $d): array
+    {
+        $q = static function (string $name, int $type): array { $r = self::$resolver !== null ? (self::$resolver)($name, $type) : @dns_get_record($name, $type); return is_array($r) ? $r : []; };
+        $txt = static fn (string $name): array => array_values(array_filter(array_map(static fn ($r) => is_string($r['txt'] ?? null) ? $r['txt'] : null, $q($name, DNS_TXT))));
+        return ['domain' => $d, 'mx' => array_values(array_filter(array_map(static fn ($r) => is_string($r['target'] ?? null) ? $r['target'] : null, $q($d, DNS_MX)))),
+            'spf' => array_values(array_filter($txt($d), static fn ($t) => stripos($t, 'v=spf1') === 0)), 'dmarc' => array_values(array_filter($txt('_dmarc.' . $d), static fn ($t) => stripos($t, 'v=dmarc1') === 0)), 'source' => 'public DNS'];
     }
 
     private static function store(int $siteId, string $area, ?string $zoneId, ?string $zoneName, mixed $data, ?string $error, string $now): void

@@ -11,6 +11,7 @@ namespace Sitewright\Core;
 final class CloudflareFixes
 {
     private const PREFIX = 'Sitewright: ';
+    private const EDIT_LABELS = ['dmarc_edit' => 'Edit the DMARC record', 'spf_edit' => 'Edit the SPF record'];
     /** The HSTS setting as the owner chose it (Settings): length in months, subdomains or not; never preload. */
     private static function hsts(): array
     {
@@ -145,6 +146,68 @@ final class CloudflareFixes
         return ['message' => 'Undone on ' . $c['zone_name'] . '.'];
     }
 
+    // ------------------------------------------------------------------ the DMARC and SPF editor
+
+    /** The domain's DMARC or SPF record as it is now, and whether Sitewright can change it. @return array{cf:?CloudflareEdit,zone:?array,name:string,id:?string,content:?string,cf_address:?string,editable:bool,note:string,record:string} */
+    private static function emailCurrent(int $siteId, string $kind): array
+    {
+        $site = self::site($siteId); $host = self::host($site); $cf = CloudflareEdit::fromConfig(); $zone = null;
+        if ($cf !== null) { try { $zone = $cf->zoneFor($host); } catch (CloudflareException) { $zone = null; } }
+        if ($zone !== null && $cf !== null) {
+            try {
+                $name = $zone['name']; $addr = null;
+                if ($kind === 'dmarc') {
+                    $r = $cf->dmarcRecord($zone['id'], $name); $d = $cf->read('/zones/' . $zone['id'] . '/email/auth/dmarc-reports'); $addr = EmailRecords::cloudflareAddress(is_array($d) ? (string)($d['rua_prefix'] ?? '') : null);
+                    return ['cf' => $cf, 'zone' => $zone, 'name' => $name, 'id' => $r['id'] ?? null, 'content' => $r === null ? null : trim($r['content'], '"'), 'cf_address' => $addr, 'editable' => true, 'note' => '', 'record' => '_dmarc.' . $name];
+                }
+                $spf = array_values(array_filter((array)$cf->read('/zones/' . $zone['id'] . '/dns_records?type=TXT&name=' . rawurlencode($name)), static fn ($r) => is_array($r) && stripos(trim((string)($r['content'] ?? ''), '"'), 'v=spf1') === 0));
+                if (count($spf) > 1) { Response::error('This domain has more than one SPF record, which receivers treat as an error. Delete the extra ones in Cloudflare first, then edit the one that is left.', 409); }
+                return ['cf' => $cf, 'zone' => $zone, 'name' => $name, 'id' => $spf[0]['id'] ?? null, 'content' => isset($spf[0]) ? trim((string)$spf[0]['content'], '"') : null, 'cf_address' => null, 'editable' => true, 'note' => '', 'record' => $name];
+            } catch (CloudflareException $e) { Response::error($e->getMessage(), 502); }
+        }
+        $pub = CloudflareSnapshot::get($siteId)['areas']['public_email']['data'] ?? null;
+        if (!is_array($pub)) { Response::error('Refresh this site on the Cloudflare page first, so Sitewright knows its records.', 409); }
+        $cur = $kind === 'dmarc' ? ($pub['dmarc'][0] ?? null) : ($pub['spf'][0] ?? null);
+        return ['cf' => null, 'zone' => null, 'name' => (string)$pub['domain'], 'id' => null, 'content' => $cur === null ? null : trim((string)$cur, '"'), 'cf_address' => null, 'editable' => false,
+            'note' => 'This domain\'s DNS is not at Cloudflare, so Sitewright can show the record to copy but not change it. Put it where the DNS is hosted (the registrar or host).', 'record' => ($kind === 'dmarc' ? '_dmarc.' : '') . $pub['domain']];
+    }
+
+    /** The two records as the form needs them. @return array<string,mixed> */
+    public static function emailState(int $siteId): array
+    {
+        $out = [];
+        foreach (['dmarc', 'spf'] as $kind) {
+            $c = self::emailCurrent($siteId, $kind);
+            if ($kind === 'dmarc') { $f = EmailRecords::parseDmarc($c['content']); $cfa = $c['cf_address']; $f['cloudflare'] = $cfa !== null && in_array(strtolower($cfa), array_map('strtolower', $f['rua']), true); if ($cfa !== null) { $f['rua'] = array_values(array_filter($f['rua'], static fn ($a) => strtolower($a) !== strtolower($cfa))); } unset($f['other']); }
+            else { $f = EmailRecords::parseSpf($c['content']); $f['lookups'] = $c['content'] === null ? 0 : EmailRecords::buildSpf($f, $c['content'])['lookups']; unset($f['other']); }
+            $out[$kind] = ['record' => $c['record'], 'content' => $c['content'], 'fields' => $f, 'editable' => $c['editable'], 'note' => $c['note'], 'cloudflare_address' => $c['cf_address']];
+        }
+        return $out;
+    }
+
+    /** Shows (preview) or writes the domain's DMARC or SPF record built from the form's fields: logged with the old record and undoable. @return array<string,mixed> */
+    public static function editEmail(int $siteId, string $kind, array $fields, bool $preview, array $user): array
+    {
+        if (!in_array($kind, ['dmarc', 'spf'], true)) { Response::error('Unknown record.', 400); }
+        $c = self::emailCurrent($siteId, $kind);
+        $b = $kind === 'dmarc' ? EmailRecords::buildDmarc($fields, $c['content'], $c['cf_address']) : EmailRecords::buildSpf($fields, $c['content']);
+        $same = $c['content'] !== null && trim($c['content'], '"') === $b['content'];
+        $out = ['kind' => $kind, 'record' => $c['record'], 'from' => $c['content'], 'content' => $b['content'], 'warnings' => $b['warnings'], 'create' => $c['content'] === null, 'editable' => $c['editable'], 'note' => $c['note'], 'same' => $same];
+        if ($preview) { return $out; }
+        if (!$c['editable'] || $c['cf'] === null || $c['zone'] === null) { Response::error($c['note'], 409); }
+        if ($same) { Response::error('Nothing to change: the record already says that.', 409); }
+        $cf = $c['cf']; $zone = $c['zone'];
+        try {
+            if ($c['id'] === null) { $id = $cf->dnsCreateTxt($zone['id'], $c['record'], $b['content'], 'Sitewright: ' . strtoupper($kind) . ' record'); $before = null; }
+            else { $cf->dnsSetContent($zone['id'], $c['id'], $b['content']); $id = $c['id']; $before = ['id' => $id, 'content' => $c['content']]; }
+        } catch (CloudflareException $e) { Response::error($e->getMessage(), 502); }
+        $fix = $kind . '_edit';
+        Database::getInstance()->insert('cloudflare_changes', ['site_id' => $siteId, 'zone_id' => $zone['id'], 'zone_name' => $zone['name'], 'fix' => $fix, 'kind' => 'dmarc', 'target' => mb_substr($c['record'], 0, 80),
+            'before_json' => json_encode($before), 'after_json' => json_encode(['value' => ['id' => $id, 'content' => $b['content']], 'rules' => null]), 'user_id' => isset($user['id']) ? (int)$user['id'] : null, 'username' => mb_substr((string)($user['username'] ?? ''), 0, 100)]);
+        Audit::log('cloudflare_change', isset($user['id']) ? (int)$user['id'] : null, (string)($user['username'] ?? ''), $zone['name'] . ': ' . self::EDIT_LABELS[$fix] . ' (' . $c['record'] . ')' . ($before !== null ? ', was ' . mb_substr((string)$c['content'], 0, 120) : ''));
+        return ['message' => self::EDIT_LABELS[$fix] . ': saved on ' . $zone['name'] . '. You can undo it from the list on the Sites page.'] + $out;
+    }
+
     // ------------------------------------------------------------------ DMARC
 
     /** @return list<string> the extra report addresses the owner set (Settings, Integrations) */
@@ -220,11 +283,12 @@ final class CloudflareFixes
 
     private static function dmarcUndo(CloudflareEdit $cf, string $zone, string $zoneName, string $fix, mixed $before, mixed $after): void
     {
-        if (in_array($fix, ['dmarc_auth', 'spf_null'], true)) {   // a record Sitewright created: removed only while it still says what Sitewright wrote
+        if (in_array($fix, ['dmarc_auth', 'spf_null', 'dmarc_edit', 'spf_edit'], true)) {   // a record Sitewright created or edited: put back (or removed) only while it still says what Sitewright wrote
             $id = is_array($after) ? (string)($after['id'] ?? '') : ''; $r = $id !== '' ? $cf->read('/zones/' . $zone . '/dns_records/' . rawurlencode($id)) : null;
             if (!is_array($r)) { return; }
             if (trim((string)($r['content'] ?? ''), '"') !== (string)($after['content'] ?? '')) { Response::error('The record was changed since Sitewright added it, so it is left as it is.', 409); }
-            $cf->dnsDelete($zone, $id); return;
+            if (is_array($before) && isset($before['content'])) { $cf->dnsSetContent($zone, $id, (string)$before['content']); } else { $cf->dnsDelete($zone, $id); }
+            return;
         }
         if ($fix === 'dmarc_enable') { $now = (array)$cf->read('/zones/' . $zone . '/email/auth/dmarc-reports'); if (($now['enabled'] ?? null) !== true) { Response::error('DMARC Management was changed at Cloudflare since Sitewright turned it on, so it is left as it is.', 409); } $cf->dmarcEnable($zone, false); return; }
         $rec = $cf->dmarcRecord($zone, $zoneName); $afterContent = is_array($after) ? (string)($after['content'] ?? '') : '';
@@ -361,7 +425,7 @@ final class CloudflareFixes
     private static function changes(int $siteId): array
     {
         $db = Database::getInstance();
-        return array_map(static fn (array $r): array => ['id' => (int)$r['id'], 'fix' => $r['fix'], 'label' => self::FIXES[$r['fix']][0] ?? $r['fix'], 'zone' => $r['zone_name'], 'by' => $r['username'], 'at' => $r['created_at'], 'undone_at' => $r['undone_at']],
+        return array_map(static fn (array $r): array => ['id' => (int)$r['id'], 'fix' => $r['fix'], 'label' => self::FIXES[$r['fix']][0] ?? (self::EDIT_LABELS[$r['fix']] ?? $r['fix']), 'zone' => $r['zone_name'], 'by' => $r['username'], 'at' => $r['created_at'], 'undone_at' => $r['undone_at']],
             $db->fetchAll('SELECT id, fix, zone_name, username, created_at, undone_at FROM `' . $db->t('cloudflare_changes') . '` WHERE site_id = :s ORDER BY id DESC LIMIT 20', ['s' => $siteId]));
     }
 }

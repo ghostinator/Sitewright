@@ -123,6 +123,8 @@ return [
     ['GET',    '/api/sites/{id}/cloudflare/console', $C . 'CloudflareController@console', ['role' => 'admin']],
     ['GET',    '/api/cloudflare/overview', $C . 'CloudflareController@overview', ['role' => 'admin']],
     ['POST',   '/api/cloudflare/refresh-all', $C . 'CloudflareController@refreshAll', ['role' => 'admin', 'limit' => 'media']],
+    ['GET',    '/api/sites/{id}/cloudflare/email', $C . 'CloudflareController@emailShow', ['role' => 'admin']],
+    ['POST',   '/api/sites/{id}/cloudflare/email', $C . 'CloudflareController@emailSave', ['role' => 'admin', 'limit' => 'media']],
     ['POST',   '/api/sites/{id}/cloudflare/silence', $C . 'CloudflareController@silence', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/cloudflare/unsilence', $C . 'CloudflareController@unsilence', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/cloudflare/refresh', $C . 'CloudflareController@refresh', ['role' => 'admin', 'limit' => 'media']],

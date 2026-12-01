@@ -32,9 +32,9 @@ test('one area that Cloudflare refuses is stored as that area\'s error and the o
     $g = CloudflareSnapshot::get($id); ok($g['areas']['dns']['error'] !== null && $g['areas']['dns']['data'] === null && $g['areas']['settings']['error'] === null && $g['areas']['rules']['data'] !== null);
 });
 test('a site that is not on Cloudflare keeps only its zone row with the reason; no token is refused', function () use ($reset, $pages, $db) {
-    $id = $reset(); fakeWeb($pages()); CloudflareSnapshot::refresh($id); fakeWeb(["https://api.cloudflare.com/client/v4/zones?per_page=1&name=shop.example" => [200, [], json_encode(['success' => true, 'errors' => [], 'result' => []])]]);
-    $r = CloudflareSnapshot::refresh($id); eq($r['ok'], false); $g = CloudflareSnapshot::get($id); eq(array_keys($g['areas']), ['zone']); ok(str_contains((string)$g['areas']['zone']['error'], 'cannot see a Cloudflare zone'));
-    Config::set('cloudflare.write_token', ''); $r = CloudflareSnapshot::refresh($id); eq($r['ok'], false); ok(str_contains($r['message'], 'token'));
+    CloudflareSnapshot::$resolver = fn (string $n, int $t): array => []; $id = $reset(); fakeWeb($pages()); CloudflareSnapshot::refresh($id); fakeWeb(["https://api.cloudflare.com/client/v4/zones?per_page=1&name=shop.example" => [200, [], json_encode(['success' => true, 'errors' => [], 'result' => []])]]);
+    $r = CloudflareSnapshot::refresh($id); eq($r['ok'], false); $g = CloudflareSnapshot::get($id); $k = array_keys($g['areas']); sort($k); eq($k, ['public_email', 'zone']); ok(str_contains((string)$g['areas']['zone']['error'], 'cannot see a Cloudflare zone'));
+    Config::set('cloudflare.write_token', ''); $r = CloudflareSnapshot::refresh($id); eq($r['ok'], false); ok(str_contains($r['message'], 'token')); CloudflareSnapshot::$resolver = null;
 });
 test('the timer queues the site that was read longest ago (or never), not twice, and not when switched off or without a token', function () use ($reset, $db) {
     $id = $reset(); $id2 = (int)$db->insert('sites', ['name' => 'Other', 'base_url' => 'https://other.example', 'secret_enc' => '']);

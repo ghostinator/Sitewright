@@ -25,6 +25,18 @@ final class CloudflareController
     /** Queues a read of every site's zone (the worker does them a few at a time). */
     public function refreshAll(array $params): never { $n = CloudflareSnapshot::queueAll(Auth::user()['id'] ?? null); Response::success($n . ' site' . ($n === 1 ? '' : 's') . ' queued to be read; the page fills in over the next few minutes.', ['queued' => $n]); }
 
+    /** The domain's DMARC and SPF records and their fields, for the editor. */
+    public function emailShow(array $params): never { Response::success('Email records', CloudflareFixes::emailState($this->site($params))); }
+
+    /** Previews or saves a DMARC or SPF record built from the form. */
+    public function emailSave(array $params): never
+    {
+        $id = $this->site($params); $in = Request::json();
+        $r = CloudflareFixes::editEmail($id, (string)($in['kind'] ?? ''), is_array($in['fields'] ?? null) ? $in['fields'] : [], ($in['preview'] ?? true) !== false, Auth::user() ?? []);
+        if (($in['preview'] ?? true) === false) { CloudflareSnapshot::refresh($id); }
+        Response::success($r['message'] ?? 'Preview', $r);
+    }
+
     public function silence(array $params): never { $id = $this->site($params); $in = Request::json(); CloudflareReview::silence($id, (string)($in['rule'] ?? ''), (string)($in['reason'] ?? ''), Auth::user() ?? []); Response::success('Hidden', []); }
 
     public function unsilence(array $params): never { $id = $this->site($params); $in = Request::json(); CloudflareReview::unsilence($id, (string)($in['rule'] ?? '')); Response::success('Shown again', []); }

@@ -375,15 +375,69 @@
         }
         const st = dat('settings') || {}, pick = ['ssl', 'min_tls_version', 'tls_1_3', 'always_use_https', 'automatic_https_rewrites', 'security_level', 'browser_cache_ttl', 'security_header', 'brotli', 'http3', 'early_hints', 'rocket_loader', 'email_obfuscation', 'hotlink_protection', 'waf', 'challenge_ttl', 'development_mode', 'cache_level'];
         kids.push(cfCard('SSL and security', A.security, cfTable(['Setting', 'Value'], pick.filter(k => st[k]).map(k => [k, st[k].value])), (sec.certificates || []).length ? cfTable(['Certificate', 'Hosts', 'Status', 'Valid days'], sec.certificates.map(c => [c.type, (c.hosts || []).join(', '), c.status, c.validity_days])) : null, muted('Health checks: ' + ((sec.healthchecks || []).length) + '. Managed headers and Page Shield are read too.')));
-        const em = dat('email'); if (em) kids.push(cfCard('Email (DMARC)', A.email, em.dmarc ? el('div', {}, el('p', { text: 'DMARC Management is ' + (em.dmarc.enabled ? 'on' : 'off') + (em.dmarc.status ? '. Cloudflare says: ' + em.dmarc.status.replace(/-/g, ' ') : '.') }), (em.dmarc.records || []).length ? cfTable(['Type', 'Name', 'Content'], em.dmarc.records.map(r => [r.type, r.name, r.content])) : null, el('p', {}, em.dmarc.enabled ? null : el('button', { class: 'btn btn-sm btn-primary', text: 'Turn on Cloudflare\'s DMARC reports', attrs: { type: 'button' }, data: { action: 'cloudflare-fix', id: site.id, fix: 'dmarc_enable' } }), ' ', el('button', { class: 'btn btn-sm btn-secondary', text: 'Add my extra report address', attrs: { type: 'button' }, data: { action: 'cloudflare-fix', id: site.id, fix: 'dmarc_custom' } }), ' ', el('button', { class: 'btn btn-sm btn-secondary', text: 'Authorize report addresses on their own domain', attrs: { type: 'button' }, data: { action: 'cloudflare-fix', id: site.id, fix: 'dmarc_auth' } }))) : muted('DMARC Management was not read.'), em.routing ? muted('Email routing: ' + (em.routing.enabled ? 'on' : 'off')) : null));
+        kids.push(emailCard(site, d));
         kids.push(el('details', { class: 'card' }, el('summary', { text: 'All ' + Object.keys(st).length + ' zone settings' }), cfTable(['Setting', 'Value', 'Changed'], Object.entries(st).map(([k, v]) => [k, v.value, v.modified_on]))));
         setContent(box, ...kids);
     }
     function renderCloudflareOverview(box, rows) {
         const yn = v => v ? 'yes' : 'NO';
         setContent(box, el('div', { class: 'card' }, el('p', {}, el('strong', { text: 'All sites' }), ' ', smallButton('Refresh all sites', 'cloudflare-refresh-all', 0, 'btn-primary'), ' ', muted('Choose a site in the header for its full page. Zones that are read are shown with what the review found and the email records that exist.')),
-            cfTable(['Site', 'Zone', 'Read (UTC)', 'High', 'Medium', 'Low', 'MX', 'SPF', 'DMARC', 'Reports go to', 'Cloudflare DMARC'], rows.map(r => r.zone ? [r.name, r.zone, r.fetched_at, r.counts.high, r.counts.medium, r.counts.low, yn(r.mx), yn(r.spf), yn(r.dmarc), (r.rua || []).join(', ') || '-', r.cf_dmarc === null ? '-' : (r.cf_dmarc ? 'on' : 'off')] : [r.name, r.note || 'Not read yet', r.fetched_at || '', '', '', '', '', '', '', '', ''])),
+            cfTable(['Site', 'Zone', 'Read (UTC)', 'High', 'Medium', 'Low', 'MX', 'SPF', 'DMARC', 'Reports go to', 'Cloudflare DMARC'], rows.map(r => r.zone ? [r.name, r.zone + (r.external ? ' (not on Cloudflare)' : ''), r.fetched_at, r.counts.high, r.counts.medium, r.counts.low, yn(r.mx), yn(r.spf), yn(r.dmarc), (r.rua || []).join(', ') || '-', r.cf_dmarc === null ? '-' : (r.cf_dmarc ? 'on' : 'off')] : [r.name, r.note || 'Not read yet', r.fetched_at || '', '', '', '', '', '', '', '', ''])),
             el('p', {}, ...rows.filter(r => r.zone).map(r => el('button', { class: 'btn btn-sm btn-secondary', text: 'Open ' + r.name, attrs: { type: 'button' }, data: { action: 'cloudflare-open-site', id: r.site_id } }), ' '))));
+    }
+    // ---- email records: what exists (a valid DMARC record is simply active) and an editor for DMARC and SPF
+    function emailCard(site, d) {
+        const A = d.areas || {}, em = (A.email && A.email.data) || {}, pub = A.public_email && A.public_email.data, dns = (A.dns && A.dns.data && A.dns.data.records) || [], zone = d.zone ? d.zone.name : (pub ? pub.domain : '');
+        let dmarc = null, spf = [], mx = false;
+        if (pub) { dmarc = (pub.dmarc || [])[0] || null; spf = pub.spf || []; mx = (pub.mx || []).length > 0; }
+        else dns.forEach(r => { const v = String(r.content || '').replace(/^"|"$/g, ''), n = String(r.name || '').toLowerCase(); if (r.type === 'MX' && n === zone) mx = true; if (r.type === 'TXT' && n === zone && /^v=spf1/i.test(v)) spf.push(v); if (r.type === 'TXT' && n === '_dmarc.' + zone && /^v=dmarc1/i.test(v)) dmarc = v; });
+        const rua = (dmarc && (dmarc.match(/rua\s*=\s*([^;]+)/i) || [])[1] || '').split(',').map(x => x.trim().replace(/^mailto:/i, '')).filter(Boolean), pol = dmarc && (dmarc.match(/;\s*p\s*=\s*(\w+)/i) || [])[1];
+        const cfNote = em.dmarc && em.dmarc.status === 'missing-dmarc-rua' && rua.length ? muted('Cloudflare\'s own DMARC dashboard is not receiving reports, because your record sends them to ' + rua.join(', ') + '. That is fine. Tick "Also send reports to Cloudflare\'s dashboard" in the editor to see them in both places.') : null;
+        return el('div', { class: 'card' }, el('h4', { text: 'Email (DMARC and SPF)' + (pub ? ' - read from public DNS, this domain is not on Cloudflare' : '') }),
+            el('p', { text: dmarc ? 'DMARC is active: policy ' + (pol || '?') + ', reports go to ' + (rua.join(', ') || 'nobody') + '.' : 'There is no DMARC record.' }), cfNote,
+            el('p', { text: 'SPF: ' + (spf.length ? (spf.length > 1 ? spf.length + ' records (receivers treat that as an error): ' : '') + spf.join(' | ') : 'no record') + (mx ? '. The domain receives mail (MX).' : '. No MX record.') }),
+            el('p', {}, el('button', { class: 'btn btn-sm btn-primary', text: 'Edit DMARC and SPF', attrs: { type: 'button' }, data: { action: 'email-edit', id: site.id } })), el('div', { id: 'email-editor' }));
+    }
+    const emFld = (label, node, hint) => el('div', { class: 'rb-field' }, el('label', { text: label }), node, hint ? muted(hint) : null);
+    const emInput = (id, v, type) => { const i = el('input', { attrs: { id, type: type || 'text' } }); i.value = v === null || v === undefined ? '' : String(v); return i; };
+    const emArea = (id, list, rows) => { const t = el('textarea', { attrs: { id, rows: String(rows || 3), spellcheck: 'false' } }); t.value = (list || []).join('\n'); return t; };
+    const emSel = (id, opts, cur) => { const s2 = el('select', { attrs: { id } }, ...opts.map(([v, l]) => el('option', { text: l, attrs: { value: v } }))); s2.value = cur || ''; return s2; };
+    const emChk = (id, label, on) => { const c = el('input', { attrs: { type: 'checkbox', id } }); c.checked = !!on; return el('label', { class: 'rb-opt' }, c, ' ' + label); };
+    function renderEmailEditor(holder, site, st) {
+        const m = st.dmarc, p = st.spf, f = m.fields, g = p.fields, ed = m.editable;
+        const dm = el('div', { class: 'card' }, el('h4', { text: 'DMARC record (' + m.record + ')' }), m.note ? el('div', { class: 'alert alert-warn', text: m.note }) : null,
+            emFld('Policy for mail that fails', emSel('em-p', [['none', 'none (only watch)'], ['quarantine', 'quarantine (spam folder)'], ['reject', 'reject (refuse it)']], f.p)),
+            emFld('Policy for subdomains', emSel('em-sp', [['', 'same as the policy'], ['none', 'none'], ['quarantine', 'quarantine'], ['reject', 'reject']], f.sp)),
+            emFld('Apply to this share of failing mail (percent)', emInput('em-pct', f.pct, 'number')),
+            emFld('Send summary reports (rua) to, one address per line', emArea('em-rua', f.rua)),
+            emFld('Send failure reports (ruf) to, one address per line', emArea('em-ruf', f.ruf), 'Most large receivers never send these.'),
+            emFld('Failure report options (fo)', emSel('em-fo', [['', 'default (when everything fails)'], ['1', '1: when anything fails'], ['d', 'd: when DKIM fails'], ['s', 's: when SPF fails'], ['0', '0: only when everything fails']], f.fo)),
+            emFld('DKIM alignment', emSel('em-adkim', [['', 'default (relaxed)'], ['r', 'relaxed'], ['s', 'strict']], f.adkim)), emFld('SPF alignment', emSel('em-aspf', [['', 'default (relaxed)'], ['r', 'relaxed'], ['s', 'strict']], f.aspf)),
+            m.cloudflare_address ? emChk('em-cf', 'Also send reports to Cloudflare\'s dashboard (' + m.cloudflare_address + ')', f.cloudflare) : muted('Cloudflare\'s dashboard address is not available for this domain.'),
+            el('p', {}, smallButton('Preview', 'email-preview', site.id), ' ', ed ? smallButton('Save to DNS', 'email-save', site.id, 'btn-primary') : null), el('div', { id: 'em-out-dmarc' }));
+        dm.querySelector('[data-action="email-preview"]').dataset.kind = 'dmarc'; const sv = dm.querySelector('[data-action="email-save"]'); if (sv) sv.dataset.kind = 'dmarc';
+        const sp = el('div', { class: 'card' }, el('h4', { text: 'SPF record (' + p.record + ')' }), p.note && !m.note ? el('div', { class: 'alert alert-warn', text: p.note }) : null,
+            emFld('Allowed senders: services to include, one domain per line', emArea('sp-inc', g.includes), 'For example _spf.google.com or spf.protection.outlook.com. Each one uses a DNS lookup; SPF allows 10.'),
+            emFld('Allowed IPv4 addresses or ranges, one per line', emArea('sp-ip4', g.ip4, 2)), emFld('Allowed IPv6 addresses or ranges, one per line', emArea('sp-ip6', g.ip6, 2)),
+            emChk('sp-a', 'The site\'s own address (a)', g.a), emChk('sp-mx', 'The domain\'s mail servers (mx)', g.mx),
+            emFld('Everything else is', emSel('sp-all', [['-all', '-all: refuse (strongest)'], ['~all', '~all: soft fail (suggest it is fake)'], ['?all', '?all: neutral']], g.all), 'Now using ' + (g.lookups || 0) + ' of 10 DNS lookups.'),
+            el('p', {}, smallButton('Preview', 'email-preview', site.id), ' ', ed ? smallButton('Save to DNS', 'email-save', site.id, 'btn-primary') : null), el('div', { id: 'em-out-spf' }));
+        sp.querySelectorAll('[data-action]').forEach(b => { b.dataset.kind = 'spf'; });
+        setContent(holder, dm, sp);
+    }
+    const emailFields = kind => {
+        const v = id => document.getElementById(id), lines = id => v(id).value.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+        if (kind === 'dmarc') return { p: v('em-p').value, sp: v('em-sp').value, pct: Number(v('em-pct').value || 100), rua: lines('em-rua'), ruf: lines('em-ruf'), fo: v('em-fo').value, adkim: v('em-adkim').value, aspf: v('em-aspf').value, cloudflare: v('em-cf') ? v('em-cf').checked : null };
+        return { includes: lines('sp-inc'), ip4: lines('sp-ip4'), ip6: lines('sp-ip6'), a: v('sp-a').checked, mx: v('sp-mx').checked, all: v('sp-all').value };
+    };
+    async function emailSend(t, preview) {
+        const kind = t.dataset.kind, out = document.getElementById('em-out-' + kind);
+        if (!preview && !confirm('Write this ' + kind.toUpperCase() + ' record to the domain\'s DNS at Cloudflare now? The old record is kept in the log and you can undo it from the Sites page.')) return;
+        try {
+            const r = await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/cloudflare/email', { kind, fields: emailFields(kind), preview });
+            setContent(out, el('p', { class: 'text-muted', text: r.same ? 'This is what the record says now.' : (preview ? 'The record would be:' : 'Saved. The record is now:') }), el('pre', { class: 'rb-pre', text: r.content }), ...(r.warnings || []).map(w => el('div', { class: 'alert alert-warn', text: w })), r.from ? muted('It was: ' + r.from) : null);
+            if (!preview) { showToast(r.message || 'Saved'); loadCloudflareConsole(); }
+        } catch (e) { setContent(out, el('div', { class: 'alert alert-error', text: e.message })); }
     }
     const loadCloudflareConsole = async () => {
         const box = document.getElementById('cloudflare-console'); if (!box) return;
@@ -398,7 +452,7 @@
         const f = (review.findings || []).filter(x => !only || only.includes(x.area)); if (!f.length) return null;
         return el('div', { class: 'card' }, el('h4', { text: 'Review: ' + f.length + ' thing' + (f.length === 1 ? '' : 's') + ' to look at' }),
             ...f.map(x => el('div', { class: 'cf-finding' }, el('p', {}, el('span', { class: 'badge ' + (SEV_BADGE[x.severity] || ''), text: x.severity }), ' ', el('strong', { text: x.title })), el('p', { class: 'text-muted', text: x.why }), x.evidence ? el('p', {}, el('code', { text: x.evidence })) : null,
-                el('p', {}, x.fix ? el('button', { class: 'btn btn-sm btn-primary', text: 'Fix it', attrs: { type: 'button' }, data: { action: 'cloudflare-fix', id: site.id, fix: x.fix } }) : null, ' ', el('button', { class: 'btn btn-sm btn-secondary', text: 'Hide', attrs: { type: 'button' }, data: { action: 'cloudflare-hide', id: site.id, rule: x.rule } })))));
+                el('p', {}, x.fix ? (/_edit$/.test(x.fix) ? el('button', { class: 'btn btn-sm btn-primary', text: 'Open the editor', attrs: { type: 'button' }, data: { action: 'email-edit', id: site.id } }) : el('button', { class: 'btn btn-sm btn-primary', text: 'Fix it', attrs: { type: 'button' }, data: { action: 'cloudflare-fix', id: site.id, fix: x.fix } })) : null, ' ', el('button', { class: 'btn btn-sm btn-secondary', text: 'Hide', attrs: { type: 'button' }, data: { action: 'cloudflare-hide', id: site.id, rule: x.rule } })))));
     }
     const loadRedirectCf = async () => {
         const box = document.getElementById('redirect-cf'); if (!box) return;
@@ -2543,6 +2597,9 @@
         },
         'cloudflare-hide': async t => { const why = prompt('Why hide this finding for this site? (shown next to it, so you remember)', ''); if (why === null) return; try { await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/cloudflare/silence', { rule: t.dataset.rule, reason: why }); } catch (e) { showToast(e.message); } loadCloudflareConsole(); loadRedirectCf(); },
         'cloudflare-unhide': async t => { try { await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/cloudflare/unsilence', { rule: t.dataset.rule }); } catch (e) { showToast(e.message); } loadCloudflareConsole(); loadRedirectCf(); },
+        'email-edit': async t => { const h = document.getElementById('email-editor'); if (!h) return; setContent(h, muted('Loading…')); try { renderEmailEditor(h, { id: t.dataset.id }, await apiRequest('GET', '/sites/' + encodeURIComponent(t.dataset.id) + '/cloudflare/email')); } catch (e) { setContent(h, el('div', { class: 'alert alert-error', text: e.message })); } },
+        'email-preview': async t => emailSend(t, true),
+        'email-save': async t => emailSend(t, false),
         'cloudflare-refresh-all': async t => { try { const r = await apiRequest('POST', '/cloudflare/refresh-all', {}); showToast(r.message); } catch (e) { showToast(e.message); } },
         'cloudflare-open-site': t => setSite(Number(t.dataset.id), true),
         'cloudflare-refresh': async t => { t.disabled = true; t.textContent = 'Reading Cloudflare…'; try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/cloudflare/refresh', {}); showToast(r.message || 'Refreshed'); } catch (e) { showToast(e.message); } loadCloudflareConsole(); loadRedirectCf(); },
