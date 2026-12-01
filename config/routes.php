@@ -82,6 +82,7 @@ return [
     ['POST',   '/api/sites/{id}/piwigo/plugin', $C . 'PiwigoController@pluginPair',    ['role' => 'admin', 'limit' => 'media']],
     ['POST',   '/api/sites/{id}/piwigo/plugin/check', $C . 'PiwigoController@pluginCheck', ['role' => 'admin', 'limit' => 'media']],
     ['DELETE', '/api/sites/{id}/piwigo/plugin', $C . 'PiwigoController@pluginUnpair',  ['role' => 'admin']],
+    ['POST',   '/api/sites/{id}/piwigo/scan-timer', $C . 'PiwigoController@scanTimer', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/piwigo/scan',   $C . 'PiwigoController@scan',          ['role' => 'admin', 'limit' => 'media']],
     ['GET',    '/api/sites/{id}/piwigo/photos', $C . 'PiwigoController@photos',        ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/piwigo/suggest', $C . 'PiwigoController@suggest',      ['role' => 'admin', 'limit' => 'media']],

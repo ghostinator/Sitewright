@@ -455,6 +455,9 @@
         const s = data.summary, items = data.items || [], head = [el('h4', { text: 'Photos that need attention' })];
         if (!s.scanned_at) return setContent(container, ...head, muted('Not read yet. Sitewright can list the photos whose title is only the file name, that have no description, or that have no tags, with a link to edit each one in Piwigo. It only reads; nothing in the gallery is changed.'), el('p', {}, smallButton('Read the photos', 'piwigo-scan', site.id, 'btn-primary')));
         const albumName = ((data.albums || []).find(a => a.id === Number(data.album)) || {}).name;
+        const HOURS = { 0: 'only when I ask', 6: 'every 6 hours', 12: 'every 12 hours', 24: 'every day', 72: 'every 3 days', 168: 'every week' };
+        const timer = el('select', { attrs: { id: 'piwigo-scan-timer', 'aria-label': 'Refresh the photo list' }, data: { change: 'piwigo-scan-timer' } }, ...(data.scan_choices || [0, 6, 12, 24, 72, 168]).map(h => el('option', { text: HOURS[h] || (h + ' hours'), attrs: { value: String(h) } })));
+        timer.value = String(Number(data.scan_hours) || 0);
         const sel = el('select', { attrs: { id: 'piwigo-issue', 'aria-label': 'Show' }, data: { change: 'piwigo-issue' } }, ...[['any', 'Any issue'], ['title', 'Title is the file name'], ['description', 'No description'], ['tags', 'No tags']].map(([v, l]) => el('option', { text: l, attrs: { value: v } })));
         sel.value = state.issue;
         const base = String(site.base_url || '').replace(/\/+$/, '');
@@ -465,7 +468,7 @@
         const more = items.length === state.limit;
         if (albumName) head.push(el('p', {}, el('strong', { text: 'Album: ' + albumName }), el('small', { class: 'text-muted', text: ' (change it in the card above)' })));
         setContent(container, ...head, el('p', { text: fmtInt(s.total) + ' photos read on ' + s.scanned_at + ' UTC: ' + fmtInt(s.title) + ' with the file name as the title, ' + fmtInt(s.description) + ' without a description, ' + (s.tags_known ? fmtInt(s.tags) + ' without tags.' : 'tags could not be read, so photos without tags are not listed.') }),
-            el('p', {}, smallButton('Read the photos again', 'piwigo-scan', site.id), ' ', sel, ' ', smallButton('Select all shown', 'piwigo-pick-all', site.id), ' ', smallButton('Suggest for the selected', 'piwigo-suggest-selected', site.id, 'btn-primary')),
+            el('p', {}, smallButton('Read the photos again', 'piwigo-scan', site.id), ' ', el('label', { class: 'inline-label' }, 'Refresh on its own: ', timer), ' ', sel, ' ', smallButton('Select all shown', 'piwigo-pick-all', site.id), ' ', smallButton('Suggest for the selected', 'piwigo-suggest-selected', site.id, 'btn-primary')),
             rows.length ? tableOf(['', 'Photo', 'What is missing', ''], rows) : muted(shown ? 'Nothing to show here.' : 'Every photo has a title, a description and tags.'),
             el('p', {}, state.offset > 0 ? smallButton('Previous ' + state.limit, 'piwigo-photos-prev', site.id) : null, ' ', more ? smallButton('Next ' + state.limit, 'piwigo-photos-next', site.id) : null));
     }
@@ -2206,6 +2209,7 @@
     window.addEventListener('beforeunload', e => { if (settingsData && Object.keys(settingsState.edits).length) { e.preventDefault(); e.returnValue = ''; } });
     document.addEventListener('input', e => {
         if (e.target.id === 'settings-search') { settingsState.q = e.target.value.trim(); if (settingsData) drawSettings(); return; }
+        if (e.target.dataset && e.target.dataset.change === 'piwigo-scan-timer') { apiRequest('POST', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/scan-timer', { hours: Number(e.target.value) }).then(() => showToast('Saved: the photo list refreshes ' + e.target.options[e.target.selectedIndex].text + '.')).catch(err => showToast(err.message, 'error')); return; }
         if (e.target.dataset && e.target.dataset.change === 'piwigo-album') { piwigoAlbum = Number(e.target.value) || 0; piwigoPhotos.offset = 0; piwigoSuggest.offset = 0; piwigoSuggest.editing = null; loadPiwigoPhotos(); loadPiwigoSuggest(); return; }
         if (e.target.dataset && e.target.dataset.change === 'piwigo-sg-preset') { const p = sgPresets[Number(e.target.value)]; const ta = document.getElementById('sg-style'); if (p && ta) ta.value = p.text; return; }
         if (e.target.dataset && e.target.dataset.change === 'piwigo-sg-state') { piwigoSuggest.state = e.target.value; piwigoSuggest.offset = 0; piwigoSuggest.editing = null; loadPiwigoSuggest(); return; }

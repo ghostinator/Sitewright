@@ -49,12 +49,21 @@ final class PiwigoController
         Response::success('Reading the photos', ['job_id' => Piwigo::queueScanUnlessOpen($id, self::uid())], 202);
     }
 
+    /** How often the gallery's photo list refreshes on its own (0 = only when asked). */
+    public function scanTimer(array $params): never
+    {
+        $id = $this->site($params); $in = Request::json();
+        try { Piwigo::setScanHours($id, (int)($in['hours'] ?? -1)); } catch (JobFailedException $e) { Response::error($e->getMessage(), $e->httpStatus >= 400 && $e->httpStatus < 600 ? $e->httpStatus : 502); }
+        Audit::log('piwigo_scan_timer', null, '', 'site #' . $id . ', every ' . (int)$in['hours'] . ' hours');
+        Response::success('Saved.', ['hours' => Piwigo::scanHours($id)]);
+    }
+
     public function photos(array $params): never
     {
         $id = $this->site($params);
         $issue = (string)Request::query('issue', 'any');
         $album = Request::queryInt('album', 0, 0, PHP_INT_MAX);
-        Response::success('Photos', ['albums' => PiwigoSuggest::albums($id), 'album' => $album, 'summary' => Piwigo::photoSummary($id), 'items' => Piwigo::photos($id, $issue, Request::queryInt('limit', 50, 1, 200), Request::queryInt('offset', 0, 0, 1000000), $album)]);
+        Response::success('Photos', ['albums' => PiwigoSuggest::albums($id), 'album' => $album, 'scan_hours' => Piwigo::scanHours($id), 'scan_choices' => Piwigo::SCAN_CHOICES, 'summary' => Piwigo::photoSummary($id), 'items' => Piwigo::photos($id, $issue, Request::queryInt('limit', 50, 1, 200), Request::queryInt('offset', 0, 0, 1000000), $album)]);
     }
 
     public function suggest(array $params): never

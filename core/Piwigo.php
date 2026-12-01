@@ -306,6 +306,34 @@ final class Piwigo
 
     // ------------------------------------------------------------------ scheduling
 
+    /** Hours between automatic refreshes of a gallery's photo list that the owner can choose; 0 is "only when asked". */
+    public const SCAN_CHOICES = [0, 6, 12, 24, 72, 168];
+
+    public static function setScanHours(int $siteId, int $hours): void
+    {
+        if (!in_array($hours, self::SCAN_CHOICES, true)) { Validator::fail('hours', 'must be one of ' . implode(', ', self::SCAN_CHOICES)); }
+        $db = Database::getInstance();
+        if (!$db->fetchOne('SELECT 1 x FROM `' . $db->t('site_piwigo') . '` WHERE site_id = :s', ['s' => $siteId])) { throw new JobFailedException('Connect the gallery first (the Piwigo key).', 409); }
+        $db->query('UPDATE `' . $db->t('site_piwigo') . '` SET scan_hours = :h WHERE site_id = :s', ['h' => $hours, 's' => $siteId]);
+    }
+
+    public static function scanHours(int $siteId): int
+    {
+        $db = Database::getInstance();
+        return (int)($db->fetchOne('SELECT scan_hours FROM `' . $db->t('site_piwigo') . '` WHERE site_id = :s', ['s' => $siteId])['scan_hours'] ?? 0);
+    }
+
+    /** Queues a photo-list refresh for each gallery whose timer says it is due (the last scan is older than its hours). */
+    public static function scheduleScans(): int
+    {
+        $db = Database::getInstance(); $n = 0;
+        foreach ($db->fetchAll('SELECT d.site_id, d.scan_hours, (SELECT MAX(p.scanned_at) FROM `' . $db->t('piwigo_photos') . '` p WHERE p.site_id = d.site_id) last_scan FROM `' . $db->t('site_piwigo') . '` d WHERE d.scan_hours > 0') as $r) {
+            $due = $r['last_scan'] === null || strtotime((string)$r['last_scan'] . ' UTC') < time() - (int)$r['scan_hours'] * 3600;
+            if ($due && self::queueScanUnlessOpen((int)$r['site_id'], null) > 0) { $n++; }
+        }
+        return $n;
+    }
+
     public static function scheduleDue(): int
     {
         $db = Database::getInstance();
@@ -314,7 +342,7 @@ final class Piwigo
         $due = $db->fetchAll('SELECT d.site_id FROM `' . $db->t('site_piwigo') . '` d LEFT JOIN `' . $db->t('site_remote') . "` r ON r.site_id = d.site_id AND r.kind = 'piwigo'
             WHERE r.fetched_at IS NULL OR r.fetched_at < UTC_TIMESTAMP() - INTERVAL $every MINUTE");
         foreach ($due as $row) { if (self::openJob((int)$row['site_id']) === null) { Jobs::enqueue('piwigo_sync', ['site_id' => (int)$row['site_id']], null, 0, 1); $n++; } }
-        return $n;
+        return $n + self::scheduleScans();
     }
 
     private static function openJob(int $siteId): ?int

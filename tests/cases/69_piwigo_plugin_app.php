@@ -222,3 +222,22 @@ test('picture proxy: shows a picture from a connected site\'s own host only (any
     eq([$q('https://evil.example/a.png')['status'], $calls], [403, 1], 'another host is refused before anything is fetched'); eq($q('javascript:alert(1)')['status'], 400); eq($q('')['status'], 400); eq($q('https://gallery.example/page.html')['status'], 415, 'not a picture');
     $routes = require __DIR__ . '/../../config/routes.php'; $m = array_values(array_filter($routes, fn ($x) => str_contains($x[1], 'image-proxy'))); eq(count($m), 1); eq($m[0][3]['role'], 'editor');
 });
+
+test('photo list timer: only the offered hours are accepted; a gallery whose last scan is older than its hours is queued once, one that is off, recent or not connected is not; the photo data on screen is read from Sitewright, not from the gallery', function () use ($db, $reset) {
+    $id = $reset(); foreach (['site_piwigo', 'piwigo_photos', 'jobs'] as $t) { $db->query("TRUNCATE sw_$t"); } $db->query('INSERT INTO sw_site_piwigo (site_id, key_enc) VALUES (:s, :k)', ['s' => $id, 'k' => 'x']);
+    eq(Sitewright\Core\Piwigo::scanHours($id), 0); eq(Sitewright\Core\Piwigo::scheduleScans(), 0, 'off by default');
+    throws(Sitewright\Core\ResponseException::class, fn () => Sitewright\Core\Piwigo::setScanHours($id, 5)); throws(JobFailedException::class, fn () => Sitewright\Core\Piwigo::setScanHours(99999, 6));
+    Sitewright\Core\Piwigo::setScanHours($id, 6); eq(Sitewright\Core\Piwigo::scanHours($id), 6); eq(Sitewright\Core\Piwigo::scheduleScans(), 1, 'never scanned: due'); eq(Sitewright\Core\Piwigo::scheduleScans(), 1, 'a scan already open is not queued twice'); eq((int)$db->fetchOne("SELECT COUNT(*) n FROM sw_jobs WHERE type = 'piwigo_scan'")['n'], 1);
+    $db->query('TRUNCATE sw_jobs'); $db->query("INSERT INTO sw_piwigo_photos (site_id, photo_id, name, file, has_comment, issues, scanned_at) VALUES (:s, 1, 'a', 'a.jpg', 0, '', UTC_TIMESTAMP() - INTERVAL 2 HOUR)", ['s' => $id]);
+    eq(Sitewright\Core\Piwigo::scheduleScans(), 0, 'scanned 2 hours ago, every 6: not due'); $db->query("UPDATE sw_piwigo_photos SET scanned_at = UTC_TIMESTAMP() - INTERVAL 7 HOUR"); eq(Sitewright\Core\Piwigo::scheduleScans(), 1, '7 hours ago: due');
+    $calls = 0; fakeWeb([]); $d = resp(fn () => (new Sitewright\Core\PiwigoController())->photos(['id' => (string)$id])); eq([$d['json']['data']['scan_hours'], $d['json']['data']['scan_choices']], [6, [0, 6, 12, 24, 72, 168]]); eq(count($GLOBALS['__calls'] ?? []), 0, 'no request to the gallery to show the list');
+    $routes = require __DIR__ . '/../../config/routes.php'; $m = array_values(array_filter($routes, fn ($x) => str_contains($x[1], 'scan-timer'))); eq(count($m), 1); eq($m[0][3]['role'], 'admin');
+});
+test('picture proxy keeps small pictures: the second look does not ask the site again; a stale one is asked for again; a big one is not kept', function () use ($db, $reset) {
+    $id = $reset(); $db->query('TRUNCATE sw_image_cache'); $png = base64_decode(PNG_1X1); $n = 0; $big = str_repeat('x', 1100000);
+    fakeWeb(['https://gallery.example/_data/i/s.png' => function () use (&$n, $png) { $n++; return [200, ['Content-Type' => 'image/png'], $png]; }, 'https://gallery.example/big.png' => function () use (&$n, $big) { $n++; return [200, ['Content-Type' => 'image/png'], $big]; }]);
+    $q = fn (string $u) => call(Sitewright\Core\ImageProxyController::class, 'show', ['query' => ['u' => $u]]);
+    $q('https://gallery.example/_data/i/s.png'); $r = $q('https://gallery.example/_data/i/s.png'); eq([$n, $r['status'], $r['body'], $r['headers']['Content-Type']], [1, 200, $png, 'image/png'], 'asked once');
+    $db->query("UPDATE sw_image_cache SET fetched_at = UTC_TIMESTAMP() - INTERVAL 31 DAY"); $q('https://gallery.example/_data/i/s.png'); eq($n, 2, 'older than 30 days: asked again');
+    $q('https://gallery.example/big.png'); $q('https://gallery.example/big.png'); eq($n, 4, 'over 1 MB is not kept'); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_image_cache')['n'], 1);
+});
