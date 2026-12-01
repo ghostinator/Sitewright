@@ -203,7 +203,10 @@ final class Piwigo
                     if (!is_array($im) || !is_int($im['id'] ?? null) || $im['id'] <= 0) { continue; }
                     foreach ((array)($im['categories'] ?? []) as $cat) { if (is_array($cat) && is_numeric($cat['id'] ?? null) && (int)$cat['id'] > 0) { $links[$im['id']][(int)$cat['id']] = true; } }
                     $pu = is_string($im['page_url'] ?? null) ? Url::normalize($im['page_url']) : null;
+                    $d = is_array($im['derivatives'] ?? null) ? $im['derivatives'] : []; $tu = null;
+                    foreach (['small', 'medium', 'thumb', 'square', 'xsmall'] as $sz) { $c = is_array($d[$sz] ?? null) && is_string($d[$sz]['url'] ?? null) ? $d[$sz]['url'] : null; if ($c !== null && preg_match('#^https?://#i', $c) === 1 && strlen($c) <= 500 && preg_replace('/^www\./', '', strtolower((string)parse_url($c, PHP_URL_HOST))) === $host) { $tu = $c; break; } }   // the gallery's own picture only
                     $photos[$im['id']] = ['name' => SiteProfile::clean($im['name'] ?? null, 200), 'file' => SiteProfile::clean($im['file'] ?? null, 200), 'comment' => trim((string)(SiteProfile::clean(strip_tags((string)($im['comment'] ?? '')), 500) ?? '')) !== '',
+                        'thumb' => $tu,
                         'url' => $pu !== null && strlen($pu) <= 500 && preg_replace('/^www\./', '', strtolower((string)parse_url($pu, PHP_URL_HOST))) === $host ? $pu : null];
                 }
                 if (count($list) < self::SCAN_PAGE) { $complete = true; break; }
@@ -234,13 +237,13 @@ final class Piwigo
             if (self::titleIsFileName($ph['name'], $ph['file'])) { $issues[] = 'title'; }
             if (!$ph['comment']) { $issues[] = 'description'; }
             if ($tagsKnown && $tagCount[$pid] === 0) { $issues[] = 'tags'; }
-            $rows[] = [$pid, $ph['name'], $ph['file'], $ph['comment'] ? 1 : 0, $tagsKnown ? $tagCount[$pid] : null, implode(',', $issues), $ph['url']];
+            $rows[] = [$pid, $ph['name'], $ph['file'], $ph['comment'] ? 1 : 0, $tagsKnown ? $tagCount[$pid] : null, implode(',', $issues), $ph['url'], $ph['thumb']];
         }
         foreach (array_chunk($rows, 200) as $chunk) {
             $ph = []; $bind = [];
-            foreach ($chunk as $n => [$pid, $name, $file, $hc, $tc, $iss, $url]) { $ph[] = "(:s$n, :p$n, :n$n, :f$n, :h$n, :t$n, :i$n, :u$n, :d$n)"; $bind += ["s$n" => $id, "p$n" => $pid, "n$n" => $name, "f$n" => $file, "h$n" => $hc, "t$n" => $tc, "i$n" => $iss, "u$n" => $url, "d$n" => $now]; }
-            $db->query("INSERT INTO `$t` (site_id, photo_id, name, file, has_comment, tag_count, issues, page_url, scanned_at) VALUES " . implode(',', $ph)
-                . ' ON DUPLICATE KEY UPDATE name = VALUES(name), file = VALUES(file), has_comment = VALUES(has_comment), tag_count = VALUES(tag_count), issues = VALUES(issues), page_url = VALUES(page_url), scanned_at = VALUES(scanned_at)', $bind);
+            foreach ($chunk as $n => [$pid, $name, $file, $hc, $tc, $iss, $url, $thumb]) { $ph[] = "(:s$n, :p$n, :n$n, :f$n, :h$n, :t$n, :i$n, :u$n, :th$n, :d$n)"; $bind += ["th$n" => $thumb, "s$n" => $id, "p$n" => $pid, "n$n" => $name, "f$n" => $file, "h$n" => $hc, "t$n" => $tc, "i$n" => $iss, "u$n" => $url, "d$n" => $now]; }
+            $db->query("INSERT INTO `$t` (site_id, photo_id, name, file, has_comment, tag_count, issues, page_url, thumb_url, scanned_at) VALUES " . implode(',', $ph)
+                . ' ON DUPLICATE KEY UPDATE name = VALUES(name), file = VALUES(file), has_comment = VALUES(has_comment), tag_count = VALUES(tag_count), issues = VALUES(issues), page_url = VALUES(page_url), thumb_url = VALUES(thumb_url), scanned_at = VALUES(scanned_at)', $bind);
         }
         // albums and which albums each photo is in (for the per-album wording and the album filter); the owner's wording survives every scan
         $am = $db->t('piwigo_albums'); $pa = $db->t('piwigo_photo_album'); $cats = $get('pwg.categories.getList&recursive=true&fullname=true', false); $cats = is_array($cats) && isset($cats['categories']) ? $cats['categories'] : $cats;
@@ -283,7 +286,7 @@ final class Piwigo
         $w = in_array($issue, ['title', 'description', 'tags'], true) ? ' AND FIND_IN_SET(:i, p.issues) > 0' : " AND p.issues <> ''";
         $q = ['s' => $siteId] + ($w !== " AND p.issues <> ''" ? ['i' => $issue] : []);
         $w .= self::inAlbum($siteId, $albumId, 'p.photo_id');
-        return $db->fetchAll('SELECT p.photo_id id, p.name, p.file, p.issues, p.page_url FROM `' . $db->t('piwigo_photos') . "` p WHERE p.site_id = :s$w ORDER BY p.photo_id LIMIT " . max(1, min(200, $limit)) . ' OFFSET ' . max(0, $offset), $q);
+        return $db->fetchAll('SELECT p.photo_id id, p.name, p.file, p.issues, p.page_url, p.thumb_url FROM `' . $db->t('piwigo_photos') . "` p WHERE p.site_id = :s$w ORDER BY p.photo_id LIMIT " . max(1, min(200, $limit)) . ' OFFSET ' . max(0, $offset), $q);
     }
 
     /** SQL that keeps only photos in an album or below it (an album id of 0 keeps all). The column is the photo id column of the statement's table. */

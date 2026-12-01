@@ -207,6 +207,7 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                     <p class="text-muted">Every audit, newest first, with its place in line while it waits. Choose <strong>View</strong> to open one; its details appear in the next section.</p>
                     <div id="audit-runs" class="list-area"></div>
                 </div>
+                <div class="card card-wide" id="page-rules-card"><div id="page-rules" class="list-area"></div></div>
                 <div class="card card-wide" id="audit-details-card">
                     <h3>Audit details</h3>
                     <div id="audit-report" class="list-area"></div>
@@ -321,6 +322,13 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                     <form id="image-bulk-form" class="form"><div class="form-group"><label for="image-url">Page URL</label><input type="url" id="image-url" placeholder="https://example.com" required maxlength="2048"></div><button type="submit" class="btn btn-primary">Analyze Images</button></form>
                     <div id="image-results" class="results-area"></div>
                     <div id="media-fill" class="results-area"></div>
+                </div>
+                <div id="piwigo-workspace" class="hidden">
+                    <p class="text-muted">This site is a Piwigo gallery. Piwigo has no alt text, so the work here is a real title, a description and tags for each photo.</p>
+                    <div class="pwg-grid">
+                        <div class="card"><div id="piwigo-photos" class="list-area"></div></div>
+                        <div class="card"><div id="piwigo-suggest" class="list-area"></div></div>
+                    </div>
                 </div></div>
 
                 <div class="view" id="view-sitemaps"><div class="card">

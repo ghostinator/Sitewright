@@ -18,6 +18,12 @@ if (!defined('SITEWRIGHT_PIWIGO_VERSION')) { http_response_code(404); echo '{"co
     };
     $deps = array(
         'secret' => $secret, 'consents' => sitewright_consents(), 'seen' => $seen, 'host' => (string)parse_url(get_absolute_root_url(), PHP_URL_HOST),
+        'storeNoindex' => function ($rules) use ($p) {
+            $e = 'pwg_db_real_escape_string';
+            pwg_query('CREATE TABLE IF NOT EXISTS `' . $p . 'sitewright_noindex` (`id` INT UNSIGNED NOT NULL AUTO_INCREMENT, `pattern` VARCHAR(300) NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');   // a plugin copied over an older version never ran install
+            pwg_query('DELETE FROM `' . $p . 'sitewright_noindex`');
+            foreach ($rules as $r) { pwg_query('INSERT INTO `' . $p . 'sitewright_noindex` (pattern) VALUES (\'' . $e($r) . '\')'); }
+        },
         'storeRedirects' => function ($rules) use ($p) {
             $e = 'pwg_db_real_escape_string';
             pwg_query('CREATE TABLE IF NOT EXISTS `' . $p . 'sitewright_redirect` (`key_hash` CHAR(40) NOT NULL, `source` VARCHAR(1000) NOT NULL, `target` VARCHAR(1000) NOT NULL, `type` SMALLINT UNSIGNED NOT NULL, PRIMARY KEY (`key_hash`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');   // a plugin copied over an older version never ran install

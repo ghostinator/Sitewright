@@ -15,6 +15,7 @@ $say = array(
     'read' => 'Let Sitewright read the pages visitors did not find (404s) and how many photos and albums there are, public and private.',
     'sitemap' => 'Publish an image sitemap of the public photos and albums at the address below.',
     'seo_tags' => 'Add Open Graph (link previews) and structured data to public photo and album pages, only where the page does not already have them.',
+    'noindex' => 'Tell search engines not to index the pages Sitewright lists (a "noindex" header on pages such as language variants). The pages stay visible to visitors.',
     'media_write' => 'Let Sitewright write titles, descriptions and tags for photos you approved there, only where they are still missing. Every batch can be undone from Sitewright.',
     'redirects' => 'Redirect the old addresses Sitewright sends (301/308, or 410 gone) to pages on this gallery. Never to another site.',
 );

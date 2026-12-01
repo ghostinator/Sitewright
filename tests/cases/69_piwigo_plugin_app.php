@@ -16,7 +16,7 @@ $reset = function () use ($db, $SECRET) {
 
 test('pair: the secret is kept encrypted, status never shows it, a secret that is not 64 hex characters is refused, unpair removes everything', function () use ($db, $SECRET, $reset) {
     $id = $reset(); $s = PiwigoPlugin::status($id);
-    eq([$s['paired'], $s['version'], $s['features']], [true, null, ['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false]]); ok(!str_contains(json_encode($s), $SECRET));
+    eq([$s['paired'], $s['version'], $s['features']], [true, null, ['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false]]); ok(!str_contains(json_encode($s), $SECRET));
     $raw = (string)$db->fetchOne('SELECT secret_enc FROM sw_site_piwigo_plugin WHERE site_id = :s', ['s' => $id])['secret_enc']; ok(!str_contains($raw, $SECRET)); eq(Crypto::decrypt($raw, 'piwigo_plugin:' . $id), $SECRET);
     foreach ([substr($SECRET, 1), $SECRET . 'a', str_repeat('g', 64), ''] as $bad) { throws(ResponseException::class, fn () => PiwigoPlugin::pair($id, $bad)); }
     PiwigoPlugin::unpair($id); eq(PiwigoPlugin::status($id)['paired'], false); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_site_piwigo_plugin')['n'], 0);
@@ -25,7 +25,7 @@ test('sync: signs the request the way the plugin checks it, keeps version and on
     $id = $reset(); $seen = null;
     fakeWeb([$url('/status') => function ($r) use (&$seen, $status, $G) { $seen = $r; return $status(['features' => ['read' => false, 'sitemap' => true, 'seo_tags' => 'yes', 'other' => true], 'sitemap_url' => "$G/plugins/sitewright/sitemap.php"]); }]);
     PiwigoPlugin::handleJob(['site_id' => $id]); $s = PiwigoPlugin::status($id);
-    eq([$s['version'], $s['features'], $s['sitemap_url'], $s['last_status']], ['1.0.0', ['read' => false, 'sitemap' => true, 'seo_tags' => false, 'redirects' => false, 'media_write' => false], "$G/plugins/sitewright/sitemap.php", 'ok']);
+    eq([$s['version'], $s['features'], $s['sitemap_url'], $s['last_status']], ['1.0.0', ['read' => false, 'sitemap' => true, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false], "$G/plugins/sitewright/sitemap.php", 'ok']);
     $h = implode(' ', $seen['headers']); ok(preg_match('/X-Sitewright-Signature: t=(\d+),n=([a-f0-9]{24}),s=([a-f0-9]{64})/', $h, $m) === 1, $h);
     eq($m[3], \Sitewright\Core\SiteSync::sign($SECRET, 'GET', '/sitewright/v1/status', (int)$m[1], $m[2], ''), 'the signature covers method, route, time, nonce and body'); ok(!str_contains($seen['url'], $SECRET));
     fakeWeb([$url('/status') => $status(['sitemap_url' => 'https://evil.example/sitemap.xml'])]); PiwigoPlugin::handleJob(['site_id' => $id]); eq(PiwigoPlugin::status($id)['sitemap_url'], null, 'another host is dropped');
@@ -40,7 +40,7 @@ test('sync: a plugin older than 1.0.0 is told to update and nothing else is aske
 });
 test('sync with read on: 404s go to the 404 monitor for this site (ignored paths skipped), the cursor moves, the inventory is kept as clamped numbers; with read off neither is asked', function () use ($db, $url, $status, $json, $reset) {
     $id = $reset(); Config::set('monitor.ignore_patterns', ['/favicon.ico']);
-    fakeWeb([$url('/status') => $status(['features' => ['read' => true, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false]]),
+    fakeWeb([$url('/status') => $status(['features' => ['read' => true, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false]]),
         $url('/404s', '&since_seq=0&limit=500') => $json(['items' => [['seq' => 4, 'uri' => '/picture.php?/9/gone', 'referer' => 'https://x.example/a', 'hits' => 3, 'last_seen' => '2026-11-30 10:00:00'], ['seq' => 5, 'uri' => 'no-slash', 'hits' => 1], ['seq' => 6, 'uri' => '/favicon.ico', 'hits' => 1]], 'max_seq' => 6]),
         $url('/inventory') => $json(['albums' => 5, 'photos' => 4000, 'photos_public' => 3900, 'photos_private' => 100, 'photos_without_comment' => 99999999999, 'junk' => 1])]);
     PiwigoPlugin::handleJob(['site_id' => $id]); $s = PiwigoPlugin::status($id);
@@ -51,7 +51,7 @@ test('sync with read on: 404s go to the 404 monitor for this site (ignored paths
 });
 test('sync: a 403 sitewright_consent on an optional route is not an error; scheduleDue queues one job for a paired site that is due and not twice', function () use ($db, $url, $status, $json, $reset) {
     $id = $reset();
-    fakeWeb([$url('/status') => $status(['features' => ['read' => true, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false]]), $url('/404s', '&since_seq=0&limit=500') => $json(['code' => 'sitewright_consent', 'message' => 'off'], 403), $url('/inventory') => $json(['code' => 'sitewright_consent', 'message' => 'off'], 403)]);
+    fakeWeb([$url('/status') => $status(['features' => ['read' => true, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => false]]), $url('/404s', '&since_seq=0&limit=500') => $json(['code' => 'sitewright_consent', 'message' => 'off'], 403), $url('/inventory') => $json(['code' => 'sitewright_consent', 'message' => 'off'], 403)]);
     PiwigoPlugin::handleJob(['site_id' => $id]); eq(PiwigoPlugin::status($id)['last_status'], 'ok');
     $db->query('UPDATE sw_site_piwigo_plugin SET fetched_at = NULL'); eq(PiwigoPlugin::scheduleDue(), 1); eq(PiwigoPlugin::scheduleDue(), 0);
     $db->query('TRUNCATE sw_jobs'); $db->query('UPDATE sw_site_piwigo_plugin SET fetched_at = UTC_TIMESTAMP()'); eq(PiwigoPlugin::scheduleDue(), 0, 'just checked: not due');
@@ -168,7 +168,7 @@ test('photo text through the plugin: one signed POST; the title only where it is
 });
 test('photo text through the plugin: a plugin without media_write, or older than 1.2.0, is not used; a gallery that cannot be reached or refuses is a message per photo and nothing is marked applied', function () use ($db, $url, $json, $wr) {
     $id = $wr(); ok(Sitewright\Core\PiwigoPlugin::canWrite($id));
-    $db->query("UPDATE sw_site_piwigo_plugin SET features = :f", ['f' => json_encode(['media_write' => false])]); ok(!Sitewright\Core\PiwigoPlugin::canWrite($id));
+    $db->query("UPDATE sw_site_piwigo_plugin SET features = :f", ['f' => json_encode(['media_write' => false, 'noindex' => false])]); ok(!Sitewright\Core\PiwigoPlugin::canWrite($id));
     $db->query("UPDATE sw_site_piwigo_plugin SET features = :f, plugin_version = '1.1.0'", ['f' => json_encode(['media_write' => true])]); ok(!Sitewright\Core\PiwigoPlugin::canWrite($id));
     $db->query("UPDATE sw_site_piwigo_plugin SET plugin_version = '1.2.0'"); $ids = array_map('intval', array_column($db->fetchAll('SELECT id FROM sw_piwigo_suggestions ORDER BY photo_id'), 'id'));
     fakeWeb([$url('/photos') => $json(['code' => 'sitewright_consent', 'message' => 'x'], 403)]); $res = Sitewright\Core\PiwigoSuggest::apply($id, $ids);
@@ -184,4 +184,31 @@ test('scheduled batches: approve moves waiting suggestions to approved, a run wr
     eq((int)$db->fetchOne("SELECT COUNT(*) n FROM sw_piwigo_suggestions WHERE state = 'failed'")['n'], 1); ok(str_contains($r['message'], '4'));
     eq(Sitewright\Core\PiwigoSuggest::unapprove($id), 6); eq((int)$db->fetchOne("SELECT COUNT(*) n FROM sw_piwigo_suggestions WHERE state = 'approved'")['n'], 0); eq(Sitewright\Core\PiwigoSuggest::handleApplyJob(['site_id' => $id])['data']['applied'], 0);
     $routes = require __DIR__ . '/../../config/routes.php'; $mine = array_values(array_filter($routes, fn ($x) => str_contains($x[1], 'suggestions/approve') || str_contains($x[1], 'suggestions/unapprove'))); eq(count($mine), 2); foreach ($mine as $x) { eq($x[3]['role'], 'admin'); }
+});
+
+test('page rules: lines are cleaned and capped; the global list, the site\'s own and its do-not-index pages are all left out of an audit (not fetched, not reported, links to them not followed); other pages are still crawled', function () use ($db, $G, $reset) {
+    Config::set('pagespeed.enabled', false); Config::set('sites.rdap_enabled', false); Config::set('limits.crawl_delay_ms', 0); Config::set('crawl.exclude_patterns', ['/secret/*']);
+    $id = $reset(); $db->query('TRUNCATE sw_audits'); $db->query('TRUNCATE sw_audit_pages'); $db->query('TRUNCATE sw_audit_issues');
+    [$ok, $bad] = Sitewright\Core\SiteRules::parse("*lang=*\n/index.php?/categories&lang=*\n no-slash\n/has space\n*lang=*\n/tags"); eq($ok, ['*lang=*', '/index.php?/categories&lang=*', '/tags']); eq($bad, ['no-slash', '/has space']);
+    $r = Sitewright\Core\SiteRules::save($id, "/tags\n/zzz", "*lang=*\nbad"); eq([$r['audit'], $r['noindex'], $r['rejected']], [2, 1, ['bad']]);
+    $page = fn (string $t, string $links = '') => html("<h1>$t</h1><p>" . str_repeat('word ', 80) . "</p>$links", "<title>$t of the gallery site</title><meta name=\"description\" content=\"A page about $t that is long enough to count as a description for search results here.\">");
+    $web = [$G . '/' => $page('Home', '<a href="/index.php?/categories&lang=sl_SI">sl</a><a href="/tags">t</a><a href="/secret/x">s</a><a href="/ok">ok</a>'), $G . '/ok' => $page('Okpage'), $G . '/robots.txt' => [200, ['Content-Type' => 'text/plain'], "User-agent: *\nAllow: /\n"],
+        $G . '/index.php?/categories&lang=sl_SI' => $page('Slovene'), $G . '/tags' => $page('Tags'), $G . '/secret/x' => $page('Secret')];
+    fakeWeb($web); SiteAudit::start($id, $G . '/', null); while (Jobs::runNext()) {}
+    $urls = array_column($db->fetchAll('SELECT url FROM sw_audit_pages'), 'url'); sort($urls); eq($urls, [$G . '/', $G . '/ok'], 'only the pages that are not left out');
+    $asked = array_map(fn ($c) => $c['url'], $GLOBALS['__calls']); ok(!array_filter($asked, fn ($u) => str_contains($u, 'lang=') || str_contains($u, '/tags') || str_contains($u, '/secret')), 'never even fetched');
+    eq(Sitewright\Core\SiteRules::excludedFor($id), ['/secret/*', '/tags', '/zzz', '*lang=*']); Config::set('crawl.exclude_patterns', []);
+    $d = resp(fn () => (new Sitewright\Core\SiteRulesController())->show(['id' => (string)$id])); eq($d['json']['data']['audit'], "/tags\n/zzz"); eq($d['json']['data']['noindex'], '*lang=*');
+});
+test('noindex push: with the noindex switch on (plugin 1.3.0+) the rules go in one signed POST, only when they changed; saving rules makes the next scheduler pass look; an old plugin or the switch off pushes nothing', function () use ($db, $G, $SECRET, $url, $status, $json, $reset) {
+    $id = $reset(); $posts = []; $on = $status(['plugin_version' => '1.3.0', 'features' => ['read' => false, 'sitemap' => false, 'seo_tags' => false, 'redirects' => false, 'media_write' => false, 'noindex' => true]]);
+    fakeWeb([$url('/status') => $on, $url('/noindex') => function ($r) use (&$posts, $json) { $posts[] = $r; return $json(['accepted' => 1]); }]);
+    PiwigoPlugin::handleJob(['site_id' => $id]); eq(count($posts), 1, 'an empty list is pushed once so the gallery is cleared');
+    Sitewright\Core\SiteRules::save($id, '', "*lang=*\n/tags"); eq($db->fetchOne('SELECT fetched_at FROM sw_site_piwigo_plugin')['fetched_at'], null, 'saving makes the next pass look');
+    PiwigoPlugin::handleJob(['site_id' => $id]); eq(count($posts), 2); $b = (string)$posts[1]['body']; eq(json_decode($b, true)['rules'], ['*lang=*', '/tags']);
+    $h = implode(' ', $posts[1]['headers']); ok(preg_match('/s=([a-f0-9]{64})/', $h, $m) === 1 && preg_match('/t=(\d+),n=([a-f0-9]{24})/', $h, $tn) === 1 && $m[1] === Sitewright\Core\SiteSync::sign($SECRET, 'POST', '/sitewright/v1/noindex', (int)$tn[1], $tn[2], $b), 'the signature covers the body');
+    PiwigoPlugin::handleJob(['site_id' => $id]); eq(count($posts), 2, 'unchanged: not pushed again');
+    fakeWeb([$url('/status') => $status(['plugin_version' => '1.2.0', 'features' => ['noindex' => true]])]); $db->query('UPDATE sw_site_piwigo_plugin SET noindex_hash = NULL'); PiwigoPlugin::handleJob(['site_id' => $id]); eq(count($posts), 2, 'older than 1.3.0: nothing sent');
+    fakeWeb([$url('/status') => $status()]); PiwigoPlugin::handleJob(['site_id' => $id]); eq(count($posts), 2, 'switch off: nothing sent');
+    $routes = require __DIR__ . '/../../config/routes.php'; $m2 = array_values(array_filter($routes, fn ($x) => str_contains($x[1], 'page-rules'))); eq(count($m2), 2); foreach ($m2 as $x) { eq($x[3]['role'], 'admin'); }
 });

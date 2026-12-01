@@ -6,7 +6,7 @@ namespace SitewrightPiwigo;
 /** What the gallery's administrator allowed, one switch per capability, all off until turned on. Plain PHP, no Piwigo calls. */
 final class Consents
 {
-    public const NAMES = ['read', 'sitemap', 'seo_tags', 'redirects', 'media_write'];
+    public const NAMES = ['read', 'sitemap', 'seo_tags', 'redirects', 'media_write', 'noindex'];
 
     /** @return array<string,bool> every key; only a real boolean true counts */
     public static function normalize(mixed $stored): array

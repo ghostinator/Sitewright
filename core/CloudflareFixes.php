@@ -11,7 +11,11 @@ namespace Sitewright\Core;
 final class CloudflareFixes
 {
     private const PREFIX = 'Sitewright: ';
-    private const HSTS = ['strict_transport_security' => ['enabled' => true, 'max_age' => 15552000, 'include_subdomains' => false, 'preload' => false, 'nosniff' => true]];
+    /** The HSTS setting as the owner chose it (Settings): length in months, subdomains or not; never preload. */
+    private static function hsts(): array
+    {
+        return ['strict_transport_security' => ['enabled' => true, 'max_age' => max(1, min(24, (int)Config::get('cloudflare.hsts_months') ?: 6)) * 2592000, 'include_subdomains' => Config::get('cloudflare.hsts_subdomains') === true, 'preload' => false, 'nosniff' => true]];
+    }
 
     /** Fix catalog: id => [label, why, kind setting|rules, platforms (empty = all), risk]. The change itself is worked out per site in change(). */
     private const FIXES = [
@@ -26,20 +30,22 @@ final class CloudflareFixes
         'http3' => ['Turn on HTTP/3', 'A faster connection setup for browsers that support it, mainly on phones.', 'setting', [], 'Safe; it can be switched off again.'],
     ];
     /** setting id and wanted value per setting fix, and when it is already fine */
-    private const SETTINGS = [
-        'hsts' => ['security_header', self::HSTS],
-        'always_https' => ['always_use_https', 'on'],
-        'min_tls' => ['min_tls_version', '1.2'],
-        'early_hints' => ['early_hints', 'on'],
-        'brotli' => ['brotli', 'on'],
-        'http3' => ['http3', 'on'],
-    ];
+    /** @return array{0:string,1:mixed} the setting id and the value the fix sets */
+    private static function wanted(string $fix): array
+    {
+        return match ($fix) {
+            'hsts' => ['security_header', self::hsts()], 'always_https' => ['always_use_https', 'on'], 'min_tls' => ['min_tls_version', Config::get('cloudflare.min_tls') === '1.3' ? '1.3' : '1.2'],
+            'early_hints' => ['early_hints', 'on'], 'brotli' => ['brotli', 'on'], 'http3' => ['http3', 'on'],
+        };
+    }
 
     /** @return array<string,mixed> */
     public static function panel(int $siteId): array
     {
         $site = self::site($siteId);
-        $out = ['configured' => CloudflareEdit::configured(), 'zone' => null, 'platform' => null, 'fixes' => [], 'changes' => self::changes($siteId), 'error' => null];
+        [$eff, $rej, $mode] = self::addressesFor($siteId); $own = (string)(Database::getInstance()->fetchOne('SELECT cf_ips FROM `' . Database::getInstance()->t('sites') . '` WHERE id = :i', ['i' => $siteId])['cf_ips'] ?? '');
+        $out = ['configured' => CloudflareEdit::configured(), 'zone' => null, 'platform' => null, 'fixes' => [], 'changes' => self::changes($siteId), 'error' => null,
+            'ips' => ['mode' => $mode, 'own' => $own, 'global' => trim((string)Config::get('cloudflare.skip_ips')), 'effective' => $eff, 'rejected' => $rej]];
         if (!$out['configured']) { $out['error'] = 'Add the Cloudflare token for changes first (Settings, Integrations).'; return $out; }
         $cf = CloudflareEdit::fromConfig(); if ($cf === null) { $out['error'] = 'The Cloudflare token for changes is not the right shape (Settings, Integrations).'; return $out; }
         try {
@@ -73,7 +79,7 @@ final class CloudflareFixes
             }
             $db = Database::getInstance(); $before = null; $after = null;
             if (self::FIXES[$fix][2] === 'setting') {
-                [$sid, $want] = self::SETTINGS[$fix]; $before = $cf->setting($zone['id'], $sid); $cf->setSetting($zone['id'], $sid, $want); $after = $want; $target = $sid; $ids = null;
+                [$sid, $want] = self::wanted($fix); $before = $cf->setting($zone['id'], $sid); $cf->setSetting($zone['id'], $sid, $want); $after = $want; $target = $sid; $ids = null;
             } else {
                 $ids = []; $target = $fix;
                 if (!empty($st['change']['replace'])) {   // the list of addresses changed: the earlier Sitewright rule goes first
@@ -136,17 +142,17 @@ final class CloudflareFixes
         $db = Database::getInstance();
         $mine = $db->fetchOne('SELECT id FROM `' . $db->t('cloudflare_changes') . '` WHERE site_id = :s AND fix = :f AND undone_at IS NULL ORDER BY id DESC LIMIT 1', ['s' => $siteId, 'f' => $fix]);
         if (self::FIXES[$fix][2] === 'setting') {
-            [$sid, $want] = self::SETTINGS[$fix]; $cur = $cf->setting($zone, $sid);
+            [$sid, $want] = self::wanted($fix); $cur = $cf->setting($zone, $sid);
             $change = ['setting' => $sid, 'from' => $cur, 'to' => $want];
-            $fine = match ($fix) { 'hsts' => ($cur['strict_transport_security']['enabled'] ?? false) === true, 'min_tls' => in_array((string)$cur, ['1.2', '1.3'], true), default => $cur === $want };
+            $fine = match ($fix) { 'hsts' => ($cur['strict_transport_security']['enabled'] ?? false) === true, 'min_tls' => in_array((string)$cur, $want === '1.3' ? ['1.3'] : ['1.2', '1.3'], true), default => $cur === $want };
             return $fine ? ['status' => 'done', 'note' => $mine ? 'Done by Sitewright.' : 'Already set at Cloudflare.', 'change' => $change] : ['status' => 'todo', 'note' => '', 'change' => $change];
         }
         if ($fix === 'skip_ips') {
-            [$ips, $bad] = self::parseIps((string)Config::get('cloudflare.skip_ips'));
+            [$ips, $bad, $mode] = self::addressesFor($siteId);
             $rule = ['action' => 'skip', 'description' => self::PREFIX . 'skip security for my addresses', 'enabled' => true, 'expression' => '(ip.src in {' . implode(' ', $ips) . '})',
                 'action_parameters' => ['ruleset' => 'current', 'phases' => ['http_ratelimit', 'http_request_firewall_managed', 'http_request_sbfm'], 'products' => ['bic', 'hot', 'rateLimit', 'securityLevel', 'uaBlock', 'waf', 'zoneLockdown']]];
             $change = ['phase' => 'http_request_firewall_custom', 'first' => true, 'rules' => [$rule], 'addresses' => $ips];
-            if (!$ips) { return ['status' => 'setup', 'note' => 'Add your addresses first (Settings, Integrations: "Cloudflare: addresses that skip security").' . ($bad ? ' Not accepted: ' . implode(', ', array_slice($bad, 0, 5)) . '.' : ''), 'change' => $change]; }
+            if (!$ips) { return ['status' => 'setup', 'note' => $mode === 'none' ? 'This site is set to have no addresses skip security (the addresses section above).' : 'No addresses yet: add this site\'s own list in the addresses section above, or the global list in Settings, Integrations ("Cloudflare: addresses that skip security").' . ($bad ? ' Not accepted: ' . implode(', ', array_slice($bad, 0, 5)) . '.' : ''), 'change' => $change]; }
             $ep = $cf->entrypoint($zone, 'http_request_firewall_custom');
             if ($mine) {
                 $was = json_decode((string)($db->fetchOne('SELECT after_json FROM `' . $db->t('cloudflare_changes') . '` WHERE id = :i', ['i' => $mine['id']])['after_json'] ?? ''), true)['value'][0]['expression'] ?? null;
@@ -183,6 +189,27 @@ final class CloudflareFixes
         return ['status' => 'todo', 'note' => '', 'change' => $change];
     }
 
+    public const IP_MODES = ['global', 'site', 'both', 'none'];
+
+    /** The addresses that skip security for a site: the global list (Settings), only its own list, both, or none. @return array{0:list<string>,1:list<string>,2:string} accepted, refused, the mode */
+    public static function addressesFor(int $siteId): array
+    {
+        $db = Database::getInstance(); $r = $db->fetchOne('SELECT cf_ip_mode, cf_ips FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]) ?? [];
+        $mode = in_array((string)($r['cf_ip_mode'] ?? 'global'), self::IP_MODES, true) ? (string)$r['cf_ip_mode'] : 'global';
+        $text = match ($mode) { 'global' => (string)Config::get('cloudflare.skip_ips'), 'site' => (string)($r['cf_ips'] ?? ''), 'both' => (string)Config::get('cloudflare.skip_ips') . "\n" . (string)($r['cf_ips'] ?? ''), default => '' };
+        [$ips, $bad] = self::parseIps($text);
+        return [$ips, $bad, $mode];
+    }
+
+    /** Saves how a site picks its addresses and its own list. @return array{mode:string,saved:int,rejected:list<string>} */
+    public static function saveIps(int $siteId, string $mode, string $own): array
+    {
+        if (!in_array($mode, self::IP_MODES, true)) { Response::error('Choose the global list, this site\'s own list, both, or none.', 400); }
+        self::site($siteId); [$ips, $bad] = self::parseIps($own); $db = Database::getInstance();
+        $db->query('UPDATE `' . $db->t('sites') . '` SET cf_ip_mode = :m, cf_ips = :i WHERE id = :s', ['m' => $mode, 'i' => $ips ? implode("\n", $ips) : null, 's' => $siteId]);
+        return ['mode' => $mode, 'saved' => count($ips), 'rejected' => $bad];
+    }
+
     /**
      * The addresses the owner listed (commas, spaces or new lines): IPv4 or IPv6, with an optional /prefix. Wide ranges are refused (no IPv4 wider than /16, no IPv6 wider than /32) because a skip rule for a
      * wide range lets strangers past every protection. @return array{0:list<string>,1:list<string>} accepted, refused
@@ -205,11 +232,13 @@ final class CloudflareFixes
     /** The challenge rule for a platform: the expression and the paths another rule must already cover to count as protection. @return ?array{expression:string,needles:list<string>} */
     private static function shieldFor(string $platform, array $site): ?array
     {
-        return match ($platform) {
+        $sh = match ($platform) {
             'wordpress' => ['expression' => '(http.request.uri.path contains "/wp-login.php") or (http.request.uri.path contains "/xmlrpc.php") or (http.request.uri.path contains "/wp-admin/" and not (http.request.uri.path contains "/wp-admin/admin-ajax.php"))', 'needles' => ['/wp-login.php', '/wp-admin/']],
             'piwigo' => ['expression' => '(http.request.uri.path contains "/admin.php") or (http.request.uri.path contains "/identification.php")', 'needles' => ['/admin.php', '/identification.php']],
             default => null,
         };
+        if ($sh !== null) { foreach (array_slice(array_values(array_filter((array)Config::get('cloudflare.shield_extra_paths'), static fn ($p): bool => is_string($p) && preg_match('#^/[A-Za-z0-9._~\-/]{1,120}$#D', $p) === 1)), 0, 20) as $x) { $sh['expression'] .= ' or (http.request.uri.path contains "' . $x . '")'; } }
+        return $sh;
     }
 
     // ------------------------------------------------------------------ helpers

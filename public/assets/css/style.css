@@ -691,3 +691,37 @@ details.how-to ol { margin: 6px 0 0; padding-left: 20px; } details.how-to li { m
 .fix-row { margin-top: 8px; } .fix-msg { font-size: .9em; } .fix-msg .alert { margin: 6px 0 0; }
 .finding { padding: 6px 0; border-top: 1px solid var(--border, #e2e2e2); } .finding:first-of-type { border-top: 0; }
 .audit-problem { min-width: 240px; }   /* the table scrolls inside its wrapper on a phone; the steps stay readable */
+
+/* Piwigo workspace (Image SEO): the photos card is two columns wide, the suggestions card one */
+.pwg-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 0 24px; align-items: start; }
+.pwg-grid > .card { min-width: 0; }
+@media (max-width: 1100px) { .pwg-grid { grid-template-columns: minmax(0, 1fr); } }
+.sg-list { display: flex; flex-direction: column; gap: 12px; max-height: 75vh; overflow: auto; padding-right: 4px; }
+.sg-card { display: flex; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.sg-thumb { width: 84px; height: 84px; object-fit: cover; border-radius: 6px; flex: none; background: var(--light); }
+.sg-body { min-width: 0; flex: 1; }
+.sg-body p { margin: 4px 0; }
+.pwg-photo-cell { display: flex; gap: 10px; align-items: center; }
+.sg-editor { width: min(920px, 94vw); border: 1px solid var(--border); border-radius: 10px; padding: 24px; color: var(--text); }
+.sg-editor::backdrop { background: rgba(0, 0, 0, .45); }
+.sg-editor-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 20px; }
+@media (max-width: 700px) { .sg-editor-grid { grid-template-columns: minmax(0, 1fr); } }
+.sg-editor-img { width: 100%; max-height: 340px; object-fit: contain; border-radius: 6px; background: var(--light); }
+.sg-editor label { display: inline-block; font-weight: 600; margin-top: 6px; }
+.sg-big { display: block; width: 100%; box-sizing: border-box; font-size: 1.05rem; padding: 10px; margin: 4px 0 14px; }
+.sg-editor-actions { margin-top: 12px; }
+
+/* Image SEO results: one roomy row per image, the picture on the left (click to look at it) */
+.img-results { display: flex; flex-direction: column; gap: 14px; max-height: 80vh; overflow: auto; }
+.img-result { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 16px; padding: 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--light); }
+@media (max-width: 600px) { .img-result { grid-template-columns: minmax(0, 1fr); } }
+.img-result-pic { width: 140px; height: 140px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: #fff; cursor: zoom-in; overflow: hidden; display: block; }
+.img-result-pic img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.img-result-url { font-weight: 600; display: block; margin-bottom: 4px; }
+.img-result-body { min-width: 0; }
+.img-result .image-text { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin: 10px 0; }
+@media (max-width: 800px) { .img-result .image-text { grid-template-columns: minmax(0, 1fr); } }
+.img-result .image-text label { display: block; font-weight: 600; }
+.img-result .image-text input { display: block; width: 100%; box-sizing: border-box; padding: 9px; margin-top: 4px; font-size: 1rem; font-weight: 400; }
+.img-result-actions { margin-top: 6px; }
+.img-preview-big { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto 12px; object-fit: contain; }

@@ -853,13 +853,13 @@ test('image results: with a site chosen each image has alt text and title boxes,
   const { SW, box } = load();
   const data = (over = {}) => ({ images: [{ id: 5, src: 'https://s.example/a.png', alt: 'Existing alt', title: 'T', has_alt: true, size: 1000, dimensions: '1x1', optimized: true }, { id: 6, src: 'https://s.example/b.png', alt: '', title: '', has_alt: false, size: 1000, dimensions: '1x1', optimized: false }], found: 2, skipped: 0, truncated: false, limit: 50, project_id: 3, ...over });
   SW.renderImageResults(box, data(), true);
-  const items = [...box.querySelectorAll('.list-item')]; assert.equal(items.length, 2);
+  const items = [...box.querySelectorAll('.img-result')]; assert.equal(items.length, 2); assert.equal(items[0].querySelector('img').getAttribute('src'), 'https://s.example/a.png', 'the picture is shown'); assert.ok(items[0].querySelector('[data-action="image-preview"]'), 'and can be looked at larger');
   assert.deepEqual([items[0].querySelector('.image-alt').value, items[0].querySelector('.image-title').value, items[1].querySelector('.image-alt').value], ['Existing alt', 'T', '']);
-  assert.deepEqual([...items[0].querySelectorAll('[data-action]')].map(b => b.dataset.action), ['image-suggest', 'image-save', 'image-apply']);
+  assert.deepEqual([...items[0].querySelectorAll('[data-action]')].map(b => b.dataset.action), ['image-preview', 'image-suggest', 'image-save', 'image-apply']);
   const apply = items[1].querySelector('[data-action="image-apply"]'); assert.deepEqual([apply.dataset.id, apply.dataset.project, apply.dataset.src], ['6', '3', 'https://s.example/b.png']);
   assert.ok(box.querySelector('[data-action="image-apply-all"]') && box.querySelector('#image-changes')); assert.match(box.textContent, /owner to have ticked "Change image text"/);
   box.replaceChildren(); SW.renderImageResults(box, data({ project_id: 0 }), true); assert.equal(box.querySelector('[data-action="image-apply"]'), null); assert.equal(box.querySelector('[data-action="image-apply-all"]'), null); assert.ok(box.querySelector('[data-action="image-save"]')); assert.match(box.textContent, /Choose a site in the header/);
-  box.replaceChildren(); SW.renderImageResults(box, data(), false); assert.equal(box.querySelector('input'), null, 'a viewer sees no boxes'); assert.equal(box.querySelector('[data-action]'), null);
+  box.replaceChildren(); SW.renderImageResults(box, data(), false); assert.equal(box.querySelector('input'), null, 'a viewer sees no boxes'); assert.deepEqual([...box.querySelectorAll('[data-action]')].map(b => b.dataset.action), ['image-preview', 'image-preview'], 'a viewer can only look at the pictures');
   box.replaceChildren(); SW.renderImageResults(box, { images: [{ src: 'a', has_alt: false, size: 10, dimensions: '1x1', optimized: null }], found: 1, skipped: 0, truncated: false, limit: 50 }, true); assert.equal(box.querySelector('input'), null, 'results without ids cannot be edited');
   for (const p of PAYLOADS) { box.replaceChildren(); SW.renderImageResults(box, data({ images: [{ id: 1, src: p, alt: p, title: p, has_alt: true, size: 1, dimensions: p, optimized: null }] }), true);
     const inputs = [...box.querySelectorAll('input')]; assert.equal(inputs[0].value, p, 'the text is in the box as text'); inputs.forEach(i => i.remove()); assertInert(box, p, 'image text'); }
@@ -1046,7 +1046,7 @@ test('piwigo: before connecting it explains what is needed and shows only the ke
   box.replaceChildren(); SW.renderPiwigo(box, site, { connected: true, state: 'ok', error: null, fetched_at: '2026-11-28 10:00:00', data });
   assert.match(box.textContent, /Piwigo 16\.5\.0.*Up to date.*read 2026-11-28 10:00:00 UTC/s); assert.match(box.textContent, /updates waiting: Yes/); assert.ok(box.querySelectorAll('.badge-bad').length >= 1);
   assert.match(box.textContent, /Photos3,200/); assert.match(box.textContent, /Comments waiting for approval2/); assert.ok(!/bogus/i.test(box.textContent)); assert.match(box.textContent, /First photo added 2019-05-04/); assert.match(box.textContent, /1 of 2 plugins active: GThumb\+ 2\.0/);
-  assert.deepEqual([...box.querySelectorAll('[data-action]')].map(b => b.dataset.action), ['piwigo-check', 'piwigo-disconnect']); assert.ok(box.querySelector('#piwigo-photos'), 'the photos section is there once connected'); assert.equal(box.querySelector('details').hasAttribute('open'), false); assert.equal(box.querySelector('#piwigo-key').value, ''); assert.equal(box.querySelector('#piwigo-key-id').value, '');
+  assert.deepEqual([...box.querySelectorAll('[data-action]')].map(b => b.dataset.action), ['piwigo-check', 'piwigo-disconnect', 'piwigo-workspace'], 'the photos and suggestions moved to the Image SEO page: here is a button to open them'); assert.equal(box.querySelector('#piwigo-photos'), null); assert.equal(box.querySelector('details').hasAttribute('open'), false); assert.equal(box.querySelector('#piwigo-key').value, ''); assert.equal(box.querySelector('#piwigo-key-id').value, '');
   box.replaceChildren(); SW.renderPiwigo(box, site, { connected: true, state: 'ok', error: null, fetched_at: 'x', data: { ...data, need_update: null, extensions_need_update: null } }); assert.match(box.textContent, /Update status unknown/); assert.match(box.textContent, /updates waiting: Unknown/); assert.ok(!/Up to date/.test(box.textContent));
   box.replaceChildren(); SW.renderPiwigo(box, site, { connected: true, state: 'ok', error: null, fetched_at: 'x', data: { ...data, need_update: true } }); assert.match(box.textContent, /An update is available/);
   box.replaceChildren(); SW.renderPiwigo(box, site, { connected: true, state: 'error', error: 'The gallery did not accept the key.', fetched_at: null, data: null }); assert.match(box.querySelector('.alert-error').textContent, /did not accept the key/); assert.match(box.textContent, /Nothing read yet/);
@@ -1178,8 +1178,8 @@ test('piwigo suggestions: waiting ones can be applied, edited or skipped; applie
   assert.equal(box.querySelectorAll('[data-action="piwigo-sg-apply"]').length, 2); assert.equal(box.querySelectorAll('[data-action="piwigo-sg-edit"]').length, 2); assert.equal(box.querySelectorAll('[data-action="piwigo-sg-skip"]').length, 2);
   assert.ok(box.querySelector('[data-action="piwigo-sg-apply-all"]')); assert.match(box.textContent, /Morning light/); assert.ok(box.textContent.includes(evil)); assert.equal(box.querySelectorAll('img,script').length, 0);
   assert.equal(box.querySelector('a').href, 'https://gallery.example/admin.php?page=photo-101');
-  SW.renderPiwigoSuggestions(box, site, { azure: true, counts: {}, left: 0, state: 'pending', items: [item(1, 'pending'), item(2, 'pending')] }, 2);
-  assert.equal(box.querySelector('[data-sg-form="2"] #sg-title').value, 'Morning light'); assert.equal(box.querySelector('#sg-tags').value, 'sunrise, ridge'); assert.ok(box.querySelector('[data-action="piwigo-sg-save"]'));
+  SW.renderPiwigoSuggestions(box, site, { azure: true, counts: {}, left: 0, state: 'pending', items: [{ ...item(1, 'pending'), thumb: 'https://gallery.example/_data/i/1-sm.jpg', page_url: 'https://gallery.example/picture.php?/1' }, { ...item(2, 'pending'), thumb: 'javascript:alert(1)' }] });
+  assert.equal(box.querySelectorAll('img.sg-thumb').length, 1, 'a picture only for an http(s) address'); assert.equal(box.querySelector('img.sg-thumb').getAttribute('src'), 'https://gallery.example/_data/i/1-sm.jpg'); assert.equal(box.querySelectorAll('.sg-card').length, 2); assert.equal(box.querySelector('[data-sg-form]'), null, 'editing happens in the big editor, not inline');
   SW.renderPiwigoSuggestions(box, site, { azure: true, counts: { applied: 1 }, left: 0, state: 'applied', items: [item(3, 'applied')] });
   assert.ok(box.querySelector('[data-action="piwigo-sg-undo"]')); assert.equal(box.querySelector('[data-action="piwigo-sg-apply"]'), null);
   SW.renderPiwigoSuggestions(box, site, { azure: true, counts: { failed: 1 }, left: 0, state: 'failed', items: [item(4, 'failed', { error: 'Azure\'s content filter declined this photo.' })] });
@@ -1334,4 +1334,13 @@ test('renderPiwigoSuggestions and renderPiwigoPhotos: the album picker lists the
     box.replaceChildren(); SW.renderPiwigoSuggestions(box, site, { azure: true, counts: { pending: 0 }, left: 0, state: 'pending', items: [], album: 1, albums: [{ id: 1, name: p, count: 1, set: true }], style: { style: p, location: p, from: { style: p, location: p }, presets: [{ label: p, text: p }] } });
     box.querySelectorAll('textarea,input,select').forEach(f => f.remove()); assertInert(box, p, 'renderPiwigoSuggestions album');   // the wording form is a legitimate control
   }
+});
+
+test('renderPageRules: two boxes with the saved rules, what the plugin will do is said plainly for each case, the global list is shown; hostile text stays inert', () => {
+  const { SW, box } = load(); const site = { id: 3, name: 'Gallery' };
+  SW.renderPageRules(box, site, { audit: '/tags', noindex: '*lang=*', global: ['/secret/*'], plugin: { paired: true, noindex: true, version: '1.3.0' } });
+  assert.equal(box.querySelector('#rules-audit').value, '/tags'); assert.equal(box.querySelector('#rules-noindex').value, '*lang=*'); assert.match(box.textContent, /told these pages are "noindex"/); assert.match(box.textContent, /\/secret\/\*/); assert.ok(box.querySelector('[data-action="page-rules-save"]'));
+  box.replaceChildren(); SW.renderPageRules(box, site, { audit: '', noindex: '', global: [], plugin: { paired: true, noindex: false, version: '1.2.0' } }); assert.match(box.textContent, /does not have "noindex" switched on/);
+  box.replaceChildren(); SW.renderPageRules(box, site, { audit: '', noindex: '', global: [], plugin: { paired: false, noindex: false, version: null } }); assert.match(box.textContent, /no Sitewright plugin for Piwigo paired/);
+  for (const p of PAYLOADS) { box.replaceChildren(); SW.renderPageRules(box, { id: 1, name: p }, { audit: p, noindex: p, global: [p], plugin: { paired: true, noindex: true, version: p } }); box.querySelectorAll('textarea').forEach(f => f.remove()); assertInert(box, p, 'renderPageRules'); }
 });

@@ -204,6 +204,7 @@ final class SiteAudit
         self::step($id, 2, 'Crawling pages');
         $out = Crawler::run($base, $max, $deadline, [
             'seeds' => $seeds,
+            'exclude' => SiteRules::excludedFor($project),   // pages left out on purpose (Settings, this site's page rules, its do-not-index pages)
             'on_tick' => static function () use (&$lastTouch, &$fetches, $id, $max): void { if (time() - $lastTouch >= 5) { $lastTouch = time(); Jobs::touch(); self::step($id, 2, 'Crawling pages (' . count($fetches) . ' so far, up to ' . $max . ')'); } },
             'on_fetch' => static function (string $url, ?array $res, ?string $err) use (&$fetches): void {
                 $fetches[$url] = ['status' => $res['status'] ?? 0, 'final' => $res['final_url'] ?? null, 'redirected' => !empty($res['redirects']), 'hops' => $res['redirects'] ?? [], 'loop' => $err === 'Too many redirects'];

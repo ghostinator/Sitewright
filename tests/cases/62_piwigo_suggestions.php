@@ -1,5 +1,5 @@
 <?php
-use Sitewright\Core\{Azure, Config, Crypto, JobFailedException, Piwigo, PiwigoSuggest};
+use Sitewright\Core\{Azure, Config, Crypto, Geocode, JobFailedException, Piwigo, PiwigoSuggest};
 
 // Suggested titles, descriptions and tags for gallery photos: Azure writes them, a person applies them; nothing reaches the gallery before that.
 if (!dbAvailable()) { test('database available', fn () => ok(false, 'MariaDB not reachable')); return; }
@@ -145,4 +145,20 @@ test('location from the album name: a text-only request, offered only when the m
     fakeWeb([$AZ => $azureAnswer(['location' => 'Somewhere', 'confidence' => 'low'])]); $r = PiwigoSuggest::lookupLocation($id, 9); eq($r['location'], ''); ok(str_contains($r['note'], 'nothing was guessed'));
     throws(JobFailedException::class, fn () => PiwigoSuggest::lookupLocation($id, 777)); Config::set('azure', ['endpoint' => '', 'deployment' => '', 'api_key' => '', 'api_version' => 'v1']); throws(JobFailedException::class, fn () => PiwigoSuggest::lookupLocation($id, 8));
     $al = PiwigoSuggest::albums($id); eq(array_column($al, 'id'), [9, 8], 'by name'); eq($al[1]['count'], 80);
+});
+
+test('photo GPS: with "osm" chosen the rounded position (nothing else) is looked up once, the place goes to the model as part of the photo\'s context and is kept for the same spot; with "off" nothing is sent anywhere', function () use ($reset, $G, $ok, $info, $AZ, $azureAnswer, $db) {
+    $id = $reset(); $db->query('TRUNCATE sw_geocode_cache'); $nom = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=16&accept-language=en&lat=44.628&lon=-110.549'; $asked = 0; $sent = [];
+    $web = function () use ($G, $ok, $info, $nom, $AZ, $azureAnswer, &$asked, &$sent) { fakeWeb(["$G/ws.php?format=json&method=pwg.images.getInfo&image_id=1" => $ok($info(1) + ['latitude' => 44.62812, 'longitude' => -110.54871]), "$G/i/1-me.jpg" => [200, ['Content-Type' => 'image/jpeg'], 'J'],
+        "$G/ws.php?format=json&method=pwg.images.getInfo&image_id=2" => $ok($info(2) + ['latitude' => 44.62799, 'longitude' => -110.54901]), "$G/i/2-me.jpg" => [200, ['Content-Type' => 'image/jpeg'], 'J'],
+        $nom => function () use (&$asked) { $asked++; return [200, ['Content-Type' => 'application/json'], json_encode(['address' => ['natural' => 'Lamar <b>Valley</b>', 'county' => 'Park County', 'state' => 'Wyoming', 'country' => 'United States', 'road' => 'x']])]; },
+        $AZ => function ($r) use (&$sent, $azureAnswer) { $sent[] = json_decode($r['body'], true); return $azureAnswer(['title' => 'Valley', 'description' => 'A valley.', 'tags' => ['valley']]); }]); };
+    Config::set('piwigo_ai', ['voice' => 'Plain.', 'batch' => 20, 'geocode' => 'off']); $web(); PiwigoSuggest::handleJob(['site_id' => $id]); eq($asked, 0, 'off: no lookup'); ok(!str_contains((string)$sent[0]['messages'][1]['content'][0]['text'], 'GPS'));
+    $db->query('TRUNCATE sw_piwigo_suggestions'); $sent = []; Config::set('piwigo_ai', ['voice' => 'Plain.', 'batch' => 20, 'geocode' => 'osm']); $web(); PiwigoSuggest::handleJob(['site_id' => $id]);
+    eq($asked, 1, 'two photos 15 m apart: one lookup'); $txt = (string)$sent[0]['messages'][1]['content'][0]['text']; ok(str_contains($txt, 'from its GPS position') && str_contains($txt, 'Lamar Valley, Park County, Wyoming, United States') && !str_contains($txt, '<b>'));
+    ok(str_contains((string)$sent[0]['messages'][0]['content'], 'GPS position is in the context'), 'the rule allows using it'); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_geocode_cache')['n'], 1);
+    $u = array_values(array_filter($GLOBALS['__calls'], fn ($c) => str_contains($c['url'], 'nominatim'))); ok(count($u) === 1 && !str_contains($u[0]['url'], '44.62812'), 'only the rounded position is sent');
+    Config::set('piwigo_ai', ['voice' => 'Plain.', 'batch' => 20, 'geocode' => 'osm']); eq(Geocode::reverse(0.0, 0.0), null); eq(Geocode::reverse(95.0, 10.0), null);
+    eq(Geocode::compose(['address' => ['tourism' => 'Old Faithful', 'county' => 'Teton County', 'state' => 'Wyoming', 'country' => 'United States']]), 'Old Faithful, Teton County, Wyoming, United States'); eq(Geocode::compose([]), '');
+    Config::set('piwigo_ai', ['voice' => 'Plain.', 'batch' => 20, 'geocode' => 'off']);
 });

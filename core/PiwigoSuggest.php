@@ -118,18 +118,19 @@ final class PiwigoSuggest
         $voice = $mine['style'] !== '' ? 'For these photos: ' . $mine['style'] : trim((string)Config::get('piwigo_ai.voice'));
         $where = $mine['location'] !== '' ? "\nThe photos in this album were taken at or of: " . $mine['location'] . '. You may use this to make the wording accurate (for example the right region or setting); never add place names beyond it.' : '';
         return 'You write the title, description and tags for one photo in a photo gallery. The title is a short plain label and the description simply explains what is shown. ' . $voice . $where . "\n"
-            . 'Rules: describe only what is visible or given in the context; never invent place names, people\'s names, dates or events that are not in the context; do not identify people. '
+            . 'Rules: describe only what is visible or given in the context; never invent place names, people\'s names, dates or events that are not in the context (a place given from the GPS position is in the context and may be used); do not identify people. '
             . 'Answer with one JSON object: {"title": a short title of at most 8 words, "description": one or two sentences, "tags": 3 to 6 short lowercase tags}. No markdown.';
     }
 
     /** What the model reads besides the photo. @param array<string,mixed> $info Piwigo's pwg.images.getInfo answer */
-    public static function context(array $info): string
+    public static function context(array $info, ?string $place = null): string
     {
         $albums = array_values(array_filter(array_map(static fn ($c): string => is_array($c) ? (string)SiteProfile::clean(strip_tags((string)($c['name'] ?? '')), 80) : '', (array)($info['categories'] ?? []))));
         $tags = array_values(array_filter(array_map(static fn ($t): string => is_array($t) ? (string)SiteProfile::clean((string)($t['name'] ?? ''), 40) : '', (array)($info['tags'] ?? []))));
         $name = (string)(SiteProfile::clean($info['name'] ?? null, 120) ?? '');
         $lines = [];
         if ($albums) { $lines[] = 'Albums this photo is in: ' . implode('; ', array_slice($albums, 0, 6)); }
+        if ($place !== null && $place !== '') { $lines[] = 'Where this photo was taken (from its GPS position, more exact than the album): ' . $place; }
         if ($tags) { $lines[] = 'Tags it already has: ' . implode(', ', array_slice($tags, 0, 12)); }
         if ($name !== '' && !Piwigo::titleIsFileName($name, (string)($info['file'] ?? ''))) { $lines[] = 'Its current title: ' . $name; }
         return ($lines ? implode("\n", $lines) : 'No album or tag information.') . "\nWrite the title, description and tags for the attached photo.";
@@ -172,7 +173,9 @@ final class PiwigoSuggest
                 $info = Piwigo::get($base, $key, 'pwg.images.getInfo&image_id=' . $pid, $deadline);
                 $info = is_array($info) ? $info : [];
                 [$mime, $bytes] = self::picture($base, $key, $info);
-                [$out, $err] = Azure::describe(self::instruction($id, $pid), self::context($info), $mime, $bytes);
+                $lat = is_numeric($info['latitude'] ?? null) ? (float)$info['latitude'] : null; $lon = is_numeric($info['longitude'] ?? null) ? (float)$info['longitude'] : null;
+                $place = $lat !== null && $lon !== null ? Geocode::reverse($lat, $lon) : null;
+                [$out, $err] = Azure::describe(self::instruction($id, $pid), self::context($info, $place), $mime, $bytes);
             } catch (JobFailedException $e) { $out = null; $err = $e->getMessage(); }
             if ($out === null) {
                 // a problem with Azure itself (key, deployment, quota) stops the batch; a problem with one photo is recorded and the batch goes on
@@ -217,8 +220,8 @@ final class PiwigoSuggest
         foreach ($db->fetchAll("SELECT state, COUNT(*) n FROM `$sg` s WHERE site_id = :s" . $inA('s.photo_id') . " GROUP BY state", ['s' => $siteId]) as $r) { $counts[(string)$r['state']] = (int)$r['n']; }
         $state = isset($counts[$state]) ? $state : 'pending';
         $items = array_map(static function (array $r): array {
-            return ['id' => (int)$r['id'], 'photo_id' => (int)$r['photo_id'], 'name' => $r['name'], 'file' => $r['file'], 'issues' => (string)$r['issues'], 'title' => $r['title'], 'description' => $r['description'], 'tags' => (array)json_decode((string)$r['tags'], true), 'state' => (string)$r['state'], 'error' => $r['error'], 'applied_at' => $r['applied_at']];
-        }, $db->fetchAll("SELECT s.id, s.photo_id, p.name, p.file, p.issues, s.title, s.description, s.tags, s.state, s.error, s.applied_at FROM `$sg` s LEFT JOIN `$ph` p ON p.site_id = s.site_id AND p.photo_id = s.photo_id WHERE s.site_id = :s AND s.state = :t" . $inA('s.photo_id') . " ORDER BY s.photo_id LIMIT " . max(1, min(100, $limit)) . ' OFFSET ' . max(0, $offset), ['s' => $siteId, 't' => $state]));
+            return ['id' => (int)$r['id'], 'photo_id' => (int)$r['photo_id'], 'name' => $r['name'], 'file' => $r['file'], 'issues' => (string)$r['issues'], 'title' => $r['title'], 'description' => $r['description'], 'tags' => (array)json_decode((string)$r['tags'], true), 'state' => (string)$r['state'], 'error' => $r['error'], 'applied_at' => $r['applied_at'], 'thumb' => $r['thumb_url'], 'page_url' => $r['page_url']];
+        }, $db->fetchAll("SELECT s.id, s.photo_id, p.name, p.file, p.issues, p.thumb_url, p.page_url, s.title, s.description, s.tags, s.state, s.error, s.applied_at FROM `$sg` s LEFT JOIN `$ph` p ON p.site_id = s.site_id AND p.photo_id = s.photo_id WHERE s.site_id = :s AND s.state = :t" . $inA('s.photo_id') . " ORDER BY s.photo_id LIMIT " . max(1, min(100, $limit)) . ' OFFSET ' . max(0, $offset), ['s' => $siteId, 't' => $state]));
         $left = (int)($db->fetchOne("SELECT COUNT(*) n FROM `$ph` p LEFT JOIN `$sg` s ON s.site_id = p.site_id AND s.photo_id = p.photo_id WHERE p.site_id = :s AND p.issues <> '' AND s.photo_id IS NULL" . $inA('p.photo_id'), ['s' => $siteId])['n'] ?? 0);
         $own = ['style' => '', 'location' => ''];
         if ($albumId > 0) { $r = $db->fetchOne('SELECT style, location FROM `' . $db->t('piwigo_albums') . '` WHERE site_id = :s AND album_id = :a', ['s' => $siteId, 'a' => $albumId]); $own = ['style' => trim((string)($r['style'] ?? '')), 'location' => trim((string)($r['location'] ?? ''))]; } else { $own = self::galleryStyle($siteId); }

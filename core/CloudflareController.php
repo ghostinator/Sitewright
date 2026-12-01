@@ -30,6 +30,15 @@ final class CloudflareController
         Response::success($ok . ' of ' . count($r) . ' sites changed.', ['results' => $r]);
     }
 
+    /** How a site picks the addresses that skip security, and its own list. */
+    public function ips(array $params): never
+    {
+        $id = $this->site($params); $in = Request::json();
+        $r = CloudflareFixes::saveIps($id, (string)($in['mode'] ?? ''), (string)($in['ips'] ?? ''));
+        Audit::log('cloudflare_site_addresses', null, '', 'site #' . $id . ', ' . $r['mode'] . ', ' . $r['saved'] . ' own addresses');
+        Response::success('Saved.' . ($r['rejected'] ? ' Not accepted: ' . implode(', ', array_slice($r['rejected'], 0, 5)) . '.' : ''), $r);
+    }
+
     public function undo(array $params): never
     {
         $id = $this->site($params); $in = Request::json();

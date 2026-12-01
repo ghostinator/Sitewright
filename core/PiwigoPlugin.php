@@ -15,10 +15,11 @@ final class PiwigoPlugin
     public const MIN_VERSION = '1.0.0';
     public const REDIRECTS_MIN_VERSION = '1.1.0';
     public const WRITE_MIN_VERSION = '1.2.0';
+    public const NOINDEX_MIN_VERSION = '1.3.0';
     /** A rule source in Piwigo's own form (a script, then the page in the query: /index.php?/category/old). Only this form may carry a query. */
     public const QUERY_RULE = '~^/[^?#\s]*\?/[^?#\s]*$~';
     public const ROUTE = '/sitewright/v1';
-    private const FEATURES = ['read', 'sitemap', 'seo_tags', 'redirects', 'media_write'];
+    private const FEATURES = ['read', 'sitemap', 'seo_tags', 'redirects', 'media_write', 'noindex'];
     private const COUNTS = ['albums', 'photos', 'photos_public', 'photos_private', 'photos_without_comment'];
 
     /** @throws ResponseException */
@@ -29,7 +30,7 @@ final class PiwigoPlugin
         if (preg_match('/^[a-f0-9]{64}$/', $secret) !== 1) { Validator::fail('secret', 'is the 64 characters (0-9, a-f) the plugin settings page shows after "Generate secret"'); }
         $db = Database::getInstance();
         $db->query('INSERT INTO `' . $db->t('site_piwigo_plugin') . '` (site_id, secret_enc) VALUES (:s, :k)
-            ON DUPLICATE KEY UPDATE secret_enc = VALUES(secret_enc), plugin_version = NULL, features = NULL, inventory = NULL, sitemap_url = NULL, cursor_seq = 0, rules_hash = NULL, last_status = NULL, last_error = NULL, fetched_at = NULL',
+            ON DUPLICATE KEY UPDATE secret_enc = VALUES(secret_enc), plugin_version = NULL, features = NULL, inventory = NULL, sitemap_url = NULL, cursor_seq = 0, rules_hash = NULL, noindex_hash = NULL, last_status = NULL, last_error = NULL, fetched_at = NULL',
             ['s' => $siteId, 'k' => Crypto::encrypt($secret, 'piwigo_plugin:' . $siteId)]);
     }
 
@@ -98,7 +99,7 @@ final class PiwigoPlugin
     {
         $id = (int)($p['site_id'] ?? 0); $db = Database::getInstance();
         $site = $db->fetchOne('SELECT id, name, base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $id]);
-        $row = $db->fetchOne('SELECT secret_enc, cursor_seq, last_status, rules_hash FROM `' . $db->t('site_piwigo_plugin') . '` WHERE site_id = :i', ['i' => $id]);
+        $row = $db->fetchOne('SELECT secret_enc, cursor_seq, last_status, rules_hash, noindex_hash FROM `' . $db->t('site_piwigo_plugin') . '` WHERE site_id = :i', ['i' => $id]);
         if (!$site || !$row) { throw new JobFailedException('This site has no Sitewright plugin for Piwigo paired', 404); }
         self::save($id, ['fetched_at' => gmdate('Y-m-d H:i:s')]);   // the time of this attempt: a gallery that is down or failing is asked again after the interval, not every minute
         try {
@@ -122,6 +123,8 @@ final class PiwigoPlugin
             $pushed = false;
             if ($features['redirects'] && version_compare($version, self::REDIRECTS_MIN_VERSION, '>=')) { [$pushed, $set['rules_hash']] = self::pushRules($id, $site, $secret, (string)($row['rules_hash'] ?? '')); }
             elseif (!$features['redirects']) { $set['rules_hash'] = null; }   // switched off: when it is switched on again the rules go out again
+            if ($features['noindex'] && version_compare($version, self::NOINDEX_MIN_VERSION, '>=')) { [, $set['noindex_hash']] = self::pushNoindex($id, $site, $secret, (string)($row['noindex_hash'] ?? '')); }
+            elseif (!$features['noindex']) { $set['noindex_hash'] = null; }
             self::save($id, $set);
             return ['message' => 'Checked', 'data' => ['version' => $version, 'features' => $features, 'not_found' => $stored, 'rules_pushed' => $pushed]];
         } catch (JobFailedException $e) {
@@ -140,6 +143,16 @@ final class PiwigoPlugin
         $hash = hash('sha256', json_encode($rules, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
         if ($hash === $lastHash) { return [false, $hash]; }
         $r = self::request($site, $secret, '/redirects', [], 'POST', ['rules' => $rules, 'version' => $hash]);
+        if ($r['status'] !== 200) { self::fail($r['status'], $site); }
+        return [true, $hash];
+    }
+
+    /** Sends the site's do-not-index rules when they differ from the last push. @return array{0:bool,1:string} pushed, hash */
+    private static function pushNoindex(int $id, array $site, string $secret, string $lastHash): array
+    {
+        $rules = SiteRules::noindexFor($id); $hash = hash('sha256', json_encode($rules, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+        if ($hash === $lastHash) { return [false, $hash]; }
+        $r = self::request($site, $secret, '/noindex', [], 'POST', ['rules' => $rules, 'version' => $hash]);
         if ($r['status'] !== 200) { self::fail($r['status'], $site); }
         return [true, $hash];
     }

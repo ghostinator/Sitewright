@@ -8,14 +8,14 @@ final class Api
 {
     /**
      * @param array{method:string,route:string,signature:string,body:string,now:int,query:array} $req
-     * @param array<string,mixed> $d secret, consents, seen(callable), host, storeRedirects(callable), writePhotos(callable), undoPhotos(callable), version, piwigo_version, sitemap_url, notFounds(callable), inventory(callable)
+     * @param array<string,mixed> $d secret, consents, seen(callable), host, storeRedirects(callable), storeNoindex(callable), writePhotos(callable), undoPhotos(callable), version, piwigo_version, sitemap_url, notFounds(callable), inventory(callable)
      * @return array{status:int,body:array}
      */
     public static function handle(array $req, array $d): array
     {
         $err = Signature::verify((string)$d['secret'], $req['method'], $req['route'], $req['signature'], $req['body'], $req['now'], $d['seen']);
         if ($err !== null) { return ['status' => 401, 'body' => ['code' => 'sitewright_denied', 'message' => $err]]; }
-        $post = in_array($req['route'], ['/sitewright/v1/redirects', '/sitewright/v1/photos', '/sitewright/v1/photos/undo'], true);
+        $post = in_array($req['route'], ['/sitewright/v1/redirects', '/sitewright/v1/noindex', '/sitewright/v1/photos', '/sitewright/v1/photos/undo'], true);
         if ($req['method'] !== ($post ? 'POST' : 'GET')) { return ['status' => 405, 'body' => ['code' => 'sitewright_method', 'message' => $post ? 'POST only' : 'GET only']]; }
         $c = $d['consents'];
         try {
@@ -33,6 +33,13 @@ final class Api
                     if (!is_array($in) || !is_array($in['rules'] ?? null)) { return ['status' => 400, 'body' => ['code' => 'sitewright_bad_rules', 'message' => 'rules must be a list']]; }
                     $kept = Redirects::clean($in['rules'], (string)$d['host']);
                     ($d['storeRedirects'])($kept);
+                    return ['status' => 200, 'body' => ['accepted' => count($kept), 'received' => count($in['rules']), 'version' => is_string($in['version'] ?? null) ? substr($in['version'], 0, 64) : '']];
+                case '/sitewright/v1/noindex':
+                    if (($no = Consents::require($c, 'noindex')) !== null) { return ['status' => 403, 'body' => $no]; }
+                    if (strlen($req['body']) > 200000) { return ['status' => 413, 'body' => ['code' => 'sitewright_too_big', 'message' => 'Too many rules']]; }
+                    $in = json_decode($req['body'], true);
+                    if (!is_array($in) || !is_array($in['rules'] ?? null)) { return ['status' => 400, 'body' => ['code' => 'sitewright_bad_rules', 'message' => 'rules must be a list']]; }
+                    $kept = Noindex::clean($in['rules']); ($d['storeNoindex'])($kept);
                     return ['status' => 200, 'body' => ['accepted' => count($kept), 'received' => count($in['rules']), 'version' => is_string($in['version'] ?? null) ? substr($in['version'], 0, 64) : '']];
                 case '/sitewright/v1/photos':
                 case '/sitewright/v1/photos/undo':

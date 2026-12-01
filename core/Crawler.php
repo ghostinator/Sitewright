@@ -44,11 +44,11 @@ final class Crawler
         $start = Url::normalize($startUrl);
         if ($start === null) { return ['pages' => [], 'fetched' => 0, 'stopped_early' => false, 'error' => 'Invalid URL']; }
 
-        $origin = null; $disallow = null;
+        $exclude = array_values(array_filter((array)($hooks['exclude'] ?? []), 'is_string')); $origin = null; $disallow = null;
         $queue = [$start]; $queued = [$start => true];
         foreach ((array)($hooks['seeds'] ?? []) as $seed) {
             $n = is_string($seed) ? Url::normalize($seed) : null;
-            if ($n !== null && !self::isActionLink($n) && !isset($queued[$n]) && Url::origin($n) === Url::origin($start) && count($queued) < $maxPages * 20) { $queued[$n] = true; $queue[] = $n; }
+            if ($n !== null && !self::isActionLink($n) && !SiteRules::matches($n, $exclude) && !isset($queued[$n]) && Url::origin($n) === Url::origin($start) && count($queued) < $maxPages * 20) { $queued[$n] = true; $queue[] = $n; }
         } $pages = []; $fetched = 0; $error = null; $stopped = false; $actions = 0;
 
         while ($queue) {
@@ -90,6 +90,7 @@ final class Crawler
                     continue;
                 }
                 if (self::isActionLink($norm)) { $actions++; continue; }
+                if ($exclude && SiteRules::matches($norm, $exclude)) { continue; }   // left out on purpose (Settings, or this site's page rules): not followed, not reported
                 if (count($internal) < self::MAX_LINKS_PER_PAGE) { $internal[$norm] = true; }
                 if (isset($queued[$norm])) { continue; }
                 if (count($queued) >= $maxPages * 20) { continue; } // bound memory on link-heavy sites

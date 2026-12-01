@@ -7,7 +7,7 @@ $db = freshDb(); Config::set('app_key', Crypto::generateKey());
 $Z = str_repeat('a', 32); $API = 'https://api.cloudflare.com/client/v4'; $TOKEN = 'cf_' . str_repeat('x', 40); $ed = ['id' => 5, 'username' => 'adm', 'role' => 'admin'];
 $st = [];   // the fake Cloudflare: settings, phases => ['id' => ..., 'rules' => [...]]
 $reset = function (string $platform = 'WordPress', string $base = 'https://shop.example') use ($db, $TOKEN, &$st) {
-    foreach (['sites', 'site_profile', 'site_piwigo_plugin', 'cloudflare_changes', 'audit_log'] as $t) { $db->query("TRUNCATE sw_$t"); }
+    foreach (['sites', 'site_profile', 'site_piwigo_plugin', 'cloudflare_changes', 'audit_log'] as $t) { $db->query("TRUNCATE sw_$t"); } Config::set('cloudflare', ['write_token' => '', 'skip_ips' => '', 'hsts_months' => 6, 'hsts_subdomains' => false, 'min_tls' => '1.2', 'shield_extra_paths' => []]);
     Config::set('cloudflare.write_token', $TOKEN);
     $id = (int)$db->insert('sites', ['name' => 'Shop', 'base_url' => $base, 'secret_enc' => '', 'sync_enabled' => 0]);
     if ($platform !== '') { $db->insert('site_profile', ['site_id' => $id, 'field' => 'platform', 'found' => $platform, 'value' => null, 'state' => 'done', 'updated_at' => gmdate('Y-m-d H:i:s')]); }
@@ -86,7 +86,7 @@ test('Cloudflare refusing the token is a sentence, nothing is recorded, and the 
 });
 test('the Cloudflare routes are for administrators only, the sites list says whether the token is set, and deleting a site removes its change history', function () use ($db, $reset, $web) {
     $routes = require __DIR__ . '/../../config/routes.php'; $mine = array_values(array_filter($routes, fn ($r) => str_contains($r[1], '/cloudflare')));
-    eq(count($mine), 4); foreach ($mine as $r) { eq($r[3]['role'], 'admin'); }
+    eq(count($mine), 5); foreach ($mine as $r) { eq($r[3]['role'], 'admin'); }
     $id = $reset(); $d = resp(fn () => (new Sitewright\Core\SiteController())->list([])); eq($d['json']['data']['cloudflare_ready'], true);
     $db->insert('cloudflare_changes', ['site_id' => $id, 'zone_id' => str_repeat('a', 32), 'zone_name' => 'z', 'fix' => 'brotli', 'kind' => 'setting', 'target' => 'brotli']);
     resp(fn () => (new Sitewright\Core\SiteController())->delete(['id' => (string)$id])); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_cloudflare_changes')['n'], 0);
@@ -113,4 +113,24 @@ test('apply to every site: only the own-addresses rule; each site on its own, a 
     Config::set('cloudflare.skip_ips', '203.0.113.5'); $web(); throws(ResponseException::class, fn () => CloudflareFixes::applyAll('hsts', $ed));
     $r = CloudflareFixes::applyAll('skip_ips', $ed); eq(array_column($r, 'ok'), [true, false, false]); ok(str_contains($r[1]['message'], 'already skip security')); ok($r[2]['message'] !== '');
     eq(count($st['phases']['http_request_firewall_custom']['rules']), 1, 'one rule in the zone, not two'); Config::set('cloudflare.skip_ips', '');
+});
+
+test('addresses per site: the global list, only the site\'s own, both or none; the panel shows what is in use; saving is validated; the rule follows the site\'s choice', function () use ($db, $reset, $web, $fix, $ed, &$st) {
+    $id = $reset(); Config::set('cloudflare.skip_ips', '203.0.113.5'); $web();
+    eq(CloudflareFixes::addressesFor($id), [['203.0.113.5'], [], 'global']); $p = CloudflareFixes::panel($id); eq([$p['ips']['mode'], $p['ips']['effective'], $p['ips']['global']], ['global', ['203.0.113.5'], '203.0.113.5']);
+    $r = CloudflareFixes::saveIps($id, 'site', "198.51.100.7\n0.0.0.0/0\nnope"); eq([$r['mode'], $r['saved'], $r['rejected']], ['site', 1, ['0.0.0.0/0', 'nope']]); eq(CloudflareFixes::addressesFor($id)[0], ['198.51.100.7'], 'only the site\'s own');
+    CloudflareFixes::saveIps($id, 'both', '198.51.100.7'); eq(CloudflareFixes::addressesFor($id)[0], ['203.0.113.5', '198.51.100.7']);
+    CloudflareFixes::saveIps($id, 'none', '198.51.100.7'); eq(CloudflareFixes::addressesFor($id)[0], []); $f = $fix(CloudflareFixes::panel($id), 'skip_ips'); eq($f['status'], 'setup'); ok(str_contains($f['note'], 'no addresses skip security'));
+    throws(ResponseException::class, fn () => CloudflareFixes::saveIps($id, 'bogus', '')); throws(ResponseException::class, fn () => CloudflareFixes::saveIps(99999, 'global', ''));
+    CloudflareFixes::saveIps($id, 'site', '198.51.100.7'); CloudflareFixes::apply($id, 'skip_ips', false, $ed); eq($st['phases']['http_request_firewall_custom']['rules'][0]['expression'], '(ip.src in {198.51.100.7})', 'the rule uses this site\'s own list, not the global one');
+    $routes = require __DIR__ . '/../../config/routes.php'; $m = array_values(array_filter($routes, fn ($x) => str_contains($x[1], 'cloudflare/ips'))); eq(count($m), 1); eq($m[0][3]['role'], 'admin'); Config::set('cloudflare.skip_ips', '');
+});
+test('settings the owner can change: HSTS length and subdomains, the minimum TLS, extra login paths for the shield', function () use ($db, $reset, $web, $fix, $ed, &$st) {
+    $id = $reset(); $web(); Config::set('cloudflare.hsts_months', 12); Config::set('cloudflare.hsts_subdomains', true); CloudflareFixes::apply($id, 'hsts', true, $ed);
+    eq($st['settings']['security_header']['strict_transport_security'], ['enabled' => true, 'max_age' => 31104000, 'include_subdomains' => true, 'preload' => false, 'nosniff' => true]);
+    $id = $reset(); $web(); Config::set('cloudflare.min_tls', '1.3'); eq($fix(CloudflareFixes::panel($id), 'min_tls')['change']['to'], '1.3'); CloudflareFixes::apply($id, 'min_tls', false, $ed); eq($st['settings']['min_tls_version'], '1.3');
+    $st['settings']['min_tls_version'] = '1.2'; eq($fix(CloudflareFixes::panel($id), 'min_tls')['status'], 'todo', 'with 1.3 chosen, 1.2 is not enough'); Config::set('cloudflare.min_tls', '1.2'); eq($fix(CloudflareFixes::panel($id), 'min_tls')['status'], 'done');
+    $id = $reset(); Config::set('cloudflare.shield_extra_paths', ['/members/login', 'bad path', '/shop/account']); $web(); $e = $fix(CloudflareFixes::panel($id), 'shield')['change']['rules'][0]['expression'];
+    ok(str_contains($e, '(http.request.uri.path contains "/members/login")') && str_contains($e, '"/shop/account"') && !str_contains($e, 'bad path') && str_contains($e, '/wp-login.php'));
+    Config::set('cloudflare.hsts_months', 6); Config::set('cloudflare.hsts_subdomains', false); Config::set('cloudflare.shield_extra_paths', []);
 });
