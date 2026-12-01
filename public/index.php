@@ -17,10 +17,11 @@ foreach (App::pageHeaders() as $k => $v) { header("$k: $v"); }
 
 $views = [
     'dashboard' => 'Dashboard', 'seo-analysis' => 'SEO Analysis', 'competitor' => 'Competitor Analysis', 'watchlist' => 'Watchlist', 'site-audit' => 'Site Audit', 'opportunities' => 'Search Opportunities', 'analytics' => 'Analytics', 'traffic' => 'Traffic',
-    'content-ai' => 'Content AI', 'local-seo' => 'Local SEO', 'image-seo' => 'Image SEO', 'sitemaps' => 'Sitemaps',
+    'content-ai' => 'Content AI', 'local-seo' => 'Local SEO', 'image-seo' => 'Image SEO', 'forum-seo' => 'Forum SEO', 'sitemaps' => 'Sitemaps',
     '404-monitor' => '404 Log', 'redirections' => 'Redirect Rules', 'account' => 'My Account', 'sites' => 'Sites', 'certificates' => 'Certificates', 'alerts' => 'Alerts', 'users' => 'Users', 'audit' => 'Audit Log', 'settings' => 'Settings',
 ];
-$adminViews = ['sites', 'certificates', 'alerts', 'users', 'audit', 'settings'];
+$adminViews = ['sites', 'certificates', 'alerts', 'users', 'audit', 'settings', 'forum-seo'];
+$seoAdminViews = ['forum-seo'];   // administrators only, but listed with the SEO tools
 $slug = trim(App::relativePath(), '/');
 $view = $slug === '' ? 'dashboard' : $slug;
 $resetPage = $slug === 'reset';   // public: the page the password-reset e-mail links to
@@ -108,7 +109,7 @@ foreach ($views as $slugName => $title) {
     if (in_array($slugName, $adminViews, true) && $user['role'] !== 'admin') { continue; }
     if (Auth::needsMfaEnrolment() && $slugName !== 'account') { continue; }
     if ($slugName === 'account') { continue; }
-    $navGroups[in_array($slugName, $adminViews, true) ? 'Admin' : 'SEO tools'][$slugName] = $title;
+    $navGroups[in_array($slugName, $adminViews, true) && !in_array($slugName, $seoAdminViews, true) ? 'Admin' : 'SEO tools'][$slugName] = $title;
 }
 $navLink = function (string $slugName, string $title) use ($h, $base): string {
     return '<a href="' . $h($base . ($slugName === 'dashboard' ? '/' : '/' . $slugName)) . '" class="nav-item" data-view="' . $h($slugName) . '">' . $h($title) . '</a>';
@@ -332,6 +333,12 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                     </div>
                 </div></div>
 
+                <div class="view" id="view-forum-seo"><div class="card">
+                    <h3>Forum SEO</h3>
+                    <p class="text-muted">For the Discourse forum chosen in the header: its search settings, robots.txt, permalinks (the forum's redirects) and what members search for. Choose a forum in the header, or open one from <strong>Sites</strong>.</p>
+                </div>
+                <div id="discourse-tools" class="list-area"></div></div>
+
                 <div class="view" id="view-sitemaps"><div class="card">
                     <h3>Sitemap Generator</h3>
                     <p class="text-muted">Crawls same-site HTML pages (max 500, respects robots.txt) and builds a plain XML sitemap.</p>
@@ -372,6 +379,7 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                         <button type="submit" class="btn btn-primary">Save Rule</button>
                     </form>
                     <div id="redirections-list" class="list-area"></div>
+                    <div id="forum-redirects" class="list-area"></div>
                 </div></div>
 
                 <div class="view cols" id="view-account">
@@ -433,7 +441,6 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                 <div id="site-panels">
                     <div id="site-profile" class="list-area site-panel hidden"></div>
                     <div id="discourse-panel" class="list-area site-panel hidden"></div>
-                    <div id="discourse-tools" class="list-area site-panel hidden"></div>
                     <div id="piwigo-panel" class="list-area site-panel hidden"></div>
                     <div id="cloudflare-panel" class="list-area site-panel hidden"></div>
                     <div id="clarity-panel" class="list-area site-panel hidden"></div>

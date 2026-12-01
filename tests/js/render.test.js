@@ -1369,3 +1369,11 @@ test('discourse SEO tools: settings with save buttons (bool as a choice), robots
     box.replaceChildren(); SW.renderDiscourseChanges(box, site, { changes: [{ id: 1, kind: p, target: p, by: p, at: p, undone_at: null }] }); assertInert(box, p, 'discourse changes');
   }
 });
+
+test('redirect rules page: the forum\'s own permalinks are listed from Sitewright\'s copy with a way to manage them; text only', () => {
+  const { SW, box } = load(); const site = { id: 4, name: 'Forum' };
+  SW.renderForumRedirects(box, site, { permalinks: [{ id: 1, url: '/old', kind: 'topic', target: '42' }], permalinks_at: '2026-12-01 10:00:00' });
+  assert.match(box.textContent, /Redirects kept on the forum itself/); assert.match(box.textContent, /\/old/); assert.match(box.textContent, /Read 2026-12-01/); assert.equal(box.querySelector('[data-action="forum-seo-open"]').dataset.id, '4');
+  box.replaceChildren(); SW.renderForumRedirects(box, site, { permalinks: [], permalinks_at: null }); assert.match(box.textContent, /None\./); assert.match(box.textContent, /Not read yet/);
+  for (const p of PAYLOADS) { box.replaceChildren(); SW.renderForumRedirects(box, { id: 1, name: p }, { permalinks: [{ id: 1, url: p, kind: p, target: p }], permalinks_at: p }); assertInert(box, p, 'forum redirects'); }
+});

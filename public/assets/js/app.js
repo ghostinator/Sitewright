@@ -1521,7 +1521,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderDiscourseSettings, renderDiscourseRobots, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderForumRedirects, renderDiscourseSettings, renderDiscourseRobots, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -1641,7 +1641,7 @@
     // ------------------------------------------------------------------ navigation
 
     const TITLES = { dashboard: 'Dashboard', 'seo-analysis': 'SEO Analysis', competitor: 'Competitor Analysis', watchlist: 'Watchlist', alerts: 'Alerts', 'site-audit': 'Site Audit', opportunities: 'Search Opportunities', analytics: 'Analytics', traffic: 'Traffic', 'content-ai': 'Content AI',
-        'local-seo': 'Local SEO', 'image-seo': 'Image SEO', sitemaps: 'Sitemaps', '404-monitor': '404 Log', redirections: 'Redirect Rules',
+        'local-seo': 'Local SEO', 'image-seo': 'Image SEO', 'forum-seo': 'Forum SEO', sitemaps: 'Sitemaps', '404-monitor': '404 Log', redirections: 'Redirect Rules',
         account: 'My Account', sites: 'Sites', certificates: 'Certificates', users: 'Users', audit: 'Audit Log', settings: 'Settings' };
     const viewUrl = v => BASE + (v === 'dashboard' ? '/' : '/' + v);
 
@@ -1668,7 +1668,7 @@
         document.getElementById('page-title').textContent = TITLES[view];
         document.title = 'Sitewright - ' + TITLES[view];
         if (push) history.pushState({ view }, '', viewUrl(view));
-        const loaders = { 'image-seo': () => { loadImageSeo(); }, dashboard: loadDashboard, watchlist: loadWatchlist, alerts: loadAlerts, 'site-audit': () => { loadSiteAudits(); loadPageRules(); }, opportunities: loadOpportunities, analytics: () => { loadAnalytics(); loadGsc(); loadGaLinks(); }, traffic: () => { loadTraffic(); loadTrafficSources(); loadGa(); loadVisits(); }, 'content-ai': loadAiStatus, 'local-seo': loadLocations, '404-monitor': load404, redirections: loadRedirections, sitemaps: loadSitemaps, account: loadAccount, sites: loadSites, certificates: loadCertificates, users: loadUsers, audit: () => loadAudit(false), settings: loadSettings };
+        const loaders = { 'forum-seo': loadForumSeo, 'image-seo': () => { loadImageSeo(); }, dashboard: loadDashboard, watchlist: loadWatchlist, alerts: loadAlerts, 'site-audit': () => { loadSiteAudits(); loadPageRules(); }, opportunities: loadOpportunities, analytics: () => { loadAnalytics(); loadGsc(); loadGaLinks(); }, traffic: () => { loadTraffic(); loadTrafficSources(); loadGa(); loadVisits(); }, 'content-ai': loadAiStatus, 'local-seo': loadLocations, '404-monitor': load404, redirections: loadRedirections, sitemaps: loadSitemaps, account: loadAccount, sites: loadSites, certificates: loadCertificates, users: loadUsers, audit: () => loadAudit(false), settings: loadSettings };
         syncExportLinks();
         if (loaders[view]) loaders[view]();
         loadAllSitesSummary(view);
@@ -1741,7 +1741,7 @@
     }
     const loadSuggestions = () => loadInto('redirect-suggestions', '/404-monitor/suggestions' + siteQuery('?'), (box, d) => renderRedirectSuggestions(box, d, canEdit()), 'redirect suggestions');
     const load404 = () => { syncExportLinks(); loadSuggestions(); return loadInto('404-logs', '/404-monitor/logs?per_page=100' + siteQuery('&'), render404Logs, '404 log'); };
-    const loadRedirections = () => { syncExportLinks(); return loadInto('redirections-list', '/redirections' + siteQuery('?'), renderRedirections, 'redirect rules'); };
+    const loadRedirections = () => { syncExportLinks(); loadForumRedirects(); return loadInto('redirections-list', '/redirections' + siteQuery('?'), renderRedirections, 'redirect rules'); };
     const loadLocations = () => loadInto('locations-list', '/local-seo/locations', (box, locs) => { locationsById = {}; locs.forEach(l => { locationsById[l.id] = l; }); renderLocations(box, locs); }, 'locations');
     async function loadGsc() {
         const box = document.getElementById('gsc-box');
@@ -1857,8 +1857,26 @@
         const box = document.getElementById('discourse-tools'); if (!box) return;
         setContent(box, el('h4', { text: 'Discourse SEO tools' }), muted('Through the forum\'s admin API. Changing things needs an API key that may write; reading works with any admin key.'),
             el('div', { class: 'dt-grid' }, ...Object.values(DT).map(([id]) => el('div', { class: 'card', attrs: { id } }, muted('Loading…')))));
-        addClose(box); box.classList.remove('hidden');
         for (const k of Object.keys(DT)) loadDiscourseTool(k);
+    };
+    /** Forum SEO page: the Discourse forum chosen in the header. */
+    const loadForumSeo = async () => {
+        const box = document.getElementById('discourse-tools'); if (!box) return;
+        if (!siteId || !isAdmin()) { setContent(box, muted('Choose a Discourse forum in the header.')); return; }
+        try { const d = await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/discourse'); if (!d.connected) { setContent(box, muted('This site is not connected to a Discourse forum. Connect it on the Sites page (Discourse, then the admin API key).')); return; } } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); return; }
+        discourseSiteId = String(siteId); loadDiscourseTools();
+    };
+    /** Redirect Rules page: the forum's own permalinks, from Sitewright's copy, when the chosen site is a Discourse forum. */
+    function renderForumRedirects(container, site, d) {
+        const rows = (d.permalinks || []).map(p => el('tr', {}, el('td', { class: 'break-all', text: p.url }), el('td', { text: p.kind }), el('td', { class: 'break-all', text: p.target })));
+        setContent(container, el('h4', { text: 'Redirects kept on the forum itself: ' + site.name }), muted('Discourse keeps these permalinks itself (not in the list above). ' + (d.permalinks_at ? 'Read ' + d.permalinks_at + ' UTC. ' : 'Not read yet; open Forum SEO and read the reports. ') + 'Add or remove them on the Forum SEO page.'),
+            rows.length ? tableOf(['Old path', 'Goes to', 'Which'], rows) : muted('None.'), el('p', {}, smallButton('Manage them in Forum SEO', 'forum-seo-open', site.id, 'btn-primary')));
+    }
+    const loadForumRedirects = async () => {
+        const box = document.getElementById('forum-redirects'); if (!box) return; setContent(box);
+        if (!siteId || !isAdmin()) return;
+        const site = siteList.find(x => x.id === Number(siteId)); if (!site) return;
+        try { const f = await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/discourse'); if (!f.connected) return; renderForumRedirects(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/discourse/reports')); } catch (e) { /* not a forum, or not readable */ }
     };
     const loadDiscourse = async () => {
         const box = document.getElementById('discourse-panel'); if (!box || !discourseSiteId) return;
@@ -2417,7 +2435,8 @@
         },
         'piwigo-plugin-unpair': async t => { if (!confirm('Unpair the plugin? The stored secret is deleted; the plugin stays installed in the gallery.')) return; await apiRequest('DELETE', '/sites/' + encodeURIComponent(t.dataset.id) + '/piwigo/plugin'); showToast('Unpaired'); loadPiwigo(); },
         'piwigo-disconnect': async t => { if (!confirm('Disconnect the gallery? The stored key and everything read from it are deleted.')) return; await apiRequest('DELETE', '/sites/' + encodeURIComponent(t.dataset.id) + '/piwigo'); showToast('Disconnected'); loadPiwigo(); },
-        'discourse-tools': t => { discourseSiteId = t.dataset.id; loadDiscourseTools(); const b = document.getElementById('discourse-tools'); if (b && b.scrollIntoView) b.scrollIntoView({ block: 'nearest' }); },
+        'discourse-tools': t => { setSite(t.dataset.id, false); switchView('forum-seo', true); },
+        'forum-seo-open': t => { setSite(t.dataset.id, false); switchView('forum-seo', true); },
         'discourse-setting-save': async t => {
             const name = t.dataset.id, v = document.getElementById('dts-' + name).value;
             if (!confirm('Change "' + name + '" on the forum to "' + v + '"? It is logged with the old value and can be undone.')) return;

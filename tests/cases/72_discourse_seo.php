@@ -84,3 +84,11 @@ test('reports: read once, kept as small cleaned tables (the page asks the forum 
     $routes = require __DIR__ . '/../../config/routes.php'; $m = array_values(array_filter($routes, fn ($x) => str_contains($x[1], '/discourse/'))); ok(count($m) >= 13); foreach ($m as $x) { eq($x[3]['role'], 'admin'); }
     $d = resp(fn () => (new Sitewright\Core\DiscourseController())->reports(['id' => (string)$id])); eq(array_keys($d['json']['data']['reports']), ['trending_search', 'web_crawlers', 'top_referred_topics']);
 });
+
+test('the forum\'s permalinks are kept with the reports (the Redirect Rules page lists them without asking the forum); a failure to read them does not stop the reports', function () use ($db, $reset, $web, $ed, $F) {
+    $id = $reset(); $from = gmdate('Y-m-d', time() - 30 * 86400); $to = gmdate('Y-m-d'); $q = "?start_date=$from&end_date=$to"; $rep = [200, ['Content-Type' => 'application/json'], json_encode(['report' => ['title' => 'T', 'labels' => [], 'data' => []]])];
+    $web(["$F/admin/reports/trending_search.json$q" => $rep, "$F/admin/reports/web_crawlers.json$q" => $rep, "$F/admin/reports/top_referred_topics.json$q" => $rep]);
+    DiscourseSeo::addPermalink($id, '/old-page', 'topic_id', '42', $ed); eq(DiscourseReports::view($id)['permalinks'], [], 'not read yet');
+    DiscourseReports::handleJob(['site_id' => $id]); $v = DiscourseReports::view($id); eq($v['permalinks'], [['id' => 1, 'url' => '/old-page', 'kind' => 'topic', 'target' => '42']]); ok($v['permalinks_at'] !== null); eq(array_keys($v['reports']), ['trending_search', 'web_crawlers', 'top_referred_topics'], 'the list is not a report');
+    fakeWeb(["$F/admin/reports/trending_search.json$q" => $rep, "$F/admin/reports/web_crawlers.json$q" => $rep, "$F/admin/reports/top_referred_topics.json$q" => $rep, "$F/admin/permalinks.json" => [500, [], 'x']]); $r = DiscourseReports::handleJob(['site_id' => $id]); eq($r['data']['read'], 3); eq(count(DiscourseReports::view($id)['permalinks']), 1, 'the last list stays');
+});

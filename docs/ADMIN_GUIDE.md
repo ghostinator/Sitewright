@@ -285,7 +285,7 @@ For a site whose domain is a zone in your Cloudflare account, the **Cloudflare**
 
 ### Discourse SEO tools (optional)
 
-On the Sites page, a connected forum has **Open the SEO tools** (reading works with any administrator key; changing things needs a key with write access: make it "Global" in Discourse, Admin, API, and connect it again).
+The **Forum SEO** page (in the menu, with the other SEO tools; or the forum's **Open the SEO tools** button on Sites) works on the Discourse forum chosen in the header. The forum's own permalinks are also listed, read-only, at the bottom of **Redirect Rules** when that forum is chosen (reading works with any administrator key; changing things needs a key with write access: make it "Global" in Discourse, Admin, API, and connect it again).
 - **Search settings:** the forum's own settings that matter for search (title, descriptions, whether robots.txt allows indexing, login required, slug method, nofollow on user content, ...), only those the forum has. Each change asks for confirmation, is verified at the forum, kept with the old value (Audit Log and the list below) and can be undone; an undo leaves a setting that was changed on the forum since.
 - **robots.txt:** view, edit, or go back to Discourse's own. A file that tells every crawler to stay away from the whole forum asks for an extra confirmation. Undo puts the previous text (or Discourse's own) back.
 - **Permalinks:** the forum's own redirects: an old path that now goes to a topic, post, category, tag, user or an address. Add and remove; each is undoable.

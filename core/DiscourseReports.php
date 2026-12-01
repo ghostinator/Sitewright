@@ -54,6 +54,10 @@ final class DiscourseReports
                 $db->query("INSERT INTO `$t` (site_id, type, data, error, fetched_at) VALUES (:s, :k, NULL, :e, :f) ON DUPLICATE KEY UPDATE error = VALUES(error), fetched_at = VALUES(fetched_at)", ['s' => $id, 'k' => $type, 'e' => mb_substr($e->getMessage(), 0, 240), 'f' => gmdate('Y-m-d H:i:s')]);
             }
         }
+        try {   // the forum's own redirects, kept so the Redirect Rules page can list them without asking the forum
+            $rows = DiscourseSeo::permalinks($id);
+            $db->query("INSERT INTO `$t` (site_id, type, data, error, fetched_at) VALUES (:s, 'permalinks', :d, NULL, :f) ON DUPLICATE KEY UPDATE data = VALUES(data), error = NULL, fetched_at = VALUES(fetched_at)", ['s' => $id, 'd' => json_encode(['rows' => $rows], JSON_UNESCAPED_UNICODE), 'f' => gmdate('Y-m-d H:i:s')]);
+        } catch (JobFailedException) { /* the reports above are what matter; the list is read again next time */ }
         return ['message' => "Read $ok of " . count(self::TYPES) . ' reports', 'data' => ['read' => $ok]];
     }
 
@@ -67,7 +71,8 @@ final class DiscourseReports
         }
         foreach (self::TYPES as $k => $label) { $out[$k] ??= ['label' => $label, 'fetched_at' => null, 'error' => null, 'columns' => [], 'rows' => []]; }
         $out = array_replace(array_fill_keys(array_keys(self::TYPES), null), $out);   // always in the same order
-        return ['reports' => $out, 'refresh_hours' => self::hours($siteId), 'choices' => self::CHOICES];
+        $pl = $db->fetchOne('SELECT data, fetched_at FROM `' . $db->t('discourse_reports') . "` WHERE site_id = :s AND type = 'permalinks'", ['s' => $siteId]); $pd = $pl && $pl['data'] !== null ? json_decode((string)$pl['data'], true) : null;
+        return ['permalinks' => is_array($pd) ? (array)($pd['rows'] ?? []) : [], 'permalinks_at' => $pl['fetched_at'] ?? null, 'reports' => $out, 'refresh_hours' => self::hours($siteId), 'choices' => self::CHOICES];
     }
 
     public static function hours(int $siteId): int
