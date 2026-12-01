@@ -742,3 +742,14 @@ details.how-to ol { margin: 6px 0 0; padding-left: 20px; } details.how-to li { m
 .dt-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
 .dt-row input[type="text"] { flex: 1 1 200px; min-width: 0; padding: 8px; font-size: 1rem; }
 #dt-robots { display: block; width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: .95rem; padding: 10px; }
+
+/* Robots.txt manager */
+.rb-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 24px; align-items: start; }
+@media (max-width: 1000px) { .rb-grid { grid-template-columns: minmax(0, 1fr); } }
+.rb-grid > .card { min-width: 0; }
+.rb-field { margin: 14px 0; }
+.rb-field label:not(.rb-opt) { display: block; font-weight: 600; margin: 8px 0 4px; }
+.rb-opt { display: block; margin: 4px 0; }
+.rb-field textarea, .rb-field input[type="number"] { display: block; width: 100%; box-sizing: border-box; padding: 9px; font-size: 1rem; font-family: inherit; }
+.rb-field input[type="number"] { max-width: 120px; }
+.rb-pre { display: block; width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: .9rem; padding: 10px; margin: 8px 0; background: var(--light); }

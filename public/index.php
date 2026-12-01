@@ -17,11 +17,11 @@ foreach (App::pageHeaders() as $k => $v) { header("$k: $v"); }
 
 $views = [
     'dashboard' => 'Dashboard', 'seo-analysis' => 'SEO Analysis', 'competitor' => 'Competitor Analysis', 'watchlist' => 'Watchlist', 'site-audit' => 'Site Audit', 'opportunities' => 'Search Opportunities', 'analytics' => 'Analytics', 'traffic' => 'Traffic',
-    'content-ai' => 'Content AI', 'local-seo' => 'Local SEO', 'image-seo' => 'Image SEO', 'forum-seo' => 'Forum SEO', 'sitemaps' => 'Sitemaps',
+    'content-ai' => 'Content AI', 'local-seo' => 'Local SEO', 'image-seo' => 'Image SEO', 'robots' => 'Robots.txt', 'sitemaps' => 'Sitemaps',
     '404-monitor' => '404 Log', 'redirections' => 'Redirect Rules', 'account' => 'My Account', 'sites' => 'Sites', 'certificates' => 'Certificates', 'alerts' => 'Alerts', 'users' => 'Users', 'audit' => 'Audit Log', 'settings' => 'Settings',
 ];
-$adminViews = ['sites', 'certificates', 'alerts', 'users', 'audit', 'settings', 'forum-seo'];
-$seoAdminViews = ['forum-seo'];   // administrators only, but listed with the SEO tools
+$adminViews = ['sites', 'certificates', 'alerts', 'users', 'audit', 'settings', 'robots'];
+$seoAdminViews = ['robots'];   // administrators only, but listed with the SEO tools
 $slug = trim(App::relativePath(), '/');
 $view = $slug === '' ? 'dashboard' : $slug;
 $resetPage = $slug === 'reset';   // public: the page the password-reset e-mail links to
@@ -220,7 +220,8 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                     <label class="inline-label" for="opp-type">Show</label>
                     <select id="opp-type"><option value="">All types</option><option value="ctr_gap">Low click-through</option><option value="striking_distance">Within reach of page one</option><option value="cannibalisation">Pages competing</option><option value="falling">Losing clicks</option></select>
                     <div id="opp-list" class="list-area"></div>
-                </div></div>
+                </div>
+                <div id="forum-searches" class="list-area"></div></div>
 
                 <div class="view" id="view-traffic"><div class="card">
                     <h3>Website traffic</h3>
@@ -333,11 +334,11 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                     </div>
                 </div></div>
 
-                <div class="view" id="view-forum-seo"><div class="card">
-                    <h3>Forum SEO</h3>
-                    <p class="text-muted">For the Discourse forum chosen in the header: its search settings, robots.txt, permalinks (the forum's redirects) and what members search for. Choose a forum in the header, or open one from <strong>Sites</strong>.</p>
+                <div class="view" id="view-robots"><div class="card">
+                    <h3>Robots.txt</h3>
+                    <p class="text-muted">Tells search engines and AI crawlers which parts of the site to leave alone, and where the sitemaps are. Choose a site in the header: set what you want, see the file Sitewright would write next to the site's live one, then copy or download it, or apply it straight to a Discourse forum. <strong>Disallow</strong> stops crawling, not indexing: to keep a page out of search results use <strong>Pages to leave out</strong> on the Site Audit page.</p>
                 </div>
-                <div id="discourse-tools" class="list-area"></div></div>
+                <div id="robots-manager" class="list-area"></div></div>
 
                 <div class="view" id="view-sitemaps"><div class="card">
                     <h3>Sitemap Generator</h3>

@@ -1,0 +1,52 @@
+<?php
+use Sitewright\Core\{Config, Crypto, Discourse, DiscourseSeo, JobFailedException, RobotsManager};
+
+// The robots.txt manager: the choices become a file, the site's live file is read and compared, Discourse can be changed through its API.
+if (!dbAvailable()) { test('database available', fn () => ok(false, 'MariaDB not reachable')); return; }
+$db = freshDb(); Config::set('app_key', Crypto::generateKey()); $ed = ['id' => 5, 'username' => 'adm', 'role' => 'admin'];
+$reset = function (string $platform = 'WordPress', string $base = 'https://shop.example') use ($db) {
+    foreach (['sites', 'site_profile', 'site_robots', 'sitemaps', 'site_piwigo_plugin', 'site_discourse', 'discourse_changes', 'audit_log'] as $t) { $db->query("TRUNCATE sw_$t"); }
+    $id = (int)$db->insert('sites', ['name' => 'Shop', 'base_url' => $base, 'secret_enc' => '']);
+    if ($platform !== '') { $db->insert('site_profile', ['site_id' => $id, 'field' => 'platform', 'found' => $platform, 'value' => null, 'state' => 'done', 'updated_at' => gmdate('Y-m-d H:i:s')]); }
+    return $id;
+};
+
+test('clean: paths, agents, sitemaps, delay and extra text are validated and capped; the defaults fill what is missing', function () {
+    $o = RobotsManager::clean(['block_paths' => "/private/\nno-slash\n/a b\n/ok/*\n/private/", 'allow_paths' => ['/x'], 'ai' => 'block', 'block_agents' => 'AhrefsBot, bad agent!, *', 'crawl_delay' => 99, 'sitemaps' => "https://s.example/sitemap.xml\njavascript:x\nhttps://s.example/sitemap.xml", 'extra' => "Noindex: /x\x01\r\n", 'mode' => 'weird']);
+    eq([$o['block_paths'], $o['allow_paths'], $o['ai'], $o['block_agents'], $o['crawl_delay'], $o['sitemaps'], $o['extra'], $o['mode']], [['/private/', '/ok/*'], ['/x'], 'block', ['AhrefsBot', 'bad'], 30, ['https://s.example/sitemap.xml'], 'Noindex: /x', 'full']);
+    $d = RobotsManager::clean([]); eq([$d['ai'], count($d['ai_agents']) > 10, $d['platform_rules'], $d['crawl_delay']], ['allow', true, true, 0]);
+});
+test('build: WordPress rules with the admin-ajax exception, own paths, AI crawlers turned away only when chosen, a crawl delay, extra lines and the sitemaps last', function () {
+    $o = RobotsManager::clean(['block_paths' => ['/*?lang=*'], 'ai' => 'block', 'ai_agents' => ['GPTBot', 'CCBot'], 'block_agents' => ['AhrefsBot'], 'crawl_delay' => 5, 'extra' => 'Host: x']);
+    $t = RobotsManager::build($o, 'wordpress', ['https://shop.example/wp-sitemap.xml']);
+    ok(str_starts_with($t, "# robots.txt, managed with Sitewright\nUser-agent: *\nAllow: /wp-admin/admin-ajax.php\nDisallow: /wp-admin/\n")); ok(str_contains($t, "Disallow: /*?lang=*\nCrawl-delay: 5\n")); ok(str_contains($t, "User-agent: GPTBot\nDisallow: /\n") && str_contains($t, "User-agent: CCBot\nDisallow: /\n") && str_contains($t, "User-agent: AhrefsBot\nDisallow: /\n")); ok(str_ends_with($t, "Host: x\n\nSitemap: https://shop.example/wp-sitemap.xml\n"));
+    $allow = RobotsManager::build(RobotsManager::clean(['platform_rules' => false]), 'wordpress', []); eq($allow, "# robots.txt, managed with Sitewright\nUser-agent: *\nDisallow:\n", 'nothing blocked: an explicit "everything is allowed"'); ok(!str_contains($allow, 'GPTBot'));
+    ok(str_contains(RobotsManager::build(RobotsManager::clean([]), 'piwigo', []), 'Disallow: /admin.php'));
+});
+test('block mode keeps the rest of the live file: the Sitewright block is added once and replaced, never duplicated', function () {
+    $o = RobotsManager::clean(['mode' => 'block', 'platform_rules' => false, 'block_paths' => ['/tag/*']]); $b = RobotsManager::build($o, 'discourse', ['https://f.example/sitemap.xml']);
+    ok(str_starts_with($b, "# >>> Sitewright (managed block)\n") && str_ends_with($b, "# <<< Sitewright\n")); $live = "User-agent: *\nDisallow: /admin/\n";
+    $m = RobotsManager::merge($live, $b); ok(str_starts_with($m, $live) && substr_count($m, '>>> Sitewright') === 1 && str_contains($m, 'Disallow: /tag/*'));
+    $b2 = RobotsManager::build(RobotsManager::clean(['mode' => 'block', 'platform_rules' => false, 'block_paths' => ['/other/*']]), 'discourse', []); $m2 = RobotsManager::merge($m, $b2); eq(substr_count($m2, '>>> Sitewright'), 1); ok(str_contains($m2, '/other/*') && !str_contains($m2, '/tag/*') && str_starts_with($m2, $live));
+    eq(RobotsManager::normalize("User-agent:  *  # all\r\n\r\nDisallow: /a/\n"), "User-agent: *\nDisallow: /a/");
+});
+test('view: the platform is known, sitemaps named from what Sitewright knows, the live file read and kept, and "in sync" says whether it already matches; a read that fails is kept as a status', function () use ($db, $reset) {
+    $id = $reset(); $db->insert('sitemaps', ['project_id' => $id, 'type' => 'general', 'url' => 'https://shop.example/sitemap_index.xml']); $o = RobotsManager::saveOptions($id, ['block_paths' => ['/private/']]); eq($o['block_paths'], ['/private/']);
+    fakeWeb(['https://shop.example/robots.txt' => [200, ['Content-Type' => 'text/plain'], "User-agent: *\r\nDisallow: /nope/\r\n"]]); $l = RobotsManager::readLive($id); eq([$l['status'], $l['text']], [200, "User-agent: *\nDisallow: /nope/\n"]);
+    $v = RobotsManager::view($id); eq([$v['platform'], $v['sitemaps'], $v['in_sync'], $v['live']], ['wordpress', ['https://shop.example/sitemap_index.xml'], false, "User-agent: *\nDisallow: /nope/\n"]); ok(str_contains($v['result'], 'Disallow: /private/'));
+    fakeWeb(['https://shop.example/robots.txt' => [200, ['Content-Type' => 'text/plain'], $v['generated']]]); RobotsManager::readLive($id); eq(RobotsManager::view($id)['in_sync'], true, 'the live file matches what Sitewright would write');
+    fakeWeb(['https://shop.example/robots.txt' => [404, [], 'no']]); $l = RobotsManager::readLive($id); eq([$l['status'], $l['text']], [404, null]); eq(RobotsManager::view($id)['in_sync'], false);
+    $pid = $reset('Piwigo', 'https://art.example'); eq(RobotsManager::view($pid)['platform'], 'piwigo'); $uid = $reset(''); $db->insert('site_piwigo_plugin', ['site_id' => $uid, 'secret_enc' => 'x']); eq(RobotsManager::view($uid)['platform'], 'piwigo');
+});
+test('a Discourse forum: its own file is kept and a block added by default; applying changes the forum through its API (logged, undoable), using the forum\'s text as the base; other sites cannot be applied to yet', function () use ($db, $reset, $ed) {
+    $id = $reset('', 'https://forum.example'); Discourse::connect($id, 'system', 'abcdefghijklmnopqrstuvwxyz012345'); $robots = ['text' => "User-agent: *\nDisallow: /admin/\n", 'overridden' => false];
+    $web = function () use (&$robots) { fakeWeb(['https://forum.example/admin/customize/robots.json' => function ($r) use (&$robots) { if ($r['method'] === 'PUT') { parse_str($r['body'], $f); $robots = ['text' => $f['robots_txt'], 'overridden' => true]; } if ($r['method'] === 'DELETE') { $robots = ['text' => "User-agent: *\nDisallow: /admin/\n", 'overridden' => false]; }
+        return [200, ['Content-Type' => 'application/json'], json_encode(['robots_txt' => $robots['text'], 'overridden' => $robots['overridden']])]; }, 'https://forum.example/robots.txt' => function () use (&$robots) { return [200, ['Content-Type' => 'text/plain'], $robots['text']]; }]); }; $web();
+    $v = RobotsManager::view($id); eq([$v['platform'], $v['options']['mode'], $v['options']['platform_rules'], $v['can_apply']], ['discourse', 'block', false, ['discourse']]); RobotsManager::saveOptions($id, ['mode' => 'block', 'platform_rules' => false, 'block_paths' => ['/tag/*']]);
+    $r = RobotsManager::apply($id, 'discourse', false, $ed); ok(str_contains($r['message'], 'robots.txt saved')); ok(str_starts_with($robots['text'], "User-agent: *\nDisallow: /admin/\n") && str_contains($robots['text'], 'Disallow: /tag/*') && substr_count($robots['text'], '>>> Sitewright') === 1);
+    RobotsManager::apply($id, 'discourse', false, $ed); eq(substr_count($robots['text'], '>>> Sitewright'), 1, 'applying again does not stack blocks'); eq(RobotsManager::view($id)['in_sync'], true);
+    $c = (int)$db->fetchOne("SELECT id FROM sw_discourse_changes WHERE kind = 'robots' ORDER BY id DESC LIMIT 1")['id']; ok($c > 0);
+    RobotsManager::saveOptions($id, ['mode' => 'block', 'platform_rules' => false, 'block_paths' => ['/']]); try { RobotsManager::apply($id, 'discourse', false, $ed); ok(false); } catch (JobFailedException $e) { ok(str_contains($e->getMessage(), 'whole forum')); }
+    $wp = $reset(); throws(JobFailedException::class, fn () => RobotsManager::apply($wp, 'discourse', false, $ed)); eq(RobotsManager::view($wp)['can_apply'], []);
+    $routes = require __DIR__ . '/../../config/routes.php'; $m = array_values(array_filter($routes, fn ($x) => preg_match('#/api/sites/\{id\}/robots#', $x[1]))); eq(count($m), 4); foreach ($m as $x) { eq($x[3]['role'], 'admin'); }
+});

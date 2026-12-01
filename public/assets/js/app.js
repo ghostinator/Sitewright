@@ -309,17 +309,58 @@
                 const on = (x.plugins || []).filter(p => p.enabled).length;
                 if ((x.plugins || []).length) nodes.push(muted(on + ' of ' + x.plugins.length + ' plugins enabled: ' + x.plugins.filter(p => p.enabled).map(p => p.name + (p.version ? ' ' + p.version : '')).join(', ')));
             } else nodes.push(muted(d.state === 'unknown' ? 'Reading the forum…' : 'Nothing read yet.'));
-            nodes.push(el('p', {}, smallButton('Open the SEO tools', 'discourse-tools', site.id, 'btn-primary'), ' ', smallButton('Check now', 'discourse-check', site.id), ' ', smallButton('Disconnect', 'discourse-disconnect', site.id)));
+            nodes.push(el('p', {}, smallButton('Check now', 'discourse-check', site.id, 'btn-primary'), ' ', smallButton('Disconnect', 'discourse-disconnect', site.id)));
         }
         const form = el('form', { class: 'form', attrs: { id: 'discourse-form', autocomplete: 'off' }, data: { id: site.id } },
             el('div', { class: 'form-row' }, el('label', { text: 'Discourse user name ', attrs: { for: 'discourse-user' } }, el('input', { attrs: { id: 'discourse-user', required: 'required', maxlength: '60' } })),
                 el('label', { text: 'API key ', attrs: { for: 'discourse-key' } }, el('input', { attrs: { id: 'discourse-key', type: 'password', required: 'required', maxlength: '128', autocomplete: 'new-password' } }))),
             muted('The key is stored encrypted and never shown again. Saving it replaces any key stored before.'), el('button', { class: 'btn btn-primary', text: d.connected ? 'Replace the key' : 'Connect', attrs: { type: 'submit' } }));
         if (d.connected && d.api_user) form.querySelector('#discourse-user').value = d.api_user;
+        if (d.connected) nodes.push(el('div', { attrs: { id: 'dt-settings' } }), el('div', { attrs: { id: 'dt-changes' } }), muted('Permalinks are on Redirect Rules, what members search for is on Search Opportunities, and robots.txt has its own page for every site.'));
         nodes.push(el('details', {}, el('summary', { text: d.connected ? 'Change the key' : 'Connect' }), form));
         if (!d.connected) form.parentNode.setAttribute('open', 'open');
         setContent(container, ...nodes); addClose(container);
     }
+
+    // ------------------------------------------------------------------ Robots.txt manager (every site)
+    /** d = RobotsManager::view. The choices on one side; the file Sitewright would write beside the site's live file on the other. */
+    function renderRobots(container, site, d) {
+        const o = d.options || {}, lines = v => (v || []).join('\n');
+        const ta = (id, rows, value, ph) => { const t = el('textarea', { attrs: { id, rows: String(rows), maxlength: '10000', spellcheck: 'false', placeholder: ph || '' } }); t.value = value; return t; };
+        const radio = (name, value, label, on) => { const r = el('input', { attrs: { type: 'radio', name, value } }); if (on) r.checked = true; return el('label', { class: 'rb-opt' }, r, ' ' + label); };
+        const check = (id, label, on) => { const c = el('input', { attrs: { type: 'checkbox', id } }); c.checked = !!on; return el('label', { class: 'rb-opt' }, c, ' ' + label); };
+        const delay = el('input', { attrs: { id: 'rb-delay', type: 'number', min: '0', max: '30', 'aria-label': 'Crawl delay in seconds' } }); delay.value = String(o.crawl_delay || 0);
+        const pd = d.platform_defaults || { block: [], allow: [] };
+        const form = el('div', { class: 'card' }, el('h4', { text: 'What to ask crawlers' + (d.platform ? ' (' + d.platform + ')' : '') }),
+            el('div', { class: 'rb-field' }, el('strong', { text: 'How the file is made' }), radio('rb-mode', 'full', 'Write the whole file', o.mode !== 'block'), radio('rb-mode', 'block', 'Keep the site\'s file and manage one block in it (a forum keeps Discourse\'s own rules)', o.mode === 'block')),
+            el('div', { class: 'rb-field' }, check('rb-platform', 'Keep crawlers out of the ' + (d.platform || 'site') + '\'s admin and system areas' + ((pd.block || []).length ? ' (' + pd.block.join(', ') + ')' : ''), o.platform_rules)),
+            el('div', { class: 'rb-field' }, el('label', { text: 'Also keep crawlers out of (one path per line; * is anything)', attrs: { for: 'rb-block' } }), ta('rb-block', 4, lines(o.block_paths), '/*?lang=*\n/search/')),
+            el('div', { class: 'rb-field' }, el('label', { text: 'But let them into (one path per line)', attrs: { for: 'rb-allow' } }), ta('rb-allow', 3, lines(o.allow_paths), '/wp-admin/admin-ajax.php')),
+            el('div', { class: 'rb-field' }, el('strong', { text: 'AI crawlers' }), radio('rb-ai', 'allow', 'Let them read the site', o.ai !== 'block'), radio('rb-ai', 'block', 'Turn them away', o.ai === 'block'), el('label', { text: 'The AI crawlers to turn away', attrs: { for: 'rb-agents' } }), ta('rb-agents', 3, (o.ai_agents || []).join(', '))),
+            el('div', { class: 'rb-field' }, el('label', { text: 'Other crawlers to turn away completely (names, separated by commas)', attrs: { for: 'rb-bots' } }), ta('rb-bots', 2, (o.block_agents || []).join(', '), 'AhrefsBot, SemrushBot, MJ12bot')),
+            el('div', { class: 'rb-field' }, el('label', { text: 'Ask crawlers to wait this many seconds between requests (0 = no request; Google ignores it)', attrs: { for: 'rb-delay' } }), delay),
+            el('div', { class: 'rb-field' }, check('rb-auto-sm', 'Name the sitemaps Sitewright knows about', o.auto_sitemaps), el('label', { text: 'More sitemap addresses (one per line)', attrs: { for: 'rb-sitemaps' } }), ta('rb-sitemaps', 2, lines(o.sitemaps), 'https://example.com/sitemap.xml'), (d.sitemaps || []).length ? muted('Named now: ' + d.sitemaps.join(', ')) : null),
+            el('div', { class: 'rb-field' }, el('label', { text: 'Extra lines, added as they are', attrs: { for: 'rb-extra' } }), ta('rb-extra', 3, o.extra || '')),
+            el('p', {}, smallButton('Save the choices', 'robots-save', site.id, 'btn-primary')));
+        const gen = el('textarea', { class: 'rb-pre', attrs: { id: 'rb-result', rows: '16', readonly: 'readonly', spellcheck: 'false' } }); gen.value = d.result || '';
+        const live = el('textarea', { class: 'rb-pre', attrs: { id: 'rb-live', rows: '12', readonly: 'readonly', spellcheck: 'false' } }); live.value = d.live === null || d.live === undefined ? '' : d.live;
+        const state = d.live_at ? (d.live === null ? el('span', { class: 'badge badge-bad', text: 'The site answered HTTP ' + (d.live_status || 'nothing') }) : el('span', { class: 'badge' + (d.in_sync ? ' badge-ok' : ''), text: d.in_sync ? 'Matches what Sitewright would write' : 'Different from what Sitewright would write' })) : el('span', { class: 'badge', text: 'Not read yet' });
+        const preview = el('div', { class: 'card' }, el('h4', { text: 'The file Sitewright would write' }), d.blocks_everything ? el('div', { class: 'alert alert-error', text: 'This tells every crawler to stay away from the whole site, which removes it from search.' }) : null, gen,
+            el('p', {}, smallButton('Copy', 'robots-copy', site.id), ' ', smallButton('Download robots.txt', 'robots-download', site.id), ' ', (d.can_apply || []).includes('discourse') ? smallButton('Apply to the forum', 'robots-apply', site.id, 'btn-primary') : null),
+            (d.can_apply || []).length ? muted('Applying changes the forum through its admin API (needs a key that may write); it is logged and can be undone from the forum\'s settings panel on the Sites page.') : muted('Sitewright cannot change this site\'s file yet: download it and put it in the site\'s root folder as robots.txt (or paste it where the site keeps it).'),
+            el('h4', { text: 'The site\'s live robots.txt' }), el('p', {}, state, ' ', d.live_at ? el('small', { class: 'text-muted', text: 'Read ' + d.live_at + ' UTC' }) : null), live, el('p', {}, smallButton('Read it now', 'robots-read', site.id)));
+        setContent(container, el('div', { class: 'rb-grid' }, form, preview));
+    }
+    const loadRobots = async () => {
+        const box = document.getElementById('robots-manager'); if (!box) return;
+        if (!siteId || !isAdmin()) { setContent(box, muted(isAdmin() ? 'Choose a site in the header.' : 'Only administrators can manage robots.txt.')); return; }
+        const site = siteList.find(x => x.id === Number(siteId)); if (!site) return;
+        try { renderRobots(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/robots')); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
+    };
+    const robotsForm = () => ({
+        mode: (document.querySelector('input[name="rb-mode"]:checked') || {}).value || 'full', platform_rules: document.getElementById('rb-platform').checked, block_paths: document.getElementById('rb-block').value, allow_paths: document.getElementById('rb-allow').value,
+        ai: (document.querySelector('input[name="rb-ai"]:checked') || {}).value || 'allow', ai_agents: document.getElementById('rb-agents').value, block_agents: document.getElementById('rb-bots').value, crawl_delay: Number(document.getElementById('rb-delay').value) || 0,
+        auto_sitemaps: document.getElementById('rb-auto-sm').checked, sitemaps: document.getElementById('rb-sitemaps').value, extra: document.getElementById('rb-extra').value });
 
     // ------------------------------------------------------------------ Discourse SEO tools (the admin API; each change logged and undoable)
     const DSET_HELP = { allow_index_in_robots_txt: 'Off tells search engines to stay away from the whole forum.', login_required: 'On hides the forum from visitors and search engines.' };
@@ -331,11 +372,6 @@
                 el('div', { class: 'dt-row' }, input, smallButton('Save', 'discourse-setting-save', x.name, 'btn-primary')), x.changed ? muted('Default: ' + (x.default || '(empty)')) : null);
         });
         setContent(container, el('h4', { text: 'Search settings' }), muted('The forum\'s own settings that matter for search. Each change is shown here first, kept with the old value and can be undone below.'), ...(rows.length ? rows : [muted('The forum has none of the settings Sitewright manages.')]));
-    }
-    function renderDiscourseRobots(container, site, d) {
-        const ta = el('textarea', { attrs: { id: 'dt-robots', rows: '14', maxlength: '100000', spellcheck: 'false' } }); ta.value = d.text || '';
-        setContent(container, el('h4', { text: 'robots.txt' }), muted(d.overridden ? 'This forum uses a robots.txt that was edited (not Discourse\'s own).' : 'This forum uses Discourse\'s own robots.txt. Saving a change replaces it with your text.'), ta,
-            el('p', {}, smallButton('Save robots.txt', 'discourse-robots-save', site.id, 'btn-primary'), ' ', d.overridden ? smallButton('Back to Discourse\'s own', 'discourse-robots-reset', site.id) : null), muted('A file that tells every crawler to stay away from the whole forum asks for a confirmation.'));
     }
     function renderDiscoursePermalinks(container, site, d) {
         const type = el('select', { attrs: { id: 'dtp-type', 'aria-label': 'Goes to' } }, ...(d.types || []).map(t => el('option', { text: { topic_id: 'a topic (its number)', post_id: 'a post (its number)', category_id: 'a category (its number)', tag_name: 'a tag (its name)', user_id: 'a user (their number)', external_url: 'an address' }[t] || t, attrs: { value: t } })));
@@ -1521,7 +1557,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderForumRedirects, renderDiscourseSettings, renderDiscourseRobots, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -1641,7 +1677,7 @@
     // ------------------------------------------------------------------ navigation
 
     const TITLES = { dashboard: 'Dashboard', 'seo-analysis': 'SEO Analysis', competitor: 'Competitor Analysis', watchlist: 'Watchlist', alerts: 'Alerts', 'site-audit': 'Site Audit', opportunities: 'Search Opportunities', analytics: 'Analytics', traffic: 'Traffic', 'content-ai': 'Content AI',
-        'local-seo': 'Local SEO', 'image-seo': 'Image SEO', 'forum-seo': 'Forum SEO', sitemaps: 'Sitemaps', '404-monitor': '404 Log', redirections: 'Redirect Rules',
+        'local-seo': 'Local SEO', 'image-seo': 'Image SEO', robots: 'Robots.txt', sitemaps: 'Sitemaps', '404-monitor': '404 Log', redirections: 'Redirect Rules',
         account: 'My Account', sites: 'Sites', certificates: 'Certificates', users: 'Users', audit: 'Audit Log', settings: 'Settings' };
     const viewUrl = v => BASE + (v === 'dashboard' ? '/' : '/' + v);
 
@@ -1668,7 +1704,7 @@
         document.getElementById('page-title').textContent = TITLES[view];
         document.title = 'Sitewright - ' + TITLES[view];
         if (push) history.pushState({ view }, '', viewUrl(view));
-        const loaders = { 'forum-seo': loadForumSeo, 'image-seo': () => { loadImageSeo(); }, dashboard: loadDashboard, watchlist: loadWatchlist, alerts: loadAlerts, 'site-audit': () => { loadSiteAudits(); loadPageRules(); }, opportunities: loadOpportunities, analytics: () => { loadAnalytics(); loadGsc(); loadGaLinks(); }, traffic: () => { loadTraffic(); loadTrafficSources(); loadGa(); loadVisits(); }, 'content-ai': loadAiStatus, 'local-seo': loadLocations, '404-monitor': load404, redirections: loadRedirections, sitemaps: loadSitemaps, account: loadAccount, sites: loadSites, certificates: loadCertificates, users: loadUsers, audit: () => loadAudit(false), settings: loadSettings };
+        const loaders = { opportunities: () => { loadOpportunities(); loadForumSearches(); }, robots: loadRobots, 'image-seo': () => { loadImageSeo(); }, dashboard: loadDashboard, watchlist: loadWatchlist, alerts: loadAlerts, 'site-audit': () => { loadSiteAudits(); loadPageRules(); }, analytics: () => { loadAnalytics(); loadGsc(); loadGaLinks(); }, traffic: () => { loadTraffic(); loadTrafficSources(); loadGa(); loadVisits(); }, 'content-ai': loadAiStatus, 'local-seo': loadLocations, '404-monitor': load404, redirections: loadRedirections, sitemaps: loadSitemaps, account: loadAccount, sites: loadSites, certificates: loadCertificates, users: loadUsers, audit: () => loadAudit(false), settings: loadSettings };
         syncExportLinks();
         if (loaders[view]) loaders[view]();
         loadAllSitesSummary(view);
@@ -1848,40 +1884,36 @@
         catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); box.classList.remove('hidden'); }
     };
     let discourseSiteId = null;
-    const DT = { settings: ['dt-settings', 'seo-settings', renderDiscourseSettings], robots: ['dt-robots-card', 'robots', renderDiscourseRobots], permalinks: ['dt-permalinks', 'permalinks', renderDiscoursePermalinks], reports: ['dt-reports', 'reports', renderDiscourseReports], changes: ['dt-changes', 'changes', renderDiscourseChanges] };
+    // where each forum tool lives: settings and changes on the Sites panel, permalinks on Redirect Rules, searches on Search Opportunities (robots.txt has its own page for every site)
+    const DT = { settings: ['dt-settings', 'seo-settings', renderDiscourseSettings], permalinks: ['dt-permalinks', 'permalinks', renderDiscoursePermalinks], reports: ['dt-reports', 'reports', renderDiscourseReports], changes: ['dt-changes', 'changes', renderDiscourseChanges], changesR: ['dt-changes-r', 'changes', renderDiscourseChanges] };
     const loadDiscourseTool = async which => {
         const [id, path, fn] = DT[which], box = document.getElementById(id), site = siteList.find(x => x.id === Number(discourseSiteId)); if (!box || !site) return;
         try { fn(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(discourseSiteId) + '/discourse/' + path)); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
     };
-    const loadDiscourseTools = () => {
-        const box = document.getElementById('discourse-tools'); if (!box) return;
-        setContent(box, el('h4', { text: 'Discourse SEO tools' }), muted('Through the forum\'s admin API. Changing things needs an API key that may write; reading works with any admin key.'),
-            el('div', { class: 'dt-grid' }, ...Object.values(DT).map(([id]) => el('div', { class: 'card', attrs: { id } }, muted('Loading…')))));
-        for (const k of Object.keys(DT)) loadDiscourseTool(k);
+    /** The forum chosen in the header, when it is a connected Discourse forum. */
+    const forumSite = async () => {
+        if (!siteId || !isAdmin()) return null;
+        const site = siteList.find(x => x.id === Number(siteId)); if (!site) return null;
+        try { const d = await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/discourse'); return d.connected ? site : null; } catch (e) { return null; }
     };
-    /** Forum SEO page: the Discourse forum chosen in the header. */
-    const loadForumSeo = async () => {
-        const box = document.getElementById('discourse-tools'); if (!box) return;
-        if (!siteId || !isAdmin()) { setContent(box, muted('Choose a Discourse forum in the header.')); return; }
-        try { const d = await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/discourse'); if (!d.connected) { setContent(box, muted('This site is not connected to a Discourse forum. Connect it on the Sites page (Discourse, then the admin API key).')); return; } } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); return; }
-        discourseSiteId = String(siteId); loadDiscourseTools();
-    };
-    /** Redirect Rules page: the forum's own permalinks, from Sitewright's copy, when the chosen site is a Discourse forum. */
-    function renderForumRedirects(container, site, d) {
-        const rows = (d.permalinks || []).map(p => el('tr', {}, el('td', { class: 'break-all', text: p.url }), el('td', { text: p.kind }), el('td', { class: 'break-all', text: p.target })));
-        setContent(container, el('h4', { text: 'Redirects kept on the forum itself: ' + site.name }), muted('Discourse keeps these permalinks itself (not in the list above). ' + (d.permalinks_at ? 'Read ' + d.permalinks_at + ' UTC. ' : 'Not read yet; open Forum SEO and read the reports. ') + 'Add or remove them on the Forum SEO page.'),
-            rows.length ? tableOf(['Old path', 'Goes to', 'Which'], rows) : muted('None.'), el('p', {}, smallButton('Manage them in Forum SEO', 'forum-seo-open', site.id, 'btn-primary')));
-    }
+    /** Redirect Rules: the forum's own permalinks, with add and remove, under the rules. */
     const loadForumRedirects = async () => {
         const box = document.getElementById('forum-redirects'); if (!box) return; setContent(box);
-        if (!siteId || !isAdmin()) return;
-        const site = siteList.find(x => x.id === Number(siteId)); if (!site) return;
-        try { const f = await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/discourse'); if (!f.connected) return; renderForumRedirects(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/discourse/reports')); } catch (e) { /* not a forum, or not readable */ }
+        const site = await forumSite(); if (!site) return;
+        discourseSiteId = String(site.id);
+        setContent(box, el('div', { class: 'card', attrs: { id: 'dt-permalinks' } }, muted('Loading…')), el('div', { class: 'card', attrs: { id: 'dt-changes-r' } }));
+        loadDiscourseTool('permalinks'); loadDiscourseTool('changesR');
+    };
+    /** Search Opportunities: what the forum's members search for, from Sitewright's copy. */
+    const loadForumSearches = async () => {
+        const box = document.getElementById('forum-searches'); if (!box) return; setContent(box);
+        const site = await forumSite(); if (!site) return;
+        discourseSiteId = String(site.id); setContent(box, el('div', { class: 'card', attrs: { id: 'dt-reports' } }, muted('Loading…'))); loadDiscourseTool('reports');
     };
     const loadDiscourse = async () => {
         const box = document.getElementById('discourse-panel'); if (!box || !discourseSiteId) return;
         const site = siteList.find(s => s.id === Number(discourseSiteId)); if (!site) return;
-        try { renderDiscourse(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(discourseSiteId) + '/discourse')); box.classList.remove('hidden'); }
+        try { const d = await apiRequest('GET', '/sites/' + encodeURIComponent(discourseSiteId) + '/discourse'); renderDiscourse(box, site, d); box.classList.remove('hidden'); if (d.connected) { loadDiscourseTool('settings'); loadDiscourseTool('changes'); } }
         catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); box.classList.remove('hidden'); }
     };
     const mediaFill = { conf: 'all', offset: 0, limit: 50 };
@@ -2435,21 +2467,22 @@
         },
         'piwigo-plugin-unpair': async t => { if (!confirm('Unpair the plugin? The stored secret is deleted; the plugin stays installed in the gallery.')) return; await apiRequest('DELETE', '/sites/' + encodeURIComponent(t.dataset.id) + '/piwigo/plugin'); showToast('Unpaired'); loadPiwigo(); },
         'piwigo-disconnect': async t => { if (!confirm('Disconnect the gallery? The stored key and everything read from it are deleted.')) return; await apiRequest('DELETE', '/sites/' + encodeURIComponent(t.dataset.id) + '/piwigo'); showToast('Disconnected'); loadPiwigo(); },
-        'discourse-tools': t => { setSite(t.dataset.id, false); switchView('forum-seo', true); },
-        'forum-seo-open': t => { setSite(t.dataset.id, false); switchView('forum-seo', true); },
+        'robots-save': async () => { try { await apiRequest('POST', '/sites/' + encodeURIComponent(siteId) + '/robots', robotsForm()); showToast('Saved'); } catch (e) { showToast(e.message, 'error'); } loadRobots(); },
+        'robots-read': async () => { try { await apiRequest('POST', '/sites/' + encodeURIComponent(siteId) + '/robots/read', {}); showToast('Read the site\'s robots.txt'); } catch (e) { showToast(e.message, 'error'); } loadRobots(); },
+        'robots-copy': async () => { const t = document.getElementById('rb-result'); try { await navigator.clipboard.writeText(t.value); showToast('Copied'); } catch (e) { t.select(); showToast('Select and copy it (this browser did not allow copying)', 'error'); } },
+        'robots-download': () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([document.getElementById('rb-result').value], { type: 'text/plain' })); a.download = 'robots.txt'; document.body.append(a); a.click(); a.remove(); },
+        'robots-apply': async () => {
+            if (!confirm('Change the forum\'s robots.txt now? It is logged and can be undone.')) return;
+            const call = confirm_ => apiRequest('POST', '/sites/' + encodeURIComponent(siteId) + '/robots/apply', { method: 'discourse', confirm: confirm_ });
+            try { const r = await call(false); showToast('robots.txt saved on the forum'); } catch (e) { if (/whole forum/.test(e.message) && confirm(e.message + ' Apply it anyway?')) { try { await call(true); showToast('robots.txt saved on the forum'); } catch (e2) { showToast(e2.message, 'error'); } } else if (!/whole forum/.test(e.message)) showToast(e.message, 'error'); }
+            loadRobots();
+        },
         'discourse-setting-save': async t => {
             const name = t.dataset.id, v = document.getElementById('dts-' + name).value;
             if (!confirm('Change "' + name + '" on the forum to "' + v + '"? It is logged with the old value and can be undone.')) return;
             try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(discourseSiteId) + '/discourse/seo-settings', { name, value: v }); showToast(r.message); } catch (e) { showToast(e.message, 'error'); }
             loadDiscourseTool('settings'); loadDiscourseTool('changes');
         },
-        'discourse-robots-save': async () => {
-            const text = document.getElementById('dt-robots').value; let confirmed = false;
-            try { await apiRequest('POST', '/sites/' + encodeURIComponent(discourseSiteId) + '/discourse/robots', { text }); showToast('robots.txt saved'); }
-            catch (e) { if (/whole forum/.test(e.message) && confirm(e.message + ' Save it anyway?')) { try { await apiRequest('POST', '/sites/' + encodeURIComponent(discourseSiteId) + '/discourse/robots', { text, confirm: true }); showToast('robots.txt saved'); confirmed = true; } catch (e2) { showToast(e2.message, 'error'); } } else if (!/whole forum/.test(e.message)) showToast(e.message, 'error'); }
-            loadDiscourseTool('robots'); loadDiscourseTool('changes');
-        },
-        'discourse-robots-reset': async () => { if (!confirm('Go back to Discourse\'s own robots.txt?')) return; try { const r = await apiRequest('DELETE', '/sites/' + encodeURIComponent(discourseSiteId) + '/discourse/robots'); showToast(r.message); } catch (e) { showToast(e.message, 'error'); } loadDiscourseTool('robots'); loadDiscourseTool('changes'); },
         'discourse-permalink-add': async () => {
             try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(discourseSiteId) + '/discourse/permalinks', { url: document.getElementById('dtp-url').value, type: document.getElementById('dtp-type').value, value: document.getElementById('dtp-value').value }); showToast(r.message); } catch (e) { showToast(e.message, 'error'); }
             loadDiscourseTool('permalinks'); loadDiscourseTool('changes');
