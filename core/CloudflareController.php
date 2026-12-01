@@ -46,14 +46,14 @@ final class CloudflareController
         Response::success($r['message'] ?? 'Preview', $r);
     }
 
-    /** The redirects Sitewright owns at Cloudflare for the site. */
-    public function redirects(array $params): never { Response::success('Redirects', CloudflareRules::state($this->site($params))); }
+    /** The rules of one kind (redirect, cache, respheader, reqheader) that Sitewright owns at Cloudflare for the site. */
+    public function redirects(array $params): never { Response::success('Rules', CloudflareRules::state($this->site($params), (string)Request::query('kind', 'redirect'))); }
 
-    /** Previews or makes one change to a Sitewright redirect at Cloudflare. */
+    /** Previews or makes one change to a Sitewright rule at Cloudflare. */
     public function redirectEdit(array $params): never
     {
         $id = $this->site($params); $in = Request::json(); $preview = ($in['preview'] ?? true) !== false;
-        $r = CloudflareRules::edit($id, (string)($in['action'] ?? ''), $in, $preview, Auth::user() ?? []);
+        $r = CloudflareRules::edit($id, (string)($in['kind'] ?? 'redirect'), (string)($in['action'] ?? ''), $in, $preview, Auth::user() ?? []);
         if (!$preview) { CloudflareSnapshot::refresh($id); }
         Response::success($r['message'] ?? 'Preview', $r);
     }

@@ -131,7 +131,7 @@ final class CloudflareFixes
         $cf = CloudflareEdit::fromConfig() ?? Response::error('Add the Cloudflare token for changes first (Settings, Integrations).', 409);
         try {
             $after = json_decode((string)$c['after_json'], true) ?: [];
-            if ($c['kind'] === 'redirect') {
+            if (in_array($c['kind'], ['redirect', 'rule'], true)) {
                 CloudflareRules::undo($cf, (string)$c['zone_id'], (string)$c['fix'], json_decode((string)$c['before_json'], true), $after);
             } elseif ($c['kind'] === 'dns') {
                 CloudflareDns::undo($cf, (string)$c['zone_id'], (string)$c['fix'], json_decode((string)$c['before_json'], true), $after);

@@ -378,31 +378,42 @@
         try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(dnsCtx.site) + '/cloudflare/dns', body); if (preview) dnsShow(r, false); else { showToast(r.message || 'Saved'); loadCloudflareConsole(); } }
         catch (e) { setContent(o, el('div', { class: 'alert alert-error', text: e.message })); }
     }
-    const rdCtx = { site: 0, rules: {}, id: '' };
-    const rdLabel = r => (r.match === 'starts_with' ? 'starts with ' : '') + r.path + ' to ' + r.target + ' (' + r.status + ')';
+    const RD_KINDS = [['redirect', 'Redirects'], ['cache', 'Cache rules'], ['respheader', 'Response headers'], ['reqheader', 'Request headers']];
+    const rdCtx = { site: 0, kind: 'redirect', rules: {}, id: '' };
+    const rdScope = r => r.match === 'all' ? 'every address' : (r.match === 'starts_with' ? 'addresses starting with ' : '') + r.path;
+    const rdLabel = r => rdCtx.kind === 'redirect' ? rdScope(r) + ' to ' + r.target + ' (' + r.status + ')' : rdCtx.kind === 'cache' ? rdScope(r) + ': ' + (r.mode === 'bypass' ? 'never cached' : 'cached' + (r.edge_ttl ? ', ' + r.edge_ttl + ' s at Cloudflare' : '') + (r.browser_ttl ? ', ' + r.browser_ttl + ' s in the browser' : '')) : (r.op === 'set' ? 'set ' + r.name + ': ' + r.value : 'remove ' + r.name) + ' on ' + rdScope(r);
     function renderCfRedirects(box, d) {
         rdCtx.rules = {}; (d.rules || []).forEach(r => { rdCtx.rules[r.id] = r; });
         const rows = (d.rules || []).map(r => [r.complex ? r.description : rdLabel(r), r.enabled ? 'on' : 'off', el('span', {}, smallButton(r.enabled ? 'Switch off' : 'Switch on', 'cfrd-toggle', r.id), ' ', r.complex ? '' : smallButton('Edit', 'cfrd-edit', r.id), ' ', smallButton('Delete', 'cfrd-delete', r.id))]);
-        setContent(box, el('h5', { text: 'Redirects Sitewright made here' }), rows.length ? cfTable(['Redirect', 'State', ''], rows) : muted('None yet. Rules written by others are listed below and never changed by Sitewright.'), el('p', {}, smallButton('Add a redirect', 'cfrd-add', rdCtx.site, 'btn-primary')), el('div', { attrs: { id: 'cfrd-editor' } }));
+        const tabs = el('p', {}, ...RD_KINDS.map(([k, t]) => el('button', { class: 'btn btn-sm ' + (k === rdCtx.kind ? 'btn-primary' : 'btn-secondary'), text: t, attrs: { type: 'button' }, data: { action: 'cfrd-kind', id: k } })).flatMap(x => [x, ' ']));
+        const word = rdCtx.kind === 'redirect' ? 'redirect' : rdCtx.kind === 'cache' ? 'cache rule' : 'header rule';
+        setContent(box, el('h5', { text: 'Rules Sitewright made here' }), tabs, rows.length ? cfTable(['Rule', 'State', ''], rows) : muted('None yet. Rules written by others are listed below and never changed by Sitewright.'), el('p', {}, smallButton('Add a ' + word, 'cfrd-add', rdCtx.site, 'btn-primary')), el('div', { attrs: { id: 'cfrd-editor' } }));
     }
-    async function loadCfRedirects(siteId) { const b = document.getElementById('cfr-box'); if (!b) return; rdCtx.site = siteId; try { renderCfRedirects(b, await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/cloudflare/redirects')); } catch (e) { setContent(b, el('div', { class: 'alert alert-warn', text: 'Redirects not read: ' + e.message })); } }
+    async function loadCfRedirects(siteId) { const b = document.getElementById('cfr-box'); if (!b) return; rdCtx.site = siteId; try { renderCfRedirects(b, await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/cloudflare/redirects?kind=' + rdCtx.kind)); } catch (e) { setContent(b, el('div', { class: 'alert alert-warn', text: 'Rules not read: ' + e.message })); } }
     function renderRdForm(rec) {
-        const h = document.getElementById('cfrd-editor'); if (!h) return; rdCtx.id = rec ? rec.id : '';
-        const fld = (label, node) => el('label', {}, el('span', { text: label }), node), inp = (k, v, extra) => el('input', { attrs: Object.assign({ id: 'cfrd-' + k, value: v === null || v === undefined ? '' : String(v), maxlength: '2000' }, extra || {}) });
-        const sel = (k, opts, cur) => el('select', { attrs: { id: 'cfrd-' + k } }, ...opts.map(([v, t]) => el('option', { text: t, attrs: Object.assign({ value: String(v) }, String(cur) === String(v) ? { selected: 'selected' } : {}) })));
-        setContent(h, el('div', { class: 'cfd-box' }, el('h5', { text: rec ? 'Change this redirect' : 'Add a redirect' }), el('div', { class: 'cfd-form' },
-            fld('When the address', sel('match', [['eq', 'is exactly'], ['starts_with', 'starts with']], rec ? rec.match : 'eq')), fld('Old address (starts with /)', inp('path', rec ? rec.path : '')), el('div', { class: 'cfd-wide' }, fld('Send visitors to (full address, or a path starting with /)', inp('target', rec ? rec.target : ''))),
-            fld('Kind', sel('status', [[302, '302 temporary (use while testing)'], [301, '301 permanent'], [307, '307 temporary, same method'], [308, '308 permanent, same method']], rec ? rec.status : 302)),
-            el('label', { class: 'cfd-check' }, el('input', { attrs: Object.assign({ id: 'cfrd-keep', type: 'checkbox' }, !rec || rec.keep_query ? { checked: 'checked' } : {}) }), el('span', { text: 'Keep the ?query part' }))),
+        const h = document.getElementById('cfrd-editor'); if (!h) return; rdCtx.id = rec ? rec.id : ''; const k = rdCtx.kind;
+        const fld = (label, node) => el('label', {}, el('span', { text: label }), node), inp = (n, v, extra) => el('input', { attrs: Object.assign({ id: 'cfrd-' + n, value: v === null || v === undefined ? '' : String(v), maxlength: '2000' }, extra || {}) });
+        const sel = (n, opts, cur) => el('select', { attrs: { id: 'cfrd-' + n } }, ...opts.map(([v, t]) => el('option', { text: t, attrs: Object.assign({ value: String(v) }, String(cur) === String(v) ? { selected: 'selected' } : {}) })));
+        const matchOpts = [['eq', 'is exactly'], ['starts_with', 'starts with']].concat(k === 'redirect' ? [] : [['all', 'is anything (every request)']]);
+        const f = [fld('When the address', sel('match', matchOpts, rec ? rec.match : 'eq')), fld('Address (starts with /; not needed for "anything")', inp('path', rec ? rec.path : ''))];
+        if (k === 'redirect') f.push(el('div', { class: 'cfd-wide' }, fld('Send visitors to (full address, or a path starting with /)', inp('target', rec ? rec.target : ''))), fld('Kind', sel('status', [[302, '302 temporary (use while testing)'], [301, '301 permanent'], [307, '307 temporary, same method'], [308, '308 permanent, same method']], rec ? rec.status : 302)), el('label', { class: 'cfd-check' }, el('input', { attrs: Object.assign({ id: 'cfrd-keep', type: 'checkbox' }, !rec || rec.keep_query ? { checked: 'checked' } : {}) }), el('span', { text: 'Keep the ?query part' })));
+        else if (k === 'cache') f.push(fld('Cloudflare cache', sel('mode', [['bypass', 'Never cache these'], ['cache', 'Cache these']], rec ? rec.mode : 'bypass')), fld('Time at Cloudflare in seconds (blank: Cloudflare decides)', inp('edge', rec ? rec.edge_ttl : '', { type: 'number', min: '60', max: '31536000' })), fld('Time in the visitor\'s browser in seconds (blank: leave)', inp('browser', rec ? rec.browser_ttl : '', { type: 'number', min: '60', max: '31536000' })));
+        else f.push(fld('Header', sel('op', [['set', 'Set'], ['remove', 'Remove']], rec ? rec.op : 'set')), fld('Header name', inp('name', rec ? rec.name : '', { maxlength: '60' })), el('div', { class: 'cfd-wide' }, fld('Value (not needed to remove)', inp('value', rec ? rec.value : '', { maxlength: '500' }))));
+        setContent(h, el('div', { class: 'cfd-box' }, el('h5', { text: rec ? 'Change this rule' : 'Add a rule' }), el('div', { class: 'cfd-form' }, ...f),
             el('p', {}, smallButton('Preview', 'cfrd-preview', rdCtx.site), ' ', smallButton('Save to Cloudflare', 'cfrd-save', rdCtx.site, 'btn-primary'), ' ', el('button', { class: 'btn btn-sm btn-secondary', text: 'Cancel', attrs: { type: 'button' }, data: { action: 'cfrd-cancel' } })), el('div', { attrs: { id: 'cfrd-out' } })));
     }
     async function rdSend(action, preview, extra) {
-        const o = document.getElementById('cfrd-out') || document.getElementById('cfr-box'), g = k => document.getElementById('cfrd-' + k), old = rdCtx.rules[rdCtx.id];
-        const f = action === 'create' || action === 'update' ? { match: g('match').value, path: g('path').value.trim(), target: g('target').value.trim(), status: Number(g('status').value), keep_query: g('keep').checked } : {};
+        const o = document.getElementById('cfrd-out') || document.getElementById('cfr-box'), g = n => document.getElementById('cfrd-' + n), old = rdCtx.rules[rdCtx.id], k = rdCtx.kind; let f = {};
+        if (action === 'create' || action === 'update') {
+            f = { match: g('match').value, path: g('path').value.trim() };
+            if (k === 'redirect') Object.assign(f, { target: g('target').value.trim(), status: Number(g('status').value), keep_query: g('keep').checked });
+            else if (k === 'cache') Object.assign(f, { mode: g('mode').value, edge_ttl: g('edge').value === '' ? null : Number(g('edge').value), browser_ttl: g('browser').value === '' ? null : Number(g('browser').value) });
+            else Object.assign(f, { op: g('op').value, name: g('name').value.trim(), value: g('value').value });
+        }
         try {
-            const r = await apiRequest('POST', '/sites/' + encodeURIComponent(rdCtx.site) + '/cloudflare/redirects', Object.assign(f, { action, preview, id: rdCtx.id || undefined, expect: old && !old.complex ? { enabled: old.enabled, path: old.path, target: old.target } : undefined }, extra || {}));
+            const r = await apiRequest('POST', '/sites/' + encodeURIComponent(rdCtx.site) + '/cloudflare/redirects', Object.assign(f, { kind: k, action, preview, id: rdCtx.id || undefined, expect: old && !old.complex ? old : undefined }, extra || {}));
             if (!preview) { showToast(r.message || 'Done'); loadCloudflareConsole(); return; }
-            setContent(o, el('p', { class: 'text-muted', text: action === 'delete' ? 'This would be deleted.' : action === 'toggle' ? 'This would be switched ' + (r.after.enabled ? 'on' : 'off') + '.' : 'The redirect would be:' }), r.after && !r.after.complex ? el('pre', { class: 'rb-pre', text: rdLabel(r.after) }) : null, r.before && !r.before.complex ? muted('It was: ' + rdLabel(r.before)) : null, ...(r.warnings || []).map(w => el('div', { class: 'alert alert-warn', text: w })));
+            setContent(o, el('p', { class: 'text-muted', text: action === 'delete' ? 'This would be deleted.' : action === 'toggle' ? 'This would be switched ' + (r.after.enabled ? 'on' : 'off') + '.' : 'The rule would be:' }), r.after && !r.after.complex ? el('pre', { class: 'rb-pre', text: rdLabel(r.after) }) : null, r.before && !r.before.complex ? muted('It was: ' + rdLabel(r.before)) : null, ...(r.warnings || []).map(w => el('div', { class: 'alert alert-warn', text: w })));
         } catch (e) { setContent(o, el('div', { class: 'alert alert-error', text: e.message })); }
     }
     function renderCloudflareConsole(box, site, d) {
@@ -2651,13 +2662,14 @@
         'cloudflare-hide': async t => { const why = prompt('Why hide this finding for this site? (shown next to it, so you remember)', ''); if (why === null) return; try { await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/cloudflare/silence', { rule: t.dataset.rule, reason: why }); } catch (e) { showToast(e.message); } loadCloudflareConsole(); loadRedirectCf(); },
         'cloudflare-unhide': async t => { try { await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/cloudflare/unsilence', { rule: t.dataset.rule }); } catch (e) { showToast(e.message); } loadCloudflareConsole(); loadRedirectCf(); },
         'email-edit': async t => { const h = document.getElementById('email-editor'); if (!h) return; setContent(h, muted('Loading…')); try { renderEmailEditor(h, { id: t.dataset.id }, await apiRequest('GET', '/sites/' + encodeURIComponent(t.dataset.id) + '/cloudflare/email')); } catch (e) { setContent(h, el('div', { class: 'alert alert-error', text: e.message })); } },
+        'cfrd-kind': t => { rdCtx.kind = t.dataset.id; loadCfRedirects(rdCtx.site); },
         'cfrd-add': () => renderRdForm(null),
         'cfrd-edit': t => renderRdForm(rdCtx.rules[t.dataset.id]),
         'cfrd-cancel': () => { const h = document.getElementById('cfrd-editor'); if (h) setContent(h); },
         'cfrd-preview': () => rdSend(rdCtx.id ? 'update' : 'create', true),
-        'cfrd-save': () => { if (confirm('Save this redirect at Cloudflare now? Visitors to the old address are sent on at once. You can undo it from the Sites page.')) rdSend(rdCtx.id ? 'update' : 'create', false); },
-        'cfrd-toggle': t => { rdCtx.id = t.dataset.id; const r = rdCtx.rules[rdCtx.id]; if (r && confirm('Switch this redirect ' + (r.enabled ? 'off' : 'on') + ' at Cloudflare now?')) rdSend('toggle', false); },
-        'cfrd-delete': t => { rdCtx.id = t.dataset.id; const r = rdCtx.rules[rdCtx.id]; if (!r) return; const typed = prompt('Type the old address to delete this redirect:\n' + (r.path || r.description), ''); if (typed !== null) rdSend('delete', false, { confirm: typed }); },
+        'cfrd-save': () => { if (confirm('Save this rule at Cloudflare now? It takes effect at once. You can undo it from the Sites page.')) rdSend(rdCtx.id ? 'update' : 'create', false); },
+        'cfrd-toggle': t => { rdCtx.id = t.dataset.id; const r = rdCtx.rules[rdCtx.id]; if (r && confirm('Switch this rule ' + (r.enabled ? 'off' : 'on') + ' at Cloudflare now?')) rdSend('toggle', false); },
+        'cfrd-delete': t => { rdCtx.id = t.dataset.id; const r = rdCtx.rules[rdCtx.id]; if (!r) return; const typed = prompt('Type this to delete the rule:\n' + (r.path || r.name || r.description), ''); if (typed !== null) rdSend('delete', false, { confirm: typed }); },
         'cfdns-add': () => renderDnsForm(null),
         'cfdns-edit': t => renderDnsForm(dnsCtx.recs[t.dataset.id]),
         'cfdns-cancel': () => { const h = document.getElementById('cfd-editor'); if (h) setContent(h); },
