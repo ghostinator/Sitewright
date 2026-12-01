@@ -755,7 +755,19 @@ details.how-to ol { margin: 6px 0 0; padding-left: 20px; } details.how-to li { m
 .rb-pre { display: block; width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: .9rem; padding: 10px; margin: 8px 0; background: var(--light); }
 
 /* the Cloudflare page: long values (rule expressions, TXT records) wrap and the tables scroll inside their card, never the page */
-.cf-wrap { max-height: 420px; overflow: auto; }
+.cf-wrap { max-height: 520px; overflow: auto; }
+.cf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 24px; align-items: start; }
+.cf-grid > .card { margin-bottom: 0; min-width: 0; }
+.cf-grid > .cf-full { grid-column: 1 / -1; order: 1; }
+.cf-grid .table { width: 100%; }
+.cf-grid > .card:not(.cf-full) .cf-wrap { max-height: none; }
+.cfd-box { border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin: 12px 0; background: #fafbfc; }
+.cfd-box h5 { margin: 0 0 12px; font-size: 14px; }
+.cfd-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px 16px; align-items: end; }
+.cfd-form .cfd-wide { grid-column: span 2; }
+.cfd-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--dark); min-width: 0; }
+.cfd-form input:not([type="checkbox"]), .cfd-form select { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font: inherit; background: white; box-sizing: border-box; }
+.cfd-form .cfd-check { flex-direction: row; align-items: center; gap: 8px; padding-bottom: 8px; }
 .cf-wrap td, .cf-wrap th { overflow-wrap: anywhere; word-break: break-word; max-width: 360px; vertical-align: top; }
 .cf-finding code, #cloudflare-console code, #redirect-cf code { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
 #cloudflare-console .card, #redirect-cf .card { min-width: 0; }
