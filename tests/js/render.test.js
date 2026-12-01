@@ -1384,3 +1384,16 @@ test('robots.txt manager: the choices as boxes, the file Sitewright would write 
   box.replaceChildren(); SW.renderRobots(box, site, d({ live: null, live_at: null })); assert.match(box.textContent, /Not read yet/);
   for (const p of PAYLOADS) { box.replaceChildren(); SW.renderRobots(box, { id: 1, name: p }, d({ platform: p, platform_defaults: { block: [p], allow: [p] }, sitemaps: [p], result: p, live: p, live_at: p, options: { ...d().options, block_paths: [p], extra: p, sitemaps: [p] } })); box.querySelectorAll('textarea,input,select').forEach(f => f.remove()); assertInert(box, p, 'renderRobots'); }
 });
+
+// The Cloudflare page: the Email card must carry the containers its buttons write into (a missing id once made "Edit DMARC and SPF" do nothing), and hostile text in records stays inert.
+test('Cloudflare page: the Email card has the editor container and the editor has its two result containers; record text is inert', () => {
+  const { dom, SW, box } = load(); const bad = '<img src=x onerror=alert(1)>';
+  const d = { configured: true, zone: { name: 'x.example' }, fetched_at: '2026-12-01 10:00:00', review: { findings: [], silenced: [] }, areas: { zone: { data: { name: 'x.example', status: 'active', plan: 'Free', name_servers: [] } }, dns: { data: { total: 2, records: [{ type: 'TXT', name: '_dmarc.x.example', content: 'v=DMARC1; p=none; rua=mailto:r@x.example' }, { type: 'TXT', name: 'x.example', content: bad }] } }, email: { data: { dmarc: { enabled: true, status: 'missing-dmarc-rua' } } } } };
+  SW.renderCloudflareConsole(box, { id: 3, name: 'X' }, d);
+  const doc = dom.window.document; assert.ok(doc.getElementById('email-editor'), 'editor container'); assert.ok(box.querySelector('[data-action="email-edit"]'), 'button');
+  assert.match(box.textContent, /DMARC is active: policy none, reports go to r@x.example/); assert.match(box.textContent, /Cloudflare's own DMARC dashboard is not receiving reports/);
+  assertInert(box, bad, 'cloudflare console');
+  const holder = doc.getElementById('email-editor'); const f = { p: 'none', sp: '', pct: 100, rua: ['r@x.example'], ruf: [], fo: '', adkim: '', aspf: '', cloudflare: false };
+  SW.renderEmailEditor(holder, { id: 3 }, { dmarc: { record: '_dmarc.x.example', content: 'v=DMARC1; p=none', fields: f, editable: true, note: '', cloudflare_address: 'abc@dmarc-reports.cloudflare.net' }, spf: { record: 'x.example', content: null, fields: { includes: [], ip4: [], ip6: [], a: false, mx: false, all: '-all', lookups: 0 }, editable: true, note: '' } });
+  assert.ok(doc.getElementById('em-out-dmarc') && doc.getElementById('em-out-spf'), 'result containers'); assert.equal(holder.querySelectorAll('[data-action="email-save"]').length, 2); assert.ok(doc.getElementById('em-cf'));
+});

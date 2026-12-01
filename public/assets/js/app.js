@@ -396,7 +396,7 @@
         return el('div', { class: 'card' }, el('h4', { text: 'Email (DMARC and SPF)' + (pub ? ' - read from public DNS, this domain is not on Cloudflare' : '') }),
             el('p', { text: dmarc ? 'DMARC is active: policy ' + (pol || '?') + ', reports go to ' + (rua.join(', ') || 'nobody') + '.' : 'There is no DMARC record.' }), cfNote,
             el('p', { text: 'SPF: ' + (spf.length ? (spf.length > 1 ? spf.length + ' records (receivers treat that as an error): ' : '') + spf.join(' | ') : 'no record') + (mx ? '. The domain receives mail (MX).' : '. No MX record.') }),
-            el('p', {}, el('button', { class: 'btn btn-sm btn-primary', text: 'Edit DMARC and SPF', attrs: { type: 'button' }, data: { action: 'email-edit', id: site.id } })), el('div', { id: 'email-editor' }));
+            el('p', {}, el('button', { class: 'btn btn-sm btn-primary', text: 'Edit DMARC and SPF', attrs: { type: 'button' }, data: { action: 'email-edit', id: site.id } })), el('div', { attrs: { id: 'email-editor' } }));
     }
     const emFld = (label, node, hint) => el('div', { class: 'rb-field' }, el('label', { text: label }), node, hint ? muted(hint) : null);
     const emInput = (id, v, type) => { const i = el('input', { attrs: { id, type: type || 'text' } }); i.value = v === null || v === undefined ? '' : String(v); return i; };
@@ -414,14 +414,14 @@
             emFld('Failure report options (fo)', emSel('em-fo', [['', 'default (when everything fails)'], ['1', '1: when anything fails'], ['d', 'd: when DKIM fails'], ['s', 's: when SPF fails'], ['0', '0: only when everything fails']], f.fo)),
             emFld('DKIM alignment', emSel('em-adkim', [['', 'default (relaxed)'], ['r', 'relaxed'], ['s', 'strict']], f.adkim)), emFld('SPF alignment', emSel('em-aspf', [['', 'default (relaxed)'], ['r', 'relaxed'], ['s', 'strict']], f.aspf)),
             m.cloudflare_address ? emChk('em-cf', 'Also send reports to Cloudflare\'s dashboard (' + m.cloudflare_address + ')', f.cloudflare) : muted('Cloudflare\'s dashboard address is not available for this domain.'),
-            el('p', {}, smallButton('Preview', 'email-preview', site.id), ' ', ed ? smallButton('Save to DNS', 'email-save', site.id, 'btn-primary') : null), el('div', { id: 'em-out-dmarc' }));
+            el('p', {}, smallButton('Preview', 'email-preview', site.id), ' ', ed ? smallButton('Save to DNS', 'email-save', site.id, 'btn-primary') : null), el('div', { attrs: { id: 'em-out-dmarc' } }));
         dm.querySelector('[data-action="email-preview"]').dataset.kind = 'dmarc'; const sv = dm.querySelector('[data-action="email-save"]'); if (sv) sv.dataset.kind = 'dmarc';
         const sp = el('div', { class: 'card' }, el('h4', { text: 'SPF record (' + p.record + ')' }), p.note && !m.note ? el('div', { class: 'alert alert-warn', text: p.note }) : null,
             emFld('Allowed senders: services to include, one domain per line', emArea('sp-inc', g.includes), 'For example _spf.google.com or spf.protection.outlook.com. Each one uses a DNS lookup; SPF allows 10.'),
             emFld('Allowed IPv4 addresses or ranges, one per line', emArea('sp-ip4', g.ip4, 2)), emFld('Allowed IPv6 addresses or ranges, one per line', emArea('sp-ip6', g.ip6, 2)),
             emChk('sp-a', 'The site\'s own address (a)', g.a), emChk('sp-mx', 'The domain\'s mail servers (mx)', g.mx),
             emFld('Everything else is', emSel('sp-all', [['-all', '-all: refuse (strongest)'], ['~all', '~all: soft fail (suggest it is fake)'], ['?all', '?all: neutral']], g.all), 'Now using ' + (g.lookups || 0) + ' of 10 DNS lookups.'),
-            el('p', {}, smallButton('Preview', 'email-preview', site.id), ' ', ed ? smallButton('Save to DNS', 'email-save', site.id, 'btn-primary') : null), el('div', { id: 'em-out-spf' }));
+            el('p', {}, smallButton('Preview', 'email-preview', site.id), ' ', ed ? smallButton('Save to DNS', 'email-save', site.id, 'btn-primary') : null), el('div', { attrs: { id: 'em-out-spf' } }));
         sp.querySelectorAll('[data-action]').forEach(b => { b.dataset.kind = 'spf'; });
         setContent(holder, dm, sp);
     }
@@ -1671,7 +1671,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderCloudflareConsole, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
