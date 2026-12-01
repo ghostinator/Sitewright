@@ -58,3 +58,18 @@ test('DMARC with an extra report address: a record that already names any report
     $id = $reset(['dns' => ['records' => []], 'email' => ['dmarc' => ['enabled' => false]]]); Config::set('cloudflare.dmarc_rua', []); eq(array_column(CloudflareReview::review($id)['findings'], 'fix', 'rule')['dmarc_missing'], 'dmarc_enable');
     Config::set('cloudflare.dmarc_rua', ['me@shop.example']); eq(array_column(CloudflareReview::review($id)['findings'], 'fix', 'rule')['dmarc_missing'], 'dmarc_custom'); Config::set('cloudflare.dmarc_rua', []);
 });
+
+test('another domain\'s authorization record is checked in that domain\'s saved DNS: missing is a finding with a fix, present (or a wildcard) is quiet, an unread domain is an info line; a mail-less domain is offered the null SPF', function () use ($reset, $rules, $db) {
+    $txt = ['type' => 'TXT', 'name' => '_dmarc.shop.example', 'content' => '"v=DMARC1; p=none; rua=mailto:dmarc@hq.example"']; $mk = fn () => $reset(['dns' => ['records' => [$txt, ['type' => 'MX', 'name' => 'shop.example', 'content' => 'm']]], 'email' => ['dmarc' => ['enabled' => true]]]);
+    $id = $mk(); $s = $rules(CloudflareReview::review($id)); eq([$s['dmarc_external_auth'], isset($s['dmarc_auth_missing'])], ['info', false]);
+    $hq = fn (array $recs) => $db->insert('cloudflare_snapshot', ['site_id' => 99, 'area' => 'dns', 'zone_id' => str_repeat('e', 32), 'zone_name' => 'hq.example', 'data' => json_encode(['records' => $recs]), 'fetched_at' => gmdate('Y-m-d H:i:s')]);
+    $hq([['type' => 'A', 'name' => 'hq.example', 'content' => '1.2.3.4']]); $r = CloudflareReview::review($id); $s = $rules($r); eq($s['dmarc_auth_missing'], 'medium'); eq(array_column($r['findings'], 'fix', 'rule')['dmarc_auth_missing'], 'dmarc_auth'); ok(!isset($s['dmarc_external_auth']));
+    $db->query('TRUNCATE sw_cloudflare_snapshot'); $id = $mk(); $hq([['type' => 'TXT', 'name' => 'shop.example._report._dmarc.hq.example', 'content' => 'v=DMARC1']]); ok(!isset($rules(CloudflareReview::review($id))['dmarc_auth_missing']));
+    $db->query('DELETE FROM sw_cloudflare_snapshot WHERE site_id = 99'); $hq([['type' => 'TXT', 'name' => '*._report._dmarc.hq.example', 'content' => '"v=DMARC1"']]); ok(!isset($rules(CloudflareReview::review($id))['dmarc_auth_missing']));
+    $id = $reset(['dns' => ['records' => [['type' => 'A', 'name' => 'shop.example', 'content' => '1.2.3.4']]]]); $r = CloudflareReview::review($id); eq([$rules($r)['spf_null_missing'], array_column($r['findings'], 'fix', 'rule')['spf_null_missing']], ['low', 'spf_null']);
+});
+test('the all-sites overview lists every site with its zone, findings by severity and the email records that exist', function () use ($reset, $db) {
+    $id = $reset(['settings' => ['ssl' => ['value' => 'off']], 'dns' => ['records' => [['type' => 'MX', 'name' => 'shop.example', 'content' => 'm'], ['type' => 'TXT', 'name' => 'shop.example', 'content' => 'v=spf1 -all'], ['type' => 'TXT', 'name' => '_dmarc.shop.example', 'content' => '"v=DMARC1; p=none; rua=mailto:dmarc@hq.example"']]], 'email' => ['dmarc' => ['enabled' => false]]]);
+    $db->insert('sites', ['name' => 'Unread', 'base_url' => 'https://unread.example', 'secret_enc' => '']);
+    $o = array_column(CloudflareReview::overview(), null, 'name'); eq([$o['Shop']['zone'], $o['Shop']['counts']['high'], $o['Shop']['mx'], $o['Shop']['spf'], $o['Shop']['dmarc'], $o['Shop']['rua'], $o['Shop']['cf_dmarc']], ['shop.example', 1, true, true, true, ['dmarc@hq.example'], false]); eq($o['Unread']['note'], 'Not read yet');
+});

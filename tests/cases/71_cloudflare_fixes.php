@@ -42,7 +42,7 @@ $skip = ['id' => md5('skip'), 'action' => 'skip', 'enabled' => true, 'descriptio
 test('panel: without the token it says so and touches nothing; with it, the zone is found and each fix says todo, done or covered with the exact change', function () use ($db, $reset, $web, $fix, &$st) {
     $id = $reset(); Config::set('cloudflare.skip_ips', ''); Config::set('cloudflare.write_token', ''); $p = CloudflareFixes::panel($id); eq($p['configured'], false); ok($p['error'] !== null && $p['fixes'] === []);
     Config::set('cloudflare.write_token', 'cf_' . str_repeat('x', 40)); $web(); $p = CloudflareFixes::panel($id);
-    eq([$p['zone']['name'], $p['platform']], ['shop.example', 'wordpress']); eq(array_column($p['fixes'], 'id'), ['skip_ips', 'shield', 'cache', 'hsts', 'dmarc_enable', 'dmarc_custom', 'always_https', 'min_tls', 'early_hints', 'brotli', 'http3', 'cf_managed_robots', 'cf_ai_bots']);
+    eq([$p['zone']['name'], $p['platform']], ['shop.example', 'wordpress']); eq(array_column($p['fixes'], 'id'), ['skip_ips', 'shield', 'cache', 'hsts', 'dmarc_enable', 'dmarc_custom', 'dmarc_auth', 'spf_null', 'always_https', 'min_tls', 'early_hints', 'brotli', 'http3', 'cf_managed_robots', 'cf_ai_bots']);
     eq([$fix($p, 'shield')['status'], $fix($p, 'hsts')['status'], $fix($p, 'min_tls')['status'], $fix($p, 'brotli')['status']], ['todo', 'todo', 'todo', 'done']);
     eq($fix($p, 'min_tls')['change'], ['setting' => 'min_tls_version', 'from' => '1.0', 'to' => '1.2']); ok(str_contains($fix($p, 'shield')['change']['rules'][0]['expression'], '/wp-login.php'));
     ok(!array_filter($st['calls'], fn ($c) => str_starts_with($c, 'PATCH') || str_starts_with($c, 'POST') || str_starts_with($c, 'PUT') || str_starts_with($c, 'DELETE')), 'viewing changes nothing');
@@ -86,7 +86,7 @@ test('Cloudflare refusing the token is a sentence, nothing is recorded, and the 
 });
 test('the Cloudflare routes are for administrators only, the sites list says whether the token is set, and deleting a site removes its change history', function () use ($db, $reset, $web) {
     $routes = require __DIR__ . '/../../config/routes.php'; $mine = array_values(array_filter($routes, fn ($r) => str_contains($r[1], '/cloudflare')));
-    eq(count($mine), 9); foreach ($mine as $r) { eq($r[3]['role'], 'admin'); }
+    eq(count($mine), 11); foreach ($mine as $r) { eq($r[3]['role'], 'admin'); }
     $id = $reset(); $d = resp(fn () => (new Sitewright\Core\SiteController())->list([])); eq($d['json']['data']['cloudflare_ready'], true);
     $db->insert('cloudflare_changes', ['site_id' => $id, 'zone_id' => str_repeat('a', 32), 'zone_name' => 'z', 'fix' => 'brotli', 'kind' => 'setting', 'target' => 'brotli']);
     resp(fn () => (new Sitewright\Core\SiteController())->delete(['id' => (string)$id])); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_cloudflare_changes')['n'], 0);
@@ -171,4 +171,25 @@ test('DMARC fixes: Cloudflare turns reports on, the extra address is added to or
     $rec = ['id' => 'rec1', 'content' => '"v=DMARC1; p=reject; pct=100"']; CloudflareFixes::apply($id, 'dmarc_custom', false, $ed); eq(end($calls), ['set', 'v=DMARC1; p=reject; pct=100; rua=mailto:me@shop.example']);
     $ch = Sitewright\Core\Database::getInstance()->fetchAll('SELECT id FROM sw_cloudflare_changes WHERE undone_at IS NULL ORDER BY id DESC LIMIT 1'); CloudflareFixes::undo($id, (int)$ch[0]['id'], $ed); eq(end($calls), ['set', '"v=DMARC1; p=reject; pct=100"']);
     Config::set('cloudflare.dmarc_rua', []);
+});
+
+test('DMARC authorization and null SPF: the record is created where it belongs (the receiving zone, or this zone), logged against that zone, refused when nothing is missing, and undone only while it still says what Sitewright wrote', function () use ($reset, $ed, $API, $Z) {
+    $id = $reset(); $O = str_repeat('e', 32); $ok = fn ($r) => [200, ['Content-Type' => 'application/json'], json_encode(['success' => true, 'errors' => [], 'result' => $r])]; $calls = []; $auth = null; $spf = null;
+    $dm = ['id' => 'dm1', 'content' => '"v=DMARC1; p=none; rua=mailto:dmarc@hq.example"'];
+    $pages = ["$API/zones?per_page=1&name=shop.example" => $ok([['id' => $Z, 'name' => 'shop.example']]), "$API/zones?per_page=1&name=hq.example" => $ok([['id' => $O, 'name' => 'hq.example']]), "$API/zones/$Z" => $ok(['id' => $Z, 'name' => 'shop.example']),
+        "$API/zones/$Z/dns_records?type=TXT&name=_dmarc.shop.example" => $ok([$dm]), "$API/zones/$Z/dns_records?type=MX&name=shop.example" => $ok([]),
+        "$API/zones/$O/dns_records?type=TXT&name=shop.example._report._dmarc.hq.example" => function () use (&$auth, $ok) { return $ok($auth ? [$auth] : []); },
+        "$API/zones/$O/dns_records" => function ($r) use (&$auth, $ok, &$calls) { $b = json_decode((string)$r['body'], true); $calls[] = ['auth', $b['name'], $b['content']]; $auth = ['id' => 'au1', 'content' => $b['content']]; return $ok($auth); },
+        "$API/zones/$O/dns_records/au1" => function ($r) use (&$auth, $ok, &$calls) { if ($r['method'] === 'DELETE') { $calls[] = ['auth-delete']; $auth = null; } return $ok($auth ?? ['id' => 'au1']); },
+        "$API/zones/$Z/dns_records?type=TXT&name=shop.example" => function () use (&$spf, $ok) { return $ok($spf ? [$spf] : []); },
+        "$API/zones/$Z/dns_records" => function ($r) use (&$spf, $ok, &$calls) { $b = json_decode((string)$r['body'], true); $calls[] = ['spf', $b['name'], $b['content']]; $spf = ['id' => 'sp1', 'content' => $b['content']]; return $ok($spf); },
+        "$API/zones/$Z/dns_records/sp1" => function ($r) use (&$spf, $ok, &$calls) { if ($r['method'] === 'DELETE') { $calls[] = ['spf-delete']; $spf = null; } return $ok($spf ?? ['id' => 'sp1']); }];
+    fakeWeb($pages);
+    CloudflareFixes::apply($id, 'dmarc_auth', false, $ed); eq($calls[0], ['auth', 'shop.example._report._dmarc.hq.example', 'v=DMARC1']);
+    try { CloudflareFixes::apply($id, 'dmarc_auth', false, $ed); ok(false); } catch (ResponseException $e) { ok(str_contains($e->body, 'authorized')); }
+    $chg = Sitewright\Core\Database::getInstance()->fetchOne('SELECT zone_id, zone_name FROM sw_cloudflare_changes WHERE fix = "dmarc_auth"'); eq([$chg['zone_id'], $chg['zone_name']], [$O, 'hq.example']);
+    CloudflareFixes::apply($id, 'spf_null', false, $ed); eq($calls[1], ['spf', 'shop.example', 'v=spf1 -all']);
+    $all = Sitewright\Core\Database::getInstance()->fetchAll('SELECT id, fix FROM sw_cloudflare_changes ORDER BY id'); $spf['content'] = '"v=spf1 include:x -all"';
+    try { CloudflareFixes::undo($id, (int)$all[1]['id'], $ed); ok(false); } catch (ResponseException $e) { ok(str_contains($e->body, 'changed since')); }
+    $spf['content'] = '"v=spf1 -all"'; CloudflareFixes::undo($id, (int)$all[1]['id'], $ed); eq(end($calls), ['spf-delete']); CloudflareFixes::undo($id, (int)$all[0]['id'], $ed); eq(end($calls), ['auth-delete']);
 });

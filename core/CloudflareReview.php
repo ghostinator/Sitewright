@@ -55,8 +55,16 @@ final class CloudflareReview
         if ($em !== null && in_array($em['status'] ?? null, ['multiple-dmarc-reports', 'cname-on-dmarc-record'], true)) { $add('dmarc_broken', 'high', 'email', 'The DMARC record is broken', 'More than one DMARC record, or a CNAME on it, makes receivers ignore DMARC.', 'Cloudflare status: ' . $em['status']); }
         if ($dmarcTxt === null && $em !== null && ($em['enabled'] ?? null) !== true) { $add('dmarc_missing', 'medium', 'email', 'This domain has no DMARC record', 'Without one, anyone can send mail that claims to be from this domain and receivers have no policy to follow. A record in monitor mode (p=none) changes nothing about delivery and starts the reports.', 'No _dmarc TXT record; DMARC Management is off', $extra ? 'dmarc_custom' : 'dmarc_enable'); }
         if ($dmarcTxt !== null && $extra && array_diff($extra, array_map(static fn ($x) => preg_replace('/^mailto:/', '', $x), $rua))) { $add('dmarc_extra_missing', 'info', 'email', 'Your extra report address is not in the DMARC record yet', 'You set an extra report address in Settings; it is added to the record only when you press the fix.', implode(', ', $extra), 'dmarc_custom'); }
-        $outside = array_filter($rua, static fn ($x) => ($h = substr((string)strrchr(preg_replace('/^mailto:/', '', $x), '@'), 1)) !== '' && $zone !== '' && $h !== $zone && !str_ends_with($h, '.' . $zone) && !str_contains($h, 'cloudflare'));
-        if ($outside) { $add('dmarc_external_auth', 'info', 'email', 'A report address on another domain needs an authorization record', 'Receivers only send reports to an address outside the domain when that other domain publishes a TXT record named ' . $zone . '._report._dmarc.<their domain> with the value v=DMARC1. Without it the reports never arrive.', implode(', ', array_slice($outside, 0, 3))); }
+        // a report address on another domain: that domain must publish an authorization record, or receivers never send reports. Checked in the other domain's saved DNS when Sitewright has it.
+        foreach ($rua as $x) {
+            $dom = strtolower(substr((string)strrchr(preg_replace('/^mailto:/', '', $x), '@'), 1));
+            if ($dom === '' || $zone === '' || $dom === $zone || str_ends_with($dom, '.' . $zone) || str_contains($dom, 'cloudflare')) { continue; }
+            $other = self::zoneRecords($dom); $auth = $zone . '._report._dmarc.' . $dom;
+            if ($other === null) { $add('dmarc_external_auth', 'info', 'email', 'A report address on another domain needs an authorization record', 'Receivers only send reports to an address outside the domain when ' . $dom . ' publishes a TXT record named ' . $auth . ' with the value v=DMARC1. ' . $dom . ' is not a zone Sitewright has read, so it cannot check.', $x); continue; }
+            $ok = false; foreach ($other as $r) { $n = strtolower((string)($r['name'] ?? '')); if (($r['type'] ?? '') === 'TXT' && ($n === $auth || $n === '*._report._dmarc.' . $dom) && stripos(trim((string)$r['content'], '"'), 'v=dmarc1') === 0) { $ok = true; } }
+            if (!$ok) { $add('dmarc_auth_missing', 'medium', 'email', 'Reports to ' . $dom . ' are not authorized yet', 'The DMARC record sends reports to ' . $x . ', but ' . $dom . ' has no TXT record ' . $auth . ' saying v=DMARC1, so receivers will not send them.', $auth, 'dmarc_auth'); }
+        }
+        if (!$hasMx && $spf === 0 && $dns) { $add('spf_null_missing', 'low', 'email', 'No mail here, but nothing says so', 'A domain that sends no mail should say so with an SPF record of v=spf1 -all; otherwise anyone can forge mail from it without failing a check.', 'No MX record and no SPF record', 'spf_null'); }
         if ($dmarcTxt !== null && preg_match('/\bp=none\b/i', $dmarcTxt) === 1) { $add('dmarc_p_none', 'low', 'email', 'DMARC only monitors', 'p=none watches but does not stop forged mail. Once the reports show only your own senders, move to quarantine and then reject.', $dmarcTxt); }
         if ($hasMx && $spf === 0) { $add('spf_missing', 'medium', 'email', 'The domain receives mail but has no SPF record', 'SPF lists who may send for the domain; without it receivers trust forged mail more.', 'MX present, no v=spf1 TXT'); }
         if ($spf > 1) { $add('spf_multiple', 'high', 'email', 'More than one SPF record', 'Receivers treat several SPF records as an error and may fail all your mail.', $spf . ' TXT records start with v=spf1'); }
@@ -88,6 +96,29 @@ final class CloudflareReview
         usort($f, static fn ($a, $b) => self::SEV[$a['severity']] <=> self::SEV[$b['severity']] ?: strcmp($a['rule'], $b['rule']));
         $sil = $db->fetchAll('SELECT rule, reason, username, created_at FROM `' . $db->t('cloudflare_review_silenced') . '` WHERE site_id = :s', ['s' => $siteId]); $hide = array_column($sil, null, 'rule');
         return ['findings' => array_values(array_filter($f, static fn ($x) => !isset($hide[$x['rule']]))), 'silenced' => array_values($sil)];
+    }
+
+    /** The saved DNS records of the zone that holds $domain (the zone itself or a subdomain of it), or null when Sitewright has not read it. @return ?list<array<string,mixed>> */
+    private static function zoneRecords(string $domain): ?array
+    {
+        $db = Database::getInstance();
+        $r = $db->fetchOne('SELECT data FROM `' . $db->t('cloudflare_snapshot') . "` WHERE area = 'dns' AND data IS NOT NULL AND (zone_name = :d OR :e LIKE CONCAT('%.', zone_name)) ORDER BY LENGTH(zone_name) DESC LIMIT 1", ['d' => $domain, 'e' => $domain]);
+        return $r ? (array)(json_decode((string)$r['data'], true)['records'] ?? []) : null;
+    }
+
+    /** One row per site with a saved copy: what was found and the email records, for the all-sites view. @return list<array<string,mixed>> */
+    public static function overview(): array
+    {
+        $db = Database::getInstance(); $out = [];
+        foreach ($db->fetchAll('SELECT s.id, s.name FROM `' . $db->t('sites') . '` s ORDER BY s.name') as $s) {
+            $id = (int)$s['id']; $snap = CloudflareSnapshot::get($id); $z = $snap['areas']['zone'] ?? null;
+            if ($z === null) { $out[] = ['site_id' => $id, 'name' => $s['name'], 'zone' => null, 'fetched_at' => null, 'note' => 'Not read yet']; continue; }
+            if ($z['data'] === null) { $out[] = ['site_id' => $id, 'name' => $s['name'], 'zone' => null, 'fetched_at' => $z['fetched_at'], 'note' => (string)$z['error']]; continue; }
+            $c = ['high' => 0, 'medium' => 0, 'low' => 0, 'info' => 0]; foreach (self::review($id)['findings'] as $x) { $c[$x['severity']]++; }
+            $zone = strtolower((string)($snap['zone']['name'] ?? '')); $mx = $spf = false; $dm = null; foreach ((array)($snap['areas']['dns']['data']['records'] ?? []) as $r) { $n = strtolower((string)($r['name'] ?? '')); $t = (string)($r['type'] ?? ''); $v = trim((string)($r['content'] ?? ''), '"'); if ($t === 'MX' && $n === $zone) { $mx = true; } if ($t === 'TXT' && $n === $zone && stripos($v, 'v=spf1') === 0) { $spf = true; } if ($t === 'TXT' && $n === '_dmarc.' . $zone && stripos($v, 'v=dmarc1') === 0) { $dm = $v; } }
+            $out[] = ['site_id' => $id, 'name' => $s['name'], 'zone' => $zone, 'fetched_at' => $snap['fetched_at'], 'counts' => $c, 'mx' => $mx, 'spf' => $spf, 'dmarc' => $dm !== null, 'rua' => $dm !== null ? array_map(static fn ($x) => preg_replace('/^mailto:/', '', $x), CloudflareFixes::dmarcRua($dm)) : [], 'cf_dmarc' => ($snap['areas']['email']['data']['dmarc']['enabled'] ?? null)];
+        }
+        return $out;
     }
 
     public static function silence(int $siteId, string $rule, string $reason, array $user): void

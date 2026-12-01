@@ -753,3 +753,9 @@ details.how-to ol { margin: 6px 0 0; padding-left: 20px; } details.how-to li { m
 .rb-field textarea, .rb-field input[type="number"] { display: block; width: 100%; box-sizing: border-box; padding: 9px; font-size: 1rem; font-family: inherit; }
 .rb-field input[type="number"] { max-width: 120px; }
 .rb-pre { display: block; width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: .9rem; padding: 10px; margin: 8px 0; background: var(--light); }
+
+/* the Cloudflare page: long values (rule expressions, TXT records) wrap and the tables scroll inside their card, never the page */
+.cf-wrap { max-height: 420px; overflow: auto; }
+.cf-wrap td, .cf-wrap th { overflow-wrap: anywhere; word-break: break-word; max-width: 360px; vertical-align: top; }
+.cf-finding code, #cloudflare-console code, #redirect-cf code { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+#cloudflare-console .card, #redirect-cf .card { min-width: 0; }

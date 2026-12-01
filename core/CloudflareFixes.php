@@ -25,6 +25,8 @@ final class CloudflareFixes
         'hsts' => ['Turn on HSTS (6 months)', 'Tells browsers to use https only for this site, which closes a downgrade attack and clears the audit\'s HSTS finding. Also sends X-Content-Type-Options: nosniff.', 'setting', [], 'Browsers remember it for 6 months, so every page and subdomain-free address of the site must work on https first. Press only when the whole site does.'],
         'dmarc_enable' => ['Turn on DMARC reports at Cloudflare', 'Cloudflare collects the DMARC reports for the domain and makes sure its reporting address is in the DMARC record, so you can see who sends mail as the domain.', 'dmarc', [], 'Cloudflare adds or fixes the _dmarc record. A new record starts in monitor mode (p=none): it changes nothing about how mail is delivered.'],
         'dmarc_custom' => ['Add your extra address to the DMARC record', 'Adds the address(es) from Settings, Integrations to the report list of the domain\'s DMARC record (keeping Cloudflare\'s and every other tag), or creates a monitor-mode record when the domain has none.', 'dmarc', [], 'Only the report address list changes. An address on another domain needs that domain to publish an authorization record before receivers send reports.'],
+        'dmarc_auth' => ['Authorize the report address on its own domain', 'Adds the small TXT record (<this domain>._report._dmarc.<their domain> = v=DMARC1) at the domain that receives the reports, so receivers are allowed to send them there.', 'dmarc', [], 'Only adds one TXT record in the receiving domain\'s zone; it lets that domain receive DMARC reports about this one.'],
+        'spf_null' => ['Say this domain sends no mail', 'Adds an SPF record of v=spf1 -all, which tells receivers that nothing is allowed to send mail as this domain.', 'dmarc', [], 'If this domain does send mail somewhere Sitewright cannot see, that mail starts failing the SPF check. It only applies when the domain has no MX and no SPF record.'],
         'always_https' => ['Always redirect http to https', 'Anyone who types or follows an http address is sent to https.', 'setting', [], 'Nothing breaks if the site works on https.'],
         'min_tls' => ['Refuse old TLS (1.0 and 1.1)', 'TLS 1.0 and 1.1 are broken; browsers stopped using them years ago. Sets the minimum to 1.2.', 'setting', [], 'A visitor on a very old device or program that only speaks TLS 1.0 or 1.1 can no longer connect.'],
         'early_hints' => ['Turn on Early Hints', 'Lets the browser start loading styles and scripts while the site is still working out the page.', 'setting', [], 'Safe; it can be switched off again.'],
@@ -84,7 +86,7 @@ final class CloudflareFixes
             }
             $db = Database::getInstance(); $before = null; $after = null;
             if (self::FIXES[$fix][2] === 'dmarc') {
-                [$before, $after, $target] = self::dmarcApply($cf, $zone, $fix, $st['change']); $ids = null;
+                [$before, $after, $target, $logZone] = self::dmarcApply($cf, $zone, $fix, $st['change']) + [3 => null]; $ids = null; if (is_array($logZone)) { $zone = $logZone; }
             } elseif (self::FIXES[$fix][2] === 'setting') {
                 [$sid, $want] = self::wanted($fix, $siteId); $before = $cf->setting($zone['id'], $sid); $cf->setSetting($zone['id'], $sid, $want); $after = $want; $target = $sid; $ids = null;
             } else {
@@ -178,6 +180,22 @@ final class CloudflareFixes
                 $d = (array)$cf->read('/zones/' . $zone . '/email/auth/dmarc-reports'); $fine = ($d['enabled'] ?? false) === true && empty($d['status']);
                 return ['status' => $fine ? 'done' : 'todo', 'note' => $fine ? ($mine ? 'Done by Sitewright.' : 'Already on at Cloudflare.') : '', 'change' => ['enable' => true, 'status' => $d['status'] ?? null]];
             }
+            if ($fix === 'spf_null') {
+                $mx = (array)$cf->read('/zones/' . $zone . '/dns_records?type=MX&name=' . rawurlencode($name)); $spf = (array)$cf->read('/zones/' . $zone . '/dns_records?type=TXT&name=' . rawurlencode($name)); $has = false; foreach ($spf as $r) { if (is_array($r) && stripos(trim((string)($r['content'] ?? ''), '"'), 'v=spf1') === 0) { $has = true; } }
+                if ($mx) { return ['status' => 'setup', 'note' => 'This domain has an MX record, so it receives mail and may send it; write its SPF by hand.', 'change' => []]; }
+                return $has ? ['status' => 'done', 'note' => 'An SPF record already exists.', 'change' => []] : ['status' => 'todo', 'note' => '', 'change' => ['record' => $name, 'to' => 'v=spf1 -all', 'create' => true]];
+            }
+            if ($fix === 'dmarc_auth') {
+                $rec = $cf->dmarcRecord($zone, $name); $missing = null;
+                foreach ($rec ? self::dmarcRua($rec['content']) : [] as $x) {
+                    $dom = strtolower(substr((string)strrchr(preg_replace('/^mailto:/', '', $x), '@'), 1)); if ($dom === '' || $dom === strtolower($name) || str_ends_with($dom, '.' . strtolower($name)) || str_contains($dom, 'cloudflare')) { continue; }
+                    $oz = $cf->zoneFor($dom); if ($oz === null) { return ['status' => 'setup', 'note' => 'The token cannot see a Cloudflare zone for ' . $dom . ', so the record has to be added where that domain\'s DNS is.', 'change' => []]; }
+                    $auth = strtolower($name) . '._report._dmarc.' . $dom; $have = false;
+                    foreach ((array)$cf->read('/zones/' . $oz['id'] . '/dns_records?type=TXT&name=' . rawurlencode($auth)) as $r) { if (is_array($r) && stripos(trim((string)($r['content'] ?? ''), '"'), 'v=dmarc1') === 0) { $have = true; } }
+                    if (!$have && $missing === null) { $missing = ['zone_id' => $oz['id'], 'zone_name' => $oz['name'], 'name' => $auth, 'to' => 'v=DMARC1']; }
+                }
+                return $missing === null ? ['status' => 'done', 'note' => 'Every report address is authorized.', 'change' => []] : ['status' => 'todo', 'note' => '', 'change' => $missing + ['record' => $missing['name'], 'create' => true]];
+            }
             $extra = self::dmarcExtra();
             if (!$extra) { return ['status' => 'setup', 'note' => 'Add the extra report address in Settings, Integrations (Cloudflare: extra DMARC report address) first.', 'change' => []]; }
             $rec = $cf->dmarcRecord($zone, $name); $new = self::dmarcContent($rec['content'] ?? null, $extra);
@@ -188,9 +206,11 @@ final class CloudflareFixes
         }
     }
 
-    /** @return array{0:mixed,1:mixed,2:string} before, after, target */
+    /** @return array{0:mixed,1:mixed,2:string,3?:array{id:string,name:string}} before, after, target and, when the change was made in another zone, that zone */
     private static function dmarcApply(CloudflareEdit $cf, array $zone, string $fix, array $change): array
     {
+        if ($fix === 'dmarc_auth') { $id = $cf->dnsCreateTxt($change['zone_id'], $change['name'], 'v=DMARC1', 'Sitewright: allow DMARC reports'); return [null, ['id' => $id, 'content' => 'v=DMARC1'], $change['name'], ['id' => $change['zone_id'], 'name' => $change['zone_name']]]; }
+        if ($fix === 'spf_null') { $id = $cf->dnsCreateTxt($zone['id'], $zone['name'], 'v=spf1 -all', 'Sitewright: this domain sends no mail'); return [null, ['id' => $id, 'content' => 'v=spf1 -all'], $zone['name']]; }
         if ($fix === 'dmarc_enable') { $cf->dmarcEnable($zone['id'], true); return [['enabled' => false, 'status' => $change['status'] ?? null], ['enabled' => true], 'dmarc-reports']; }
         $name = '_dmarc.' . $zone['name'];
         if (!empty($change['create'])) { $id = $cf->dnsCreateTxt($zone['id'], $name, (string)$change['to'], 'Sitewright: DMARC record'); return [null, ['id' => $id, 'content' => $change['to']], $name]; }
@@ -200,6 +220,12 @@ final class CloudflareFixes
 
     private static function dmarcUndo(CloudflareEdit $cf, string $zone, string $zoneName, string $fix, mixed $before, mixed $after): void
     {
+        if (in_array($fix, ['dmarc_auth', 'spf_null'], true)) {   // a record Sitewright created: removed only while it still says what Sitewright wrote
+            $id = is_array($after) ? (string)($after['id'] ?? '') : ''; $r = $id !== '' ? $cf->read('/zones/' . $zone . '/dns_records/' . rawurlencode($id)) : null;
+            if (!is_array($r)) { return; }
+            if (trim((string)($r['content'] ?? ''), '"') !== (string)($after['content'] ?? '')) { Response::error('The record was changed since Sitewright added it, so it is left as it is.', 409); }
+            $cf->dnsDelete($zone, $id); return;
+        }
         if ($fix === 'dmarc_enable') { $now = (array)$cf->read('/zones/' . $zone . '/email/auth/dmarc-reports'); if (($now['enabled'] ?? null) !== true) { Response::error('DMARC Management was changed at Cloudflare since Sitewright turned it on, so it is left as it is.', 409); } $cf->dmarcEnable($zone, false); return; }
         $rec = $cf->dmarcRecord($zone, $zoneName); $afterContent = is_array($after) ? (string)($after['content'] ?? '') : '';
         if ($rec === null || trim($rec['content'], '"') !== trim($afterContent, '"')) { Response::error('The DMARC record was changed since Sitewright edited it, so it is left as it is.', 409); }

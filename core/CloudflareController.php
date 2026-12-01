@@ -19,6 +19,12 @@ final class CloudflareController
     /** The saved copy of everything read from Cloudflare for the site (the central Cloudflare page). */
     public function console(array $params): never { $id = $this->site($params); Response::success('Cloudflare', CloudflareSnapshot::get($id) + ['review' => CloudflareReview::review($id)]); }
 
+    /** One row per site: findings by severity and the email records, for the all-sites view. */
+    public function overview(array $params): never { Response::success('Cloudflare', ['sites' => CloudflareReview::overview()]); }
+
+    /** Queues a read of every site's zone (the worker does them a few at a time). */
+    public function refreshAll(array $params): never { $n = CloudflareSnapshot::queueAll(Auth::user()['id'] ?? null); Response::success($n . ' site' . ($n === 1 ? '' : 's') . ' queued to be read; the page fills in over the next few minutes.', ['queued' => $n]); }
+
     public function silence(array $params): never { $id = $this->site($params); $in = Request::json(); CloudflareReview::silence($id, (string)($in['rule'] ?? ''), (string)($in['reason'] ?? ''), Auth::user() ?? []); Response::success('Hidden', []); }
 
     public function unsilence(array $params): never { $id = $this->site($params); $in = Request::json(); CloudflareReview::unsilence($id, (string)($in['rule'] ?? '')); Response::success('Shown again', []); }

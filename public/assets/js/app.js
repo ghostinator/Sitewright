@@ -354,7 +354,7 @@
     }
     // ---- the central Cloudflare page: the saved copy of everything read from the site's zone
     const cfVal = v => v === null || v === undefined ? '-' : (typeof v === 'object' ? JSON.stringify(v) : String(v)).slice(0, 160);
-    const cfTable = (head, rows) => el('table', { class: 'table' }, el('thead', {}, el('tr', {}, ...head.map(h => el('th', { text: h })))), el('tbody', {}, ...rows.map(r => el('tr', {}, ...r.map(c => el('td', { text: cfVal(c) }))))));
+    const cfTable = (head, rows) => el('div', { class: 'table-wrap cf-wrap' }, el('table', { class: 'table' }, el('thead', {}, el('tr', {}, ...head.map(h => el('th', { text: h })))), el('tbody', {}, ...rows.map(r => el('tr', {}, ...r.map(c => el('td', { text: cfVal(c) })))))));
     const cfCard = (title, area, ...body) => el('div', { class: 'card' }, el('h4', { text: title }), area && area.error ? el('div', { class: 'alert alert-warn', text: 'Not read: ' + area.error }) : null, ...body);
     function renderCloudflareConsole(box, site, d) {
         const A = d.areas || {}, dat = k => (A[k] && A[k].data) || null, kids = [];
@@ -375,14 +375,21 @@
         }
         const st = dat('settings') || {}, pick = ['ssl', 'min_tls_version', 'tls_1_3', 'always_use_https', 'automatic_https_rewrites', 'security_level', 'browser_cache_ttl', 'security_header', 'brotli', 'http3', 'early_hints', 'rocket_loader', 'email_obfuscation', 'hotlink_protection', 'waf', 'challenge_ttl', 'development_mode', 'cache_level'];
         kids.push(cfCard('SSL and security', A.security, cfTable(['Setting', 'Value'], pick.filter(k => st[k]).map(k => [k, st[k].value])), (sec.certificates || []).length ? cfTable(['Certificate', 'Hosts', 'Status', 'Valid days'], sec.certificates.map(c => [c.type, (c.hosts || []).join(', '), c.status, c.validity_days])) : null, muted('Health checks: ' + ((sec.healthchecks || []).length) + '. Managed headers and Page Shield are read too.')));
-        const em = dat('email'); if (em) kids.push(cfCard('Email (DMARC)', A.email, em.dmarc ? el('div', {}, el('p', { text: 'DMARC Management is ' + (em.dmarc.enabled ? 'on' : 'off') + (em.dmarc.status ? '. Cloudflare says: ' + em.dmarc.status.replace(/-/g, ' ') : '.') }), (em.dmarc.records || []).length ? cfTable(['Type', 'Name', 'Content'], em.dmarc.records.map(r => [r.type, r.name, r.content])) : null) : muted('DMARC Management was not read.'), em.routing ? muted('Email routing: ' + (em.routing.enabled ? 'on' : 'off')) : null));
+        const em = dat('email'); if (em) kids.push(cfCard('Email (DMARC)', A.email, em.dmarc ? el('div', {}, el('p', { text: 'DMARC Management is ' + (em.dmarc.enabled ? 'on' : 'off') + (em.dmarc.status ? '. Cloudflare says: ' + em.dmarc.status.replace(/-/g, ' ') : '.') }), (em.dmarc.records || []).length ? cfTable(['Type', 'Name', 'Content'], em.dmarc.records.map(r => [r.type, r.name, r.content])) : null, el('p', {}, em.dmarc.enabled ? null : el('button', { class: 'btn btn-sm btn-primary', text: 'Turn on Cloudflare\'s DMARC reports', attrs: { type: 'button' }, data: { action: 'cloudflare-fix', id: site.id, fix: 'dmarc_enable' } }), ' ', el('button', { class: 'btn btn-sm btn-secondary', text: 'Add my extra report address', attrs: { type: 'button' }, data: { action: 'cloudflare-fix', id: site.id, fix: 'dmarc_custom' } }), ' ', el('button', { class: 'btn btn-sm btn-secondary', text: 'Authorize report addresses on their own domain', attrs: { type: 'button' }, data: { action: 'cloudflare-fix', id: site.id, fix: 'dmarc_auth' } }))) : muted('DMARC Management was not read.'), em.routing ? muted('Email routing: ' + (em.routing.enabled ? 'on' : 'off')) : null));
         kids.push(el('details', { class: 'card' }, el('summary', { text: 'All ' + Object.keys(st).length + ' zone settings' }), cfTable(['Setting', 'Value', 'Changed'], Object.entries(st).map(([k, v]) => [k, v.value, v.modified_on]))));
         setContent(box, ...kids);
     }
+    function renderCloudflareOverview(box, rows) {
+        const yn = v => v ? 'yes' : 'NO';
+        setContent(box, el('div', { class: 'card' }, el('p', {}, el('strong', { text: 'All sites' }), ' ', smallButton('Refresh all sites', 'cloudflare-refresh-all', 0, 'btn-primary'), ' ', muted('Choose a site in the header for its full page. Zones that are read are shown with what the review found and the email records that exist.')),
+            cfTable(['Site', 'Zone', 'Read (UTC)', 'High', 'Medium', 'Low', 'MX', 'SPF', 'DMARC', 'Reports go to', 'Cloudflare DMARC'], rows.map(r => r.zone ? [r.name, r.zone, r.fetched_at, r.counts.high, r.counts.medium, r.counts.low, yn(r.mx), yn(r.spf), yn(r.dmarc), (r.rua || []).join(', ') || '-', r.cf_dmarc === null ? '-' : (r.cf_dmarc ? 'on' : 'off')] : [r.name, r.note || 'Not read yet', r.fetched_at || '', '', '', '', '', '', '', '', ''])),
+            el('p', {}, ...rows.filter(r => r.zone).map(r => el('button', { class: 'btn btn-sm btn-secondary', text: 'Open ' + r.name, attrs: { type: 'button' }, data: { action: 'cloudflare-open-site', id: r.site_id } }), ' '))));
+    }
     const loadCloudflareConsole = async () => {
         const box = document.getElementById('cloudflare-console'); if (!box) return;
-        if (!siteId || !isAdmin()) { setContent(box, muted(isAdmin() ? 'Choose a site in the header.' : 'Only administrators can see this page.')); return; }
+        if (!isAdmin()) { setContent(box, muted('Only administrators can see this page.')); return; }
         setContent(box, muted('Loading…'));
+        if (!siteId) { try { renderCloudflareOverview(box, (await apiRequest('GET', '/cloudflare/overview')).sites || []); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); } return; }
         const site = siteList.find(x => x.id === Number(siteId)); if (!site) return;   // loadSiteOptions calls this again when the list arrives
         try { renderCloudflareConsole(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/cloudflare/console')); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
     };
@@ -2536,6 +2543,8 @@
         },
         'cloudflare-hide': async t => { const why = prompt('Why hide this finding for this site? (shown next to it, so you remember)', ''); if (why === null) return; try { await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/cloudflare/silence', { rule: t.dataset.rule, reason: why }); } catch (e) { showToast(e.message); } loadCloudflareConsole(); loadRedirectCf(); },
         'cloudflare-unhide': async t => { try { await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/cloudflare/unsilence', { rule: t.dataset.rule }); } catch (e) { showToast(e.message); } loadCloudflareConsole(); loadRedirectCf(); },
+        'cloudflare-refresh-all': async t => { try { const r = await apiRequest('POST', '/cloudflare/refresh-all', {}); showToast(r.message); } catch (e) { showToast(e.message); } },
+        'cloudflare-open-site': t => setSite(Number(t.dataset.id), true),
         'cloudflare-refresh': async t => { t.disabled = true; t.textContent = 'Reading Cloudflare…'; try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/cloudflare/refresh', {}); showToast(r.message || 'Refreshed'); } catch (e) { showToast(e.message); } loadCloudflareConsole(); loadRedirectCf(); },
         'robots-sm': t => { const b = document.getElementById('rb-sitemaps'), u = t.dataset.url; const ls = b.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean).filter(x => x !== u); if (t.dataset.op === 'add') ls.push(u); b.value = ls.join('\n'); showToast('Press "Save the choices" to keep it'); },
         'robots-copy': async () => { const t = document.getElementById('rb-result'); try { await navigator.clipboard.writeText(t.value); showToast('Copied'); } catch (e) { t.select(); showToast('Select and copy it (this browser did not allow copying)', 'error'); } },

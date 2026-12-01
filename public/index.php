@@ -336,7 +336,7 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
 
                 <div class="view" id="view-cloudflare"><div class="card">
                     <h3>Cloudflare</h3>
-                    <p class="text-muted">Everything Sitewright can read from the chosen site's Cloudflare zone, in one place: DNS, rules and cache, SSL and security, email, and the AI crawler controls. It shows a saved copy that refreshes by itself (Settings, Integrations); press <em>Refresh now</em> to read it again. Choose a site in the header.</p>
+                    <p class="text-muted">Everything Sitewright can read from the chosen site's Cloudflare zone, in one place: DNS, rules and cache, SSL and security, email, and the AI crawler controls. It shows a saved copy that refreshes by itself (Settings, Integrations); press <em>Refresh now</em> to read it again. Choose a site in the header, or leave it on All sites for a one-page overview.</p>
                 </div>
                 <div id="cloudflare-console" class="list-area"></div></div>
                 <div class="view" id="view-robots"><div class="card">

@@ -158,6 +158,14 @@ final class CloudflareSnapshot
         return $n;
     }
 
+    /** Queues a read for every site (the "Refresh all sites" button). @return int how many were queued */
+    public static function queueAll(?int $userId): int
+    {
+        $db = Database::getInstance(); $n = 0;
+        foreach ($db->fetchAll('SELECT id FROM `' . $db->t('sites') . '` ORDER BY id') as $row) { if (self::openJob((int)$row['id']) === null) { Jobs::enqueue('cloudflare_snapshot', ['site_id' => (int)$row['id']], $userId, 0, 1); $n++; } }
+        return $n;
+    }
+
     private static function openJob(int $siteId): ?int
     {
         $db = Database::getInstance();
