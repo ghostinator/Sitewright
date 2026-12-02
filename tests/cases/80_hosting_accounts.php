@@ -18,7 +18,7 @@ test('save refuses a bad host, a bad token and a bad port; a token is needed on 
 test('the token is stored encrypted, never listed, and an edit with no token keeps it', function () use ($db, $reset, $ed, $good, $TOK) {
     $reset(); $id = HostingAccounts::save($good, null, $ed)['id'];
     $raw = $db->fetchOne('SELECT secret_enc FROM sw_hosting_accounts')['secret_enc']; ok($raw !== '' && !str_contains($raw, $TOK)); eq(HostingAccounts::token($id), $TOK);
-    $json = json_encode(HostingAccounts::list()); ok(!str_contains($json, $TOK) && !str_contains($json, $raw) && !str_contains($json, 'secret')); ok(str_contains($json, 'has_token'));
+    $json = json_encode(HostingAccounts::list()); ok(!str_contains($json, $TOK) && !str_contains($json, $raw) && !str_contains($json, 'secret')); ok(str_contains($json, 'has_token')); eq(HostingAccounts::list()[0]['token_hint'], '24 characters, ends …1234');
     HostingAccounts::save(['name' => 'Renamed', 'token' => ''] + $good, $id, $ed); eq(HostingAccounts::token($id), $TOK); eq(HostingAccounts::list()[0]['name'], 'Renamed');
     HostingAccounts::save(['token' => 'NEWtoken1234567890XYZ'] + $good, $id, $ed); eq(HostingAccounts::token($id), 'NEWtoken1234567890XYZ');
     ok(!str_contains((string)json_encode($db->fetchAll('SELECT detail FROM sw_audit_log')), $TOK), 'no secret in the audit log');

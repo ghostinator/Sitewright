@@ -399,7 +399,7 @@
     const hostLabel = (text, input) => el('label', { class: 'cfd-wide' }, el('span', { text }), input);
     function renderHostForm(box, a, kind) {
         kind = a ? a.kind : (kind || 'cpanel'); const mcp = kind === 'mcp';
-        const f = (id, v, type, ph) => el('input', { attrs: { id, type: type || 'text', value: v || '', placeholder: ph || '', autocomplete: 'off', maxlength: '250' } });
+        const f = (id, v, type, ph) => el('input', { attrs: { id, type: type || 'text', value: v || '', placeholder: ph || '', autocomplete: type === 'password' ? 'new-password' : 'off', maxlength: '250' } });
         setContent(box, el('div', { class: 'cfd-box' }, el('h4', { text: a ? 'Edit ' + a.name : (mcp ? 'Add a Spaceship (MCP) account' : 'Add a cPanel account') }),
             a ? null : el('p', {}, smallButton('cPanel API token', 'hosting-add', 'cpanel', mcp ? 'btn-secondary' : 'btn-primary'), ' ', smallButton('Spaceship access token (MCP)', 'hosting-add', 'mcp', mcp ? 'btn-primary' : 'btn-secondary')),
             el('div', { class: 'cfd-form', attrs: { 'data-kind': kind } }, hostLabel('Name', f('hst-name', a && a.name, 'text', 'e.g. Main hosting')),
@@ -416,6 +416,7 @@
             const free = sites.filter(s => !accounts.some(x => (x.sites || []).some(y => y.id === s.id)));
             const tie = el('select', { attrs: { id: 'hst-tie-' + a.id } }, el('option', { text: 'Tie a site to this account…', attrs: { value: '' } }), ...free.map(s => el('option', { text: s.name, attrs: { value: String(s.id) } })));
             return el('div', { class: 'card' }, el('h4', { text: a.name }), el('p', { class: 'text-muted', text: a.kind === 'mcp' ? 'Spaceship MCP at ' + a.host : a.username + ' at ' + a.host + ':' + a.port }),
+                el('p', { class: 'text-muted', text: 'Stored token: ' + (a.token_hint || 'none') }),
                 a.last_test_at ? el('p', {}, el('span', { class: 'badge ' + (Number(a.last_test_ok) === 1 ? 'badge-ok' : 'badge-bad'), text: Number(a.last_test_ok) === 1 ? 'Connected' : 'Not working' }), ' ', muted(a.last_test_note + ' (' + a.last_test_at + ' UTC)')) : muted('Not tested yet.'),
                 el('p', {}, smallButton('Test connection', 'hosting-test', a.id, 'btn-primary'), ' ', smallButton('Edit', 'hosting-edit', a.id), ' ', smallButton('Delete', 'hosting-delete', a.id)),
                 (a.tools || []).length ? el('details', {}, el('summary', { text: 'What this host offers (' + a.tools.length + ' tools)' }), ...a.tools.map(t => el('p', {}, el('strong', { text: t.name }), ' ', muted(t.description)))) : null,

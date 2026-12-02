@@ -20,7 +20,7 @@ final class HostingAccounts
     {
         $db = Database::getInstance(); $out = [];
         foreach ($db->fetchAll('SELECT id, name, kind, host, port, username, endpoint, tools_json, last_test_at, last_test_ok, last_test_note, created_at FROM `' . $db->t('hosting_accounts') . '` ORDER BY name, id') as $a) {
-            $a['id'] = (int)$a['id']; $a['port'] = (int)$a['port']; $a['has_token'] = true; $a['tools'] = json_decode((string)($a['tools_json'] ?? ''), true) ?: []; unset($a['tools_json']);
+            $a['id'] = (int)$a['id']; $a['port'] = (int)$a['port']; $a['has_token'] = true; $a['token_hint'] = self::hint((int)$a['id']); $a['tools'] = json_decode((string)($a['tools_json'] ?? ''), true) ?: []; unset($a['tools_json']);
             $a['sites'] = array_map(static fn (array $s): array => ['id' => (int)$s['id'], 'name' => (string)$s['name']], $db->fetchAll('SELECT id, name FROM `' . $db->t('sites') . '` WHERE hosting_account_id = :a ORDER BY name', ['a' => $a['id']]));
             $out[] = $a;
         }
@@ -91,6 +91,13 @@ final class HostingAccounts
         $db = Database::getInstance();
         $r = $db->fetchOne('SELECT a.id, a.name, a.kind, a.host, a.port, a.username, a.endpoint FROM `' . $db->t('hosting_accounts') . '` a JOIN `' . $db->t('sites') . '` s ON s.hosting_account_id = a.id WHERE s.id = :i', ['i' => $siteId]);
         return $r ? ['id' => (int)$r['id'], 'port' => (int)$r['port']] + $r : null;
+    }
+
+    /** What an administrator may see to check the right token was stored: its length and last four characters. */
+    private static function hint(int $id): string
+    {
+        try { $t = self::token($id); } catch (\Throwable) { return 'unreadable (the app key changed?)'; }
+        return strlen($t) . ' characters, ends …' . substr($t, -4);
     }
 
     /** The decrypted token. Only for building a request; never return it. */
