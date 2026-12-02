@@ -11,6 +11,10 @@ namespace Sitewright\Core;
 final class SpaceshipAccess
 {
     public const GATEWAY = 'https://www.spaceship.com/gateway/api/v1/controlpanelaccess-ui/requestAutologinLink';
+    public const RETRIEVE = 'https://www.spaceship.com/gateway/api/v1/controlpanelaccess-ui/retreiveAutologinLink';   // (sic) the page's own spelling
+    private const POLLS = 5;
+    /** Test seam: fn(int $milliseconds). */
+    public static $sleeper = null;
     private const HOP_LIMIT = 6;
 
     private static function allowedHost(string $h): bool { $h = strtolower($h); return $h === 'spaceship.host' || str_ends_with($h, '.spaceship.host') || $h === 'spaceship.com' || str_ends_with($h, '.spaceship.com'); }
@@ -33,6 +37,15 @@ final class SpaceshipAccess
 
     /** host and path of an address, without its query string (a one-time secret may be in it) */
     private static function bare(string $u): string { $p = parse_url($u); return mb_substr(strtolower((string)($p['host'] ?? '?')) . (string)($p['path'] ?? ''), 0, 80); }
+
+    /** The value of a key anywhere in a decoded answer. */
+    private static function findKey(mixed $n, string $key): ?string
+    {
+        if (!is_array($n)) { return null; }
+        if (isset($n[$key]) && is_string($n[$key]) && $n[$key] !== '') { return $n[$key]; }
+        foreach ($n as $v) { $f = self::findKey($v, $key); if ($f !== null) { return $f; } }
+        return null;
+    }
 
     /** What the answer looked like, with no values: its keys and nesting, for a message when the link cannot be found. */
     private static function shape(mixed $n, int $depth = 0): string
@@ -67,8 +80,18 @@ final class SpaceshipAccess
         if (!is_array($j)) { throw new CpanelException('Spaceship answered HTTP ' . (int)$res['status'] . ' with something that is not JSON.'); }
         if (is_string($j['code'] ?? null) && str_contains($j['code'], 'Invalid')) { throw new CpanelException('Spaceship says the access token is invalid, expired or revoked. Make a new one in the hosting manager (cPanel access).'); }
         if (is_string($j['code'] ?? null) && str_starts_with($j['code'], 'business.')) { throw new CpanelException('Spaceship refused it: ' . mb_substr((string)($j['detail'] ?? $j['code']), 0, 140)); }
-        $link = self::findLink($j);
-        if ($link === null) { throw new CpanelException('Spaceship\'s answer had no sign-in link. It looked like ' . mb_substr(self::shape($j), 0, 160) . '.'); }
+        $rid = self::findKey($j, 'requestId');
+        if ($rid === null) { throw new CpanelException('Spaceship\'s answer had no request id. It looked like ' . mb_substr(self::shape($j), 0, 160) . '.'); }
+        $link = null; $last = $j;   // the link is not in that answer: the page asks for it with the request id every 3 seconds, for up to 12
+        for ($i = 0; $i < self::POLLS && $link === null; $i++) {
+            if ($i > 0) { $ms = 2500; if (self::$sleeper !== null) { (self::$sleeper)($ms); } else { usleep($ms * 1000); } }
+            try { $res = $http->request('POST', self::RETRIEVE, ['headers' => $hdr, 'body' => (string)json_encode(['requestId' => $rid]), 'follow' => false, 'max_bytes' => 1048576, 'timeout' => 25]); }
+            catch (\Throwable $e) { throw new CpanelException('Could not reach Spaceship: ' . str_replace($token, '***', mb_substr($e->getMessage(), 0, 120))); }
+            $last = json_decode((string)$res['body'], true); if (!is_array($last)) { throw new CpanelException('Spaceship answered HTTP ' . (int)$res['status'] . ' with something that is not JSON.'); }
+            if (is_string($last['code'] ?? null) && str_starts_with($last['code'], 'business.')) { throw new CpanelException('Spaceship refused it: ' . mb_substr((string)($last['detail'] ?? $last['code']), 0, 140)); }
+            $link = self::findLink($last);
+        }
+        if ($link === null) { throw new CpanelException('Spaceship gave no sign-in link after ' . self::POLLS . ' tries. Its last answer looked like ' . mb_substr(self::shape($last), 0, 160) . '.'); }
 
         $url = $link; $jar = []; $trail = [];
         for ($hop = 0; $hop < self::HOP_LIMIT; $hop++) {
