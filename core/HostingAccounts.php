@@ -39,7 +39,7 @@ final class HostingAccounts
         if ($id !== null) { $k = $db->fetchOne("SELECT kind FROM `$t` WHERE id = :i", ['i' => $id]); if ($k) { $kind = (string)$k['kind']; } }
         if (!in_array($kind, ['cpanel', 'mcp', 'spaceship'], true)) { self::fail('Unknown kind of hosting account.'); }
         if ($kind === 'spaceship') {
-            $host = 'www.spaceship.com'; $port = 443; $tokenOk = static fn (string $x): bool => preg_match('/^[\x21-\x7E]{16,2000}$/D', $x) === 1; $isIp = false;   // an access token is a long signed string
+            $host = 'www.spaceship.com'; $port = 443; $tokenOk = static fn (string $x): bool => preg_match('/^[\x21-\x7E]{16,4000}$/D', $x) === 1; $isIp = false;   // an access token is a long signed string
             $username = $token !== '' ? substr(sha1($token), 0, 16) : (string)($db->fetchOne("SELECT username FROM `$t` WHERE id = :i", ['i' => $id ?? 0])['username'] ?? '');
         } elseif ($kind === 'mcp') {
             $endpoint = trim((string)($in['endpoint'] ?? '')); $u = parse_url($endpoint);
@@ -49,7 +49,7 @@ final class HostingAccounts
             if (!in_array($pp, [443, 8443], true)) { self::fail('The port must be 443 or 8443.'); }
             $host = $h; $port = $pp; $username = substr(sha1($endpoint), 0, 16); $in['token'] = trim((string)($in['token'] ?? ''));
             $token = (string)$in['token'];
-            $tokenOk = static fn (string $x): bool => preg_match('/^[\x21-\x7E]{16,600}$/D', $x) === 1;
+            $tokenOk = static fn (string $x): bool => preg_match('/^[\x21-\x7E]{16,4000}$/D', $x) === 1;
             $isIp = false;
         } else { $tokenOk = static fn (string $x): bool => preg_match(self::TOKEN, $x) === 1; }
         $isIp = $kind === 'mcp' ? true : filter_var($host, FILTER_VALIDATE_IP) !== false;

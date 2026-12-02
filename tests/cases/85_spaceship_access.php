@@ -40,3 +40,6 @@ test('a hosting-server link is preferred over another Spaceship address, and a c
     fakeWeb($pages([$G => [200, [], json_encode(['link' => $H . '/login/?session=secret-xyz'])], $H . '/login/?session=secret-xyz' => [200, [], 'no session here']])); $m = $msg(fn () => SpaceshipAccess::session($a));
     ok(str_contains($m, 'did not reach a cPanel session') && str_contains($m, 'server1.shared.spaceship.host/login/ 200') && !str_contains($m, 'secret-xyz'), $m);
 });
+test('a long signed token (about 800 characters) is stored whole', function () use ($setup, $ed) {
+    $id = $setup(); $long = 'eyJ' . str_repeat('A1b2', 200) . '.sig'; $x = HostingAccounts::save(['kind' => 'spaceship', 'name' => 'Long', 'token' => $long], null, $ed)['id']; eq(HostingAccounts::token($x), $long); eq(strlen(HostingAccounts::token($x)), 807);
+});

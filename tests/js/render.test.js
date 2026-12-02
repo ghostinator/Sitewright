@@ -1448,3 +1448,8 @@ test('Hosting page: a Spaceship (MCP) account lists the tools the host offers, h
   assert.equal(box.querySelectorAll('[data-action="hosting-where"]').length, 0); assert.match(box.textContent, /file_read/); assert.equal(box.querySelectorAll('b').length, 0, 'tool text stays inert');
   assert.equal(box.querySelectorAll('[data-action="hosting-add"]').length, 2);
 });
+
+test('Hosting form: the token field accepts a long signed token (about 800 characters) without cutting it', () => {
+  const { dom, SW, box } = load(); SW.renderHostForm(box, null, 'spaceship');
+  const t = dom.window.document.getElementById('hst-token'); assert.ok(t && Number(t.getAttribute('maxlength')) >= 2000, 'maxlength ' + (t && t.getAttribute('maxlength')));
+});
