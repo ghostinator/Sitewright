@@ -6,7 +6,7 @@ namespace Sitewright\Core;
 /**
  * Files on a site's host, through the hosting account the site is tied to (cPanel or Spaceship): read a file, write one, and take a write back.
  * Every write keeps what it replaced in hosting_changes; an undo is refused when the file changed since Sitewright wrote it.
- * Calls (all documented, cPanel UAPI Fileman): get_file_content (dir, file), save_file_content (dir, file, content, from_charset, to_charset), trash_file (path).
+ * Calls (all documented, cPanel UAPI Fileman): get_file_content (dir, file), save_file_content (dir, file, content, from_charset, to_charset), and, to take a new file away again, API 2 Fileman::fileop with op=trash.
  */
 final class HostingFiles
 {
@@ -36,12 +36,20 @@ final class HostingFiles
         catch (CpanelException $e) { throw new JobFailedException($e->getMessage(), 502); }
     }
 
-    /** Moves one file to the host's trash (reversible; never the permanent delete, which also removes folders). */
+    /**
+     * Moves one file to the host's trash (reversible; never a permanent delete). Newer cPanel has UAPI Fileman::trash_file; an older one only API 2 Fileman::fileop with op=trash, so that is what is used
+     * (then checked: the file must be gone).
+     */
     public static function trash(CpanelClient $c, string $dir, string $file): void
     {
         if (preg_match('#^/[A-Za-z0-9._/-]+$#', $dir) !== 1 || preg_match('/^[A-Za-z0-9._-]+$/', $file) !== 1) { throw new JobFailedException('That path is not safe to remove.', 400); }
-        try { $c->call('Fileman', 'trash_file', ['path' => rtrim($dir, '/') . '/' . $file]); }
-        catch (CpanelException $e) { throw new JobFailedException($e->getMessage(), 502); }
+        $path = rtrim($dir, '/') . '/' . $file;
+        try {
+            $r = $c->api2('Fileman', 'fileop', ['op' => 'trash', 'sourcefiles' => $path, 'doubledecode' => 0]);
+            $d = is_array($r['data'][0] ?? null) ? $r['data'][0] : [];
+            if ((int)($d['result'] ?? 0) !== 1) { throw new JobFailedException('The host would not move the file to the trash: ' . mb_substr((string)($d['reason'] ?? 'no reason given'), 0, 120), 502); }
+        } catch (CpanelException $e) { throw new JobFailedException($e->getMessage(), 502); }
+        if (self::read($c, $dir, $file)['exists']) { throw new JobFailedException('The host said it moved the file to the trash, but the file is still there.', 502); }
     }
 
     private static function norm(?string $t): string { return str_replace("\r\n", "\n", (string)$t); }

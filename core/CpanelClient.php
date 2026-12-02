@@ -33,8 +33,18 @@ final class CpanelClient
     {
         if (preg_match('/^[A-Za-z0-9_]{1,40}$/D', $module . $function) !== 1) { throw new CpanelException('Not a valid cPanel function name.'); }
         $url = $this->prefix . '/execute/' . $module . '/' . $function . ($params && $method === 'GET' ? '?' . http_build_query($params) : '');
+        $j = $this->fetch($method, $url, $method === 'POST' ? http_build_query($params) : null);
+        if (!isset($j['result']) && !isset($j['status'])) { throw new CpanelException('That did not look like a cPanel answer (a login page or the wrong host?).'); }
+        $r = is_array($j['result'] ?? null) ? $j['result'] : $j;
+        if ((int)($r['status'] ?? 0) !== 1) { $why = is_array($r['errors'] ?? null) && $r['errors'] ? (string)reset($r['errors']) : 'no reason given'; throw new CpanelException('cPanel refused it: ' . self::mask($this->secret, mb_substr($why, 0, 160))); }
+        return $r;
+    }
+
+    /** One HTTPS request to the host; the decoded JSON answer, or a sentence about what went wrong (never the token). @return array<string,mixed> */
+    private function fetch(string $method, string $url, ?string $body): array
+    {
         try {
-            $res = SafeHttpClient::default()->withPorts([$this->port])->request($method, $url, ['headers' => array_merge($this->auth, ['Accept: application/json', 'User-Agent: Sitewright/1 (hosting access)'], $method === 'POST' ? ['Content-Type: application/x-www-form-urlencoded'] : []), 'body' => $method === 'POST' ? http_build_query($params) : null, 'follow' => false, 'max_bytes' => 4194304, 'timeout' => 25]);
+            $res = SafeHttpClient::default()->withPorts([$this->port])->request($method, $url, ['headers' => array_merge($this->auth, ['Accept: application/json', 'User-Agent: Sitewright/1 (hosting access)'], $method === 'POST' ? ['Content-Type: application/x-www-form-urlencoded'] : []), 'body' => $body, 'follow' => false, 'max_bytes' => 4194304, 'timeout' => 25]);
         } catch (\Throwable $e) {
             throw new CpanelException('Could not reach the host: ' . self::mask($this->secret, mb_substr($e->getMessage(), 0, 140)));
         }
@@ -42,9 +52,22 @@ final class CpanelClient
         if ($s === 401 || $s === 403) { throw new CpanelException('cPanel did not accept the token. Check the user name, that the token is current and not limited to other functions, and that this server may use the API.'); }
         if ($s >= 300 && $s < 400) { $to = strtolower((string)parse_url((string)($res['headers']['location'] ?? $res['headers']['Location'] ?? ''), PHP_URL_HOST)); throw new CpanelException('The host sent the request on to ' . ($to !== '' ? mb_substr($to, 0, 80) : 'another address') . ', so this is probably a company website and not the cPanel server. Use the host name you see in your browser when you open cPanel.'); }
         $j = json_decode((string)$res['body'], true);
-        if ($s >= 300 || !is_array($j) || !isset($j['result']) && !isset($j['status'])) { throw new CpanelException($s >= 300 ? 'The host answered HTTP ' . $s . '.' : 'That did not look like a cPanel answer (a login page or the wrong host?).'); }
-        $r = is_array($j['result'] ?? null) ? $j['result'] : $j;
-        if ((int)($r['status'] ?? 0) !== 1) { $why = is_array($r['errors'] ?? null) && $r['errors'] ? (string)reset($r['errors']) : 'no reason given'; throw new CpanelException('cPanel refused it: ' . self::mask($this->secret, mb_substr($why, 0, 160))); }
+        if ($s >= 300 || !is_array($j)) { throw new CpanelException($s >= 300 ? 'The host answered HTTP ' . $s . '.' : 'That did not look like a cPanel answer (a login page or the wrong host?).'); }
+        return $j;
+    }
+
+    /**
+     * A call to cPanel's older API 2 (for what the newer UAPI of an older cPanel lacks, such as moving a file to the trash). Only through a session (/cpsessNNN/json-api/cpanel).
+     * @param array<string,scalar> $params @return array<string,mixed> the "cpanelresult"
+     */
+    public function api2(string $module, string $function, array $params = []): array
+    {
+        if (preg_match('/^[A-Za-z0-9_]{1,40}$/D', $module . $function) !== 1) { throw new CpanelException('Not a valid cPanel function name.'); }
+        $q = http_build_query(['cpanel_jsonapi_apiversion' => 2, 'cpanel_jsonapi_module' => $module, 'cpanel_jsonapi_func' => $function] + $params);
+        $j = $this->fetch('GET', $this->prefix . '/json-api/cpanel?' . $q, null); $r = $j['cpanelresult'] ?? null;
+        if (!is_array($r)) { throw new CpanelException('That did not look like a cPanel answer (a login page or the wrong host?).'); }
+        if (isset($r['error']) && is_string($r['error'])) { throw new CpanelException('cPanel refused it: ' . self::mask($this->secret, mb_substr($r['error'], 0, 160))); }
         return $r;
     }
+
 }
