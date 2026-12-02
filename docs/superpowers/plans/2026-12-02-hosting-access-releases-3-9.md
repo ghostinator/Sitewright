@@ -109,7 +109,7 @@ One release because each is one small reader and one table row.
 - [ ] **Step 4: UI** three collapsed blocks under "From your host".
 - [ ] **Step 5: Suites, deploy, commit.** Test `tests/92_hosting_facts_misc.php`.
 
-## Release 9: Install Sitewright's certificates on cPanel hosts (later, write)
+## Release 9: Install Sitewright's certificates on cPanel hosts (BUILT early as release 4c: HostingCerts, migration 058)
 
 Depends on release 4. Uses `SSL::install_ssl` with the existing `Certificates` output; follows the full preview/confirm/undo flow (undo = reinstall previous cert is not possible; so the preview states "no undo, the old certificate is kept in the log"). Detailed plan written after release 4 shows the real field names.
 

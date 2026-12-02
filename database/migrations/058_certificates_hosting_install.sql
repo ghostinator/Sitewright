@@ -1,0 +1,2 @@
+-- 058: a certificate that Sitewright keeps installed on the site's cPanel host: whether to push it after every issue or renewal, what the host last took, and the last problem.
+ALTER TABLE `{{prefix}}certificates` ADD COLUMN `hosting_install` TINYINT NOT NULL DEFAULT 0, ADD COLUMN `host_fp` CHAR(64) CHARACTER SET ascii NULL DEFAULT NULL, ADD COLUMN `host_installed_at` DATETIME NULL DEFAULT NULL, ADD COLUMN `host_error` VARCHAR(300) NULL DEFAULT NULL, ADD COLUMN `host_attempt_at` DATETIME NULL DEFAULT NULL;

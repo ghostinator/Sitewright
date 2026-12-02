@@ -1440,6 +1440,16 @@ test('Hosting page: Site files card lists tied sites and opens llms.txt / securi
   SW.renderHosting(box, [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [] }], []); assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 0); assert.equal(box.querySelectorAll('[data-action="hfx-read"]').length, 0);
 });
 
+test('Hosting page: certificate box offers a new certificate for a bad one, and shows the one Sitewright keeps', () => {
+  const { dom, SW, box } = load(); const ssl = { serves: 'yes', verdict: { level: 'warn', text: 'x' } };
+  SW.renderHostCert(box, { names: ['a.example', 'www.a.example'], certificate: null, providers: [{ id: 3, name: 'CF', type: 'cloudflare' }] }, ssl);
+  assert.equal(box.querySelectorAll('[data-action="hfc-import"]').length, 1); assert.deepEqual([...box.querySelector('select').options].map(o => o.text), ['CF (cloudflare)']);
+  SW.renderHostCert(box, { names: ['a.example'], certificate: null, providers: [] }, ssl); assert.equal(box.querySelectorAll('[data-action="hfc-import"]').length, 0); assert.match(box.textContent, /No DNS account/);
+  SW.renderHostCert(box, { names: [], certificate: null, providers: [{ id: 3, name: 'CF', type: 'x' }] }, { serves: 'no', verdict: { level: 'info' } }); assert.equal(box.textContent, '', 'not served here: nothing offered');
+  SW.renderHostCert(box, { names: [], certificate: { name: 'a.example', state: 'issued', not_after: '2027-03-01 00:00:00', auto: true, on_host: false, host_error: '<img src=x onerror=alert(1)>' }, providers: [] }, ssl);
+  assert.equal(box.querySelectorAll('[data-action="hfc-push"]').length, 1); assert.equal(box.querySelectorAll('img').length, 0, 'error text stays inert');
+});
+
 test('Hosting page: accounts show their tied sites, an untied-sites selector, never a token, and hostile text stays inert', () => {
   const { dom, SW, box } = load(); const bad = '<img src=x onerror=alert(1)>';
   const accounts = [{ id: 1, name: bad, host: 'server.example', port: 2083, username: 'bob', has_token: true, last_test_at: '2026-12-02 10:00:00', last_test_ok: 1, last_test_note: bad, sites: [{ id: 7, name: 'Shop' }] }, { id: 2, name: 'Second', host: 'b.example', port: 2083, username: 'amy', has_token: true, last_test_at: null, last_test_ok: null, last_test_note: '', sites: [] }];

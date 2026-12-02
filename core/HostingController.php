@@ -47,4 +47,14 @@ final class HostingController
     public function facts(array $params): never { Response::success('Host information', ['facts' => HostingFacts::saved(Validator::id($params['id'] ?? null))]); }
 
     public function factRead(array $params): never { Response::success('Read from the host', HostingFacts::read(Validator::id($params['id'] ?? null), (string)($params['kind'] ?? ''))); }
+
+    public function certStatus(array $params): never { Response::success('Certificate', HostingCerts::status(Validator::id($params['id'] ?? null))); }
+
+    public function certImport(array $params): never { $in = Request::json(); $r = HostingCerts::import(Validator::id($params['id'] ?? null), Validator::id($in['dns_provider_id'] ?? null), $this->user()); Response::success($r['message'], $r); }
+
+    public function certPush(array $params): never
+    {
+        $st = HostingCerts::status(Validator::id($params['id'] ?? null)); $c = $st['certificate'] ?? Response::error('This site has no certificate in Sitewright yet.', 409);
+        Response::success('Installed', ['message' => HostingCerts::install((int)$c['id'], $this->user())]);
+    }
 }

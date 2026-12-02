@@ -427,6 +427,8 @@
         });
         setContent(box, el('div', { attrs: { id: 'hst-form' } }), el('p', {}, smallButton('Add a cPanel account', 'hosting-add', 'cpanel', 'btn-primary'), ' ', smallButton('Add a Spaceship account (access token)', 'hosting-add', 'spaceship')), accounts.length ? el('div', { class: 'hst-grid' }, ...cards) : muted('No hosting accounts yet. Several sites can share one account: add it once, then tie each site to it.'), hostFilesCard(accounts), hostFactsCard(accounts));
     }
+    const hfxCtx = { box: null, ssl: null };
+    const hfxCert = async () => { const sel = document.getElementById('hfx-site'); if (!hfxCtx.box || !sel) return; if (!hfxCtx.ssl) { setContent(hfxCtx.box); return; } try { renderHostCert(hfxCtx.box, await apiRequest('GET', '/sites/' + encodeURIComponent(sel.value) + '/hosting/certificate'), hfxCtx.ssl); } catch (e) { setContent(hfxCtx.box, muted(e.message)); } };
     const hfxLine = (kind, f) => {
         if (!f) return muted('Nothing read yet.'); const d = f.data || {}, when = ' (read ' + f.read_at + ' UTC)';
         if (kind === 'ssl') {
@@ -437,13 +439,29 @@
         }
         return muted('');
     };
+    function renderHostCert(box, st, ssl) {
+        const c = st.certificate, v = (ssl && ssl.verdict) || {}, kids = [];
+        if (c) {
+            kids.push(el('h4', { text: 'Certificate kept by Sitewright' }), muted('"' + c.name + '": ' + ({ new: 'waiting to be issued', issuing: 'being issued', issued: 'issued, valid until ' + String(c.not_after || '').slice(0, 10), failed: 'could not be issued yet (see the Certificates page)' }[c.state] || c.state) + (c.auto ? '. Renewed and installed on the host automatically.' : '.')),
+                muted(c.on_host ? 'The host has the newest version (installed ' + c.host_installed_at + ' UTC).' : 'The host does not have the newest version yet.'), c.host_error ? el('div', { class: 'alert alert-error', text: c.host_error }) : null,
+                c.state === 'issued' && !c.on_host ? el('p', {}, smallButton('Install on the host now', 'hfc-push', '', 'btn-primary')) : null);
+        } else if ((v.level === 'warn' || v.level === 'bad') && ssl.serves !== 'no') {
+            kids.push(el('h4', { text: 'Fix it with a new certificate' }));
+            if ((st.providers || []).length) {
+                const sel = el('select', { attrs: { id: 'hfc-prov' } }, ...st.providers.map(p => el('option', { text: p.name + ' (' + p.type + ')', attrs: { value: String(p.id) } })));
+                kids.push(muted('Sitewright gets a Let\'s Encrypt certificate for ' + (st.names || []).join(' and ') + ' (proved through DNS), installs it on the host, and renews and installs it again before it ends.'), el('p', {}, sel, ' ', smallButton('Set up certificate and keep it renewed', 'hfc-import', '', 'btn-primary')));
+            } else { kids.push(muted('No DNS account Sitewright knows can prove ' + (st.names || []).join(' and ') + '. Add one on the Certificates page (for example the Cloudflare account that holds the DNS).')); }
+        }
+        setContent(box, ...kids);
+    }
     function hostFactsCard(accounts) {
         const tied = accounts.filter(a => a.kind !== 'mcp').flatMap(a => a.sites || []); if (!tied.length) return null;
         const sel = el('select', { attrs: { id: 'hfx-site' } }, ...tied.map(s => el('option', { text: s.name, attrs: { value: String(s.id) } })));
         const out = el('div', { attrs: { id: 'hfx-out' } });
-        const show = async () => { try { const r = await apiRequest('GET', '/sites/' + encodeURIComponent(sel.value) + '/hosting/facts'); setContent(out, hfxLine('ssl', (r.facts || {}).ssl)); } catch (e) { setContent(out, muted(e.message)); } };
+        const certBox = el('div', { attrs: { id: 'hfx-cert' } }); hfxCtx.box = certBox;
+        const show = async () => { try { const r = await apiRequest('GET', '/sites/' + encodeURIComponent(sel.value) + '/hosting/facts'); const f = (r.facts || {}).ssl; setContent(out, hfxLine('ssl', f)); hfxCtx.ssl = f ? f.data : null; await hfxCert(); } catch (e) { setContent(out, muted(e.message)); } };
         sel.addEventListener('change', show); show();
-        return el('div', { class: 'card' }, el('h4', { text: 'From your host' }), el('p', { class: 'text-muted', text: 'What the host says about a site. Sitewright keeps a copy of everything it reads, with the time, and never changes anything here.' }), el('p', {}, sel, ' ', smallButton('Read certificate', 'hfx-read', 'ssl')), out);
+        return el('div', { class: 'card' }, el('h4', { text: 'From your host' }), el('p', { class: 'text-muted', text: 'What the host says about a site. Sitewright keeps a copy of everything it reads, with the time, and never changes anything here.' }), el('p', {}, sel, ' ', smallButton('Read certificate', 'hfx-read', 'ssl')), out, certBox);
     }
     const hfCtx = { site: '', name: '', expect: null };
     function hostFilesCard(accounts) {
@@ -1823,7 +1841,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderHosting, renderHostForm, renderCloudflareConsole, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderHosting, renderHostCert, renderHostForm, renderCloudflareConsole, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -2761,7 +2779,9 @@
         'cfdns-add': () => renderDnsForm(null),
         'cfdns-edit': t => renderDnsForm(dnsCtx.recs[t.dataset.id]),
         'hosting-add': t => renderHostForm(document.getElementById('hst-form'), null, t.dataset.id), 'hosting-cancel': () => setContent(document.getElementById('hst-form')),
-        'hfx-read': async t => { const out = document.getElementById('hfx-out'); setContent(out, muted('Asking the host…')); try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(document.getElementById('hfx-site').value) + '/hosting/facts/' + encodeURIComponent(t.dataset.id), {}); setContent(out, hfxLine(r.kind, r)); } catch (e) { setContent(out, el('div', { class: 'alert alert-error', text: e.message })); } },
+        'hfx-read': async t => { const out = document.getElementById('hfx-out'); setContent(out, muted('Asking the host…')); try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(document.getElementById('hfx-site').value) + '/hosting/facts/' + encodeURIComponent(t.dataset.id), {}); setContent(out, hfxLine(r.kind, r)); hfxCtx.ssl = r.data; await hfxCert(); } catch (e) { setContent(out, el('div', { class: 'alert alert-error', text: e.message })); } },
+        'hfc-import': async t => { const sel = document.getElementById('hfc-prov'), site = document.getElementById('hfx-site').value; if (!sel || !confirm('Set up a Let\'s Encrypt certificate for this site and install it on its host now and after every renewal? Sitewright replaces the host\'s certificate for this site with its own.')) return; t.disabled = true; try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(site) + '/hosting/certificate', { dns_provider_id: Number(sel.value) }); showToast(r.message, 'success'); await hfxCert(); } catch (e) { showToast(e.message, 'error'); t.disabled = false; } },
+        'hfc-push': async t => { t.disabled = true; try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(document.getElementById('hfx-site').value) + '/hosting/certificate/push', {}); showToast(r.message, 'success'); } catch (e) { showToast(e.message, 'error'); } await hfxCert(); },
         'hf-open': async t => { const box = document.getElementById('hf-edit'); hfCtx.site = document.getElementById('hf-site').value; setContent(box, muted('Reading the file on the host…')); try { renderHostFile(box, await apiRequest('GET', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id))); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); } },
         'hf-save': async t => { if (!confirm('Write this file to the site\'s folder on its host now? The old file is kept and you can undo.')) return; const box = document.getElementById('hf-edit'); try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id), { content: document.getElementById('hf-text').value, expect: hfCtx.expect }); showToast(r.message, 'success'); renderHostFile(box, await apiRequest('GET', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id))); } catch (e) { showToast(e.message, 'error'); } },
         'hf-undo': async t => { if (!confirm('Put the earlier file back on the host?')) return; const box = document.getElementById('hf-edit'); try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id) + '/undo', {}); showToast(r.message, 'success'); renderHostFile(box, await apiRequest('GET', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id))); } catch (e) { showToast(e.message, 'error'); } },
