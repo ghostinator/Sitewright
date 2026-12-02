@@ -27,10 +27,22 @@ final class HostingStatus
     /** @return array{ok:bool,note:string,domains:int} and stores the result on the account */
     public static function test(int $id): array
     {
-        $db = Database::getInstance(); $a = $db->fetchOne('SELECT id, host, port, username FROM `' . $db->t('hosting_accounts') . '` WHERE id = :i', ['i' => $id]) ?? Response::notFound('Hosting account not found');
+        $db = Database::getInstance(); $a = $db->fetchOne('SELECT id, host, port, username, kind, endpoint FROM `' . $db->t('hosting_accounts') . '` WHERE id = :i', ['i' => $id]) ?? Response::notFound('Hosting account not found');
+        if ($a['kind'] === 'mcp') { return self::testMcp($a); }
         try { $n = count(self::docroots(CpanelClient::forAccount($a)->call('DomainInfo', 'domains_data')['data'] ?? [])); $r = ['ok' => true, 'note' => 'Connected. ' . $n . ' domain' . ($n === 1 ? '' : 's') . ' on this account.', 'domains' => $n]; }
         catch (CpanelException $e) { $r = ['ok' => false, 'note' => mb_substr($e->getMessage(), 0, 250), 'domains' => 0]; }
         $db->update('hosting_accounts', ['last_test_at' => gmdate('Y-m-d H:i:s'), 'last_test_ok' => $r['ok'] ? 1 : 0, 'last_test_note' => $r['note']], ['id' => $id]);
+        return $r;
+    }
+
+    /** @return array{ok:bool,note:string,domains:int} the host's MCP service: connect, list its tools, keep the list for the page */
+    private static function testMcp(array $a): array
+    {
+        $db = Database::getInstance();
+        try { $tools = McpClient::forAccount($a)->tools(); $names = implode(', ', array_slice(array_column($tools, 'name'), 0, 6)); $r = ['ok' => true, 'note' => 'Connected. ' . count($tools) . ' tool' . (count($tools) === 1 ? '' : 's') . ' offered' . ($names !== '' ? ': ' . $names . (count($tools) > 6 ? ', …' : '') : '') . '.', 'domains' => 0]; }
+        catch (CpanelException $e) { $tools = null; $r = ['ok' => false, 'note' => mb_substr($e->getMessage(), 0, 250), 'domains' => 0]; }
+        $row = ['last_test_at' => gmdate('Y-m-d H:i:s'), 'last_test_ok' => $r['ok'] ? 1 : 0, 'last_test_note' => mb_substr($r['note'], 0, 255)]; if ($tools !== null) { $row['tools_json'] = json_encode($tools); }
+        $db->update('hosting_accounts', $row, ['id' => (int)$a['id']]);
         return $r;
     }
 
@@ -40,6 +52,7 @@ final class HostingStatus
         $db = Database::getInstance(); $site = $db->fetchOne('SELECT base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]) ?? Response::notFound('Site not found');
         $a = HostingAccounts::forSite($siteId);
         if ($a === null) { return ['account' => null, 'domain_found' => false, 'docroot' => null, 'note' => 'Not tied to a host.']; }
+        if (($a['kind'] ?? '') === 'mcp') { return ['account' => (string)$a['name'], 'domain_found' => false, 'docroot' => null, 'note' => 'This kind of account does not report document roots yet.']; }
         $host = strtolower((string)parse_url((string)$site['base_url'], PHP_URL_HOST)); $bare = preg_replace('/^www\./', '', $host) ?? $host;
         try { $roots = self::docroots(CpanelClient::forAccount($a)->call('DomainInfo', 'domains_data')['data'] ?? []); }
         catch (CpanelException $e) { return ['account' => (string)$a['name'], 'domain_found' => false, 'docroot' => null, 'note' => $e->getMessage()]; }

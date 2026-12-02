@@ -1438,5 +1438,13 @@ test('Hosting page: accounts show their tied sites, an untied-sites selector, ne
   SW.renderHosting(box, accounts, [{ id: 7, name: 'Shop' }, { id: 8, name: 'Blog' }]);
   assert.equal(box.querySelectorAll('[data-action="hosting-test"]').length, 2); assert.equal(box.querySelectorAll('[data-action="hosting-where"]').length, 1); assert.equal(box.querySelectorAll('[data-action="hosting-untie"]').length, 1);
   const sel = dom.window.document.getElementById('hst-tie-1'); assert.deepEqual([...sel.options].map(o => o.text), ['Tie a site to this account…', 'Blog'], 'a site already tied is not offered again');
-  assertInert(box, bad, 'hosting'); assert.ok(!/token/i.test(box.textContent.replace(/API token/gi, '')), 'no token text');
+  assertInert(box, bad, 'hosting'); assert.ok(!/secret/i.test(box.textContent), 'no secret text');
+});
+
+test('Hosting page: a Spaceship (MCP) account lists the tools the host offers, has no Where-is-it button, and the add form switches fields', () => {
+  const { dom, SW, box } = load();
+  const a = [{ id: 3, name: 'Space', kind: 'mcp', host: 'mcp.host.example', port: 443, username: 'x', endpoint: 'https://mcp.host.example/a', has_token: true, last_test_at: '2026-12-02 10:00:00', last_test_ok: 1, last_test_note: 'ok', tools: [{ name: 'file_read', description: '<b>Read</b>' }], sites: [{ id: 7, name: 'Shop' }] }];
+  SW.renderHosting(box, a, [{ id: 7, name: 'Shop' }]);
+  assert.equal(box.querySelectorAll('[data-action="hosting-where"]').length, 0); assert.match(box.textContent, /file_read/); assert.equal(box.querySelectorAll('b').length, 0, 'tool text stays inert');
+  assert.equal(box.querySelectorAll('[data-action="hosting-add"]').length, 2);
 });

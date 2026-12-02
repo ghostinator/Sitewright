@@ -19,8 +19,8 @@ final class HostingAccounts
     public static function list(): array
     {
         $db = Database::getInstance(); $out = [];
-        foreach ($db->fetchAll('SELECT id, name, kind, host, port, username, last_test_at, last_test_ok, last_test_note, created_at FROM `' . $db->t('hosting_accounts') . '` ORDER BY name, id') as $a) {
-            $a['id'] = (int)$a['id']; $a['port'] = (int)$a['port']; $a['has_token'] = true;
+        foreach ($db->fetchAll('SELECT id, name, kind, host, port, username, endpoint, tools_json, last_test_at, last_test_ok, last_test_note, created_at FROM `' . $db->t('hosting_accounts') . '` ORDER BY name, id') as $a) {
+            $a['id'] = (int)$a['id']; $a['port'] = (int)$a['port']; $a['has_token'] = true; $a['tools'] = json_decode((string)($a['tools_json'] ?? ''), true) ?: []; unset($a['tools_json']);
             $a['sites'] = array_map(static fn (array $s): array => ['id' => (int)$s['id'], 'name' => (string)$s['name']], $db->fetchAll('SELECT id, name FROM `' . $db->t('sites') . '` WHERE hosting_account_id = :a ORDER BY name', ['a' => $a['id']]));
             $out[] = $a;
         }
@@ -35,16 +35,29 @@ final class HostingAccounts
         if (preg_match('#^https?://([^/:?\#]+)(?::(\d+))?(?:[/?\#].*)?$#i', $host, $m) === 1) { $host = $m[1]; if (($m[2] ?? '') !== '' && !isset($in['port'])) { $in['port'] = (int)$m[2]; } }
         $username = trim((string)($in['username'] ?? '')); $token = trim((string)($in['token'] ?? '')); $port = (int)($in['port'] ?? 2083);
         if ($name === '' || mb_strlen($name) > 100) { self::fail('Give the account a name (up to 100 characters).'); }
-        $isIp = filter_var($host, FILTER_VALIDATE_IP) !== false;
-        if ($isIp ? filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false : preg_match(self::HOST, $host) !== 1) { self::fail('The host must be a public host name such as server.example, with no https:// and no path.'); }
-        if (preg_match(self::USER, $username) !== 1) { self::fail('The cPanel user name is not valid.'); }
-        if (!in_array($port, [2083, 443], true)) { self::fail('The port must be 2083 (cPanel) or 443.'); }
+        $kind = (string)($in['kind'] ?? 'cpanel'); $endpoint = null;
+        if ($id !== null) { $k = $db->fetchOne("SELECT kind FROM `$t` WHERE id = :i", ['i' => $id]); if ($k) { $kind = (string)$k['kind']; } }
+        if ($kind === 'mcp') {
+            $endpoint = trim((string)($in['endpoint'] ?? '')); $u = parse_url($endpoint);
+            $h = strtolower((string)($u['host'] ?? '')); $pp = (int)($u['port'] ?? 443);
+            if (!is_array($u) || ($u['scheme'] ?? '') !== 'https' || isset($u['user']) || isset($u['fragment']) || strlen($endpoint) > 250 || preg_match('/\s/', $endpoint) === 1) { self::fail('The address must be an https:// address copied from the host\'s AI agent setup instructions.'); }
+            if (filter_var($h, FILTER_VALIDATE_IP) !== false ? filter_var($h, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false : preg_match(self::HOST, $h) !== 1) { self::fail('The address must use a public host name.'); }
+            if (!in_array($pp, [443, 8443], true)) { self::fail('The port must be 443 or 8443.'); }
+            $host = $h; $port = $pp; $username = substr(sha1($endpoint), 0, 16); $in['token'] = trim((string)($in['token'] ?? ''));
+            $token = (string)$in['token'];
+            $tokenOk = static fn (string $x): bool => preg_match('/^[\x21-\x7E]{16,600}$/D', $x) === 1;
+            $isIp = false;
+        } else { $tokenOk = static fn (string $x): bool => preg_match(self::TOKEN, $x) === 1; }
+        $isIp = $kind === 'mcp' ? true : filter_var($host, FILTER_VALIDATE_IP) !== false;
+        if ($kind !== 'mcp' && ($isIp ? filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false : preg_match(self::HOST, $host) !== 1)) { self::fail('The host must be a public host name such as server.example, with no https:// and no path.'); }
+        if ($kind !== 'mcp' && preg_match(self::USER, $username) !== 1) { self::fail('The cPanel user name is not valid.'); }
+        if ($kind !== 'mcp' && !in_array($port, [2083, 443], true)) { self::fail('The port must be 2083 (cPanel) or 443.'); }
         $old = $id !== null ? ($db->fetchOne("SELECT id FROM `$t` WHERE id = :i", ['i' => $id]) ?? Response::notFound('Hosting account not found')) : null;
-        if ($old === null && preg_match(self::TOKEN, $token) !== 1) { self::fail('Paste the cPanel API token (letters and digits only, no spaces).'); }
-        if ($old !== null && $token !== '' && preg_match(self::TOKEN, $token) !== 1) { self::fail('The cPanel API token must be letters and digits only, no spaces.'); }
+        if ($old === null && !$tokenOk($token)) { self::fail($kind === 'mcp' ? 'Paste the access token from the host (no spaces).' : 'Paste the cPanel API token (letters and digits only, no spaces).'); }
+        if ($old !== null && $token !== '' && !$tokenOk($token)) { self::fail($kind === 'mcp' ? 'The access token must have no spaces.' : 'The cPanel API token must be letters and digits only, no spaces.'); }
         $dupe = $db->fetchOne("SELECT id FROM `$t` WHERE host = :h AND username = :u AND id <> :i", ['h' => $host, 'u' => $username, 'i' => $id ?? 0]);
         if ($dupe) { self::fail('That host and user are already added.', 409); }
-        $row = ['name' => $name, 'host' => $host, 'port' => $port, 'username' => $username];
+        $row = ['name' => $name, 'host' => $host, 'port' => $port, 'username' => $username, 'kind' => $kind, 'endpoint' => $endpoint];
         if ($old === null) {
             $row['secret_enc'] = ''; $new = (int)$db->insert('hosting_accounts', $row);
             $db->update('hosting_accounts', ['secret_enc' => Crypto::encrypt($token, 'hosting:' . $new)], ['id' => $new]); $id = $new;
@@ -76,7 +89,7 @@ final class HostingAccounts
     public static function forSite(int $siteId): ?array
     {
         $db = Database::getInstance();
-        $r = $db->fetchOne('SELECT a.id, a.name, a.kind, a.host, a.port, a.username FROM `' . $db->t('hosting_accounts') . '` a JOIN `' . $db->t('sites') . '` s ON s.hosting_account_id = a.id WHERE s.id = :i', ['i' => $siteId]);
+        $r = $db->fetchOne('SELECT a.id, a.name, a.kind, a.host, a.port, a.username, a.endpoint FROM `' . $db->t('hosting_accounts') . '` a JOIN `' . $db->t('sites') . '` s ON s.hosting_account_id = a.id WHERE s.id = :i', ['i' => $siteId]);
         return $r ? ['id' => (int)$r['id'], 'port' => (int)$r['port']] + $r : null;
     }
 

@@ -397,27 +397,33 @@
     // ------------------------------------------------------------------ hosting accounts
     const hostCtx = { accounts: [], sites: [] };
     const hostLabel = (text, input) => el('label', { class: 'cfd-wide' }, el('span', { text }), input);
-    function renderHostForm(box, a) {
-        const f = (id, v, type, ph) => el('input', { attrs: { id, type: type || 'text', value: v || '', placeholder: ph || '', autocomplete: 'off', maxlength: '190' } });
-        setContent(box, el('div', { class: 'cfd-box' }, el('h4', { text: a ? 'Edit ' + a.name : 'Add a cPanel account' }),
-            el('div', { class: 'cfd-form' }, hostLabel('Name', f('hst-name', a && a.name, 'text', 'e.g. Main hosting')), hostLabel('Host', f('hst-host', a && a.host, 'text', 'server.example')), hostLabel('cPanel user', f('hst-user', a && a.username)),
-                hostLabel(a ? 'API token (leave empty to keep it)' : 'API token', f('hst-token', '', 'password'))),
-            el('p', { class: 'text-muted', text: 'Create the token in cPanel under Manage API Tokens. Sitewright only reads from the host in this version, and keeps the token encrypted.' }),
+    function renderHostForm(box, a, kind) {
+        kind = a ? a.kind : (kind || 'cpanel'); const mcp = kind === 'mcp';
+        const f = (id, v, type, ph) => el('input', { attrs: { id, type: type || 'text', value: v || '', placeholder: ph || '', autocomplete: 'off', maxlength: '250' } });
+        setContent(box, el('div', { class: 'cfd-box' }, el('h4', { text: a ? 'Edit ' + a.name : (mcp ? 'Add a Spaceship (MCP) account' : 'Add a cPanel account') }),
+            a ? null : el('p', {}, smallButton('cPanel API token', 'hosting-add', 'cpanel', mcp ? 'btn-secondary' : 'btn-primary'), ' ', smallButton('Spaceship access token (MCP)', 'hosting-add', 'mcp', mcp ? 'btn-primary' : 'btn-secondary')),
+            el('div', { class: 'cfd-form', attrs: { 'data-kind': kind } }, hostLabel('Name', f('hst-name', a && a.name, 'text', 'e.g. Main hosting')),
+                mcp ? hostLabel('MCP server address', f('hst-endpoint', a && a.endpoint, 'text', 'https://… (from the AI agent setup instructions)')) : hostLabel('Host', f('hst-host', a && a.host, 'text', 'server.example')),
+                mcp ? null : hostLabel('cPanel user', f('hst-user', a && a.username)),
+                hostLabel(a ? 'Token (leave empty to keep it)' : (mcp ? 'Access token' : 'API token'), f('hst-token', '', 'password'))),
+            el('p', { class: 'text-muted', text: mcp ? 'In the Spaceship hosting manager, open Manage, then Access: copy the server address from "AI Agent setup instructions" and generate an access token. The token has the same power as your account and expires; Sitewright keeps it encrypted.' : 'Create the token in cPanel under Manage API Tokens. Sitewright only reads from the host in this version, and keeps the token encrypted.' }),
             el('p', {}, smallButton('Save', 'hosting-save', a ? a.id : '', 'btn-primary'), ' ', smallButton('Cancel', 'hosting-cancel', ''))));
+        box.dataset.kind = kind;
     }
     function renderHosting(box, accounts, sites) {
         hostCtx.accounts = accounts; hostCtx.sites = sites;
         const cards = accounts.map(a => {
             const free = sites.filter(s => !accounts.some(x => (x.sites || []).some(y => y.id === s.id)));
             const tie = el('select', { attrs: { id: 'hst-tie-' + a.id } }, el('option', { text: 'Tie a site to this account…', attrs: { value: '' } }), ...free.map(s => el('option', { text: s.name, attrs: { value: String(s.id) } })));
-            return el('div', { class: 'card' }, el('h4', { text: a.name }), el('p', { class: 'text-muted', text: a.username + ' at ' + a.host + ':' + a.port }),
+            return el('div', { class: 'card' }, el('h4', { text: a.name }), el('p', { class: 'text-muted', text: a.kind === 'mcp' ? 'Spaceship MCP at ' + a.host : a.username + ' at ' + a.host + ':' + a.port }),
                 a.last_test_at ? el('p', {}, el('span', { class: 'badge ' + (Number(a.last_test_ok) === 1 ? 'badge-ok' : 'badge-bad'), text: Number(a.last_test_ok) === 1 ? 'Connected' : 'Not working' }), ' ', muted(a.last_test_note + ' (' + a.last_test_at + ' UTC)')) : muted('Not tested yet.'),
                 el('p', {}, smallButton('Test connection', 'hosting-test', a.id, 'btn-primary'), ' ', smallButton('Edit', 'hosting-edit', a.id), ' ', smallButton('Delete', 'hosting-delete', a.id)),
+                (a.tools || []).length ? el('details', {}, el('summary', { text: 'What this host offers (' + a.tools.length + ' tools)' }), ...a.tools.map(t => el('p', {}, el('strong', { text: t.name }), ' ', muted(t.description)))) : null,
                 el('h4', { text: 'Sites on this account' }),
-                (a.sites || []).length ? el('div', {}, ...a.sites.map(s => el('p', {}, el('strong', { text: s.name }), ' ', smallButton('Where is it?', 'hosting-where', s.id), ' ', smallButton('Untie', 'hosting-untie', s.id), ' ', el('span', { attrs: { id: 'hst-where-' + s.id }, class: 'text-muted' })))) : muted('No site is tied to this account yet.'),
+                (a.sites || []).length ? el('div', {}, ...a.sites.map(s => el('p', {}, el('strong', { text: s.name }), ' ', (a.kind === 'mcp' ? '' : smallButton('Where is it?', 'hosting-where', s.id)), ' ', smallButton('Untie', 'hosting-untie', s.id), ' ', el('span', { attrs: { id: 'hst-where-' + s.id }, class: 'text-muted' })))) : muted('No site is tied to this account yet.'),
                 el('p', {}, tie, ' ', smallButton('Tie', 'hosting-tie', a.id)));
         });
-        setContent(box, el('div', { attrs: { id: 'hst-form' } }), el('p', {}, smallButton('Add a cPanel account', 'hosting-add', '', 'btn-primary')), accounts.length ? el('div', { class: 'cf-grid' }, ...cards) : muted('No hosting accounts yet. Several sites can share one account: add it once, then tie each site to it.'));
+        setContent(box, el('div', { attrs: { id: 'hst-form' } }), el('p', {}, smallButton('Add a cPanel account', 'hosting-add', 'cpanel', 'btn-primary'), ' ', smallButton('Add a Spaceship account (access token)', 'hosting-add', 'mcp')), accounts.length ? el('div', { class: 'cf-grid' }, ...cards) : muted('No hosting accounts yet. Several sites can share one account: add it once, then tie each site to it.'));
     }
     const loadHosting = async () => {
         const box = document.getElementById('hosting-area'); if (!box) return;
@@ -2720,9 +2726,9 @@
         'cfrd-delete': t => { rdCtx.id = t.dataset.id; const r = rdCtx.rules[rdCtx.id]; if (!r) return; const typed = prompt('Type this to delete the rule:\n' + (r.path || r.name || r.description), ''); if (typed !== null) rdSend('delete', false, { confirm: typed }); },
         'cfdns-add': () => renderDnsForm(null),
         'cfdns-edit': t => renderDnsForm(dnsCtx.recs[t.dataset.id]),
-        'hosting-add': () => renderHostForm(document.getElementById('hst-form'), null), 'hosting-cancel': () => setContent(document.getElementById('hst-form')),
+        'hosting-add': t => renderHostForm(document.getElementById('hst-form'), null, t.dataset.id), 'hosting-cancel': () => setContent(document.getElementById('hst-form')),
         'hosting-edit': t => renderHostForm(document.getElementById('hst-form'), hostCtx.accounts.find(a => String(a.id) === t.dataset.id)),
-        'hosting-save': async t => { const v = i => document.getElementById(i).value.trim(); try { await apiRequest('POST', '/hosting', { id: t.dataset.id || undefined, name: v('hst-name'), host: v('hst-host'), username: v('hst-user'), token: v('hst-token') }); showToast('Saved'); loadHosting(); } catch (e) { showToast(e.message, 'error'); } },
+        'hosting-save': async t => { const v = i => { const x = document.getElementById(i); return x ? x.value.trim() : undefined; }; try { await apiRequest('POST', '/hosting', { id: t.dataset.id || undefined, kind: document.getElementById('hst-form').dataset.kind || 'cpanel', name: v('hst-name'), host: v('hst-host'), username: v('hst-user'), endpoint: v('hst-endpoint'), token: v('hst-token') }); showToast('Saved'); loadHosting(); } catch (e) { showToast(e.message, 'error'); } },
         'hosting-test': async t => { t.disabled = true; t.textContent = 'Testing…'; try { const r = await apiRequest('POST', '/hosting/' + encodeURIComponent(t.dataset.id) + '/test', {}); showToast(r.note, r.ok ? undefined : 'error'); } catch (e) { showToast(e.message, 'error'); } loadHosting(); },
         'hosting-delete': async t => { const a = hostCtx.accounts.find(x => String(x.id) === t.dataset.id); if (!a || !confirm('Delete the hosting account "' + a.name + '"? Sites tied to it must be untied first.')) return; try { await apiRequest('DELETE', '/hosting/' + encodeURIComponent(t.dataset.id)); showToast('Deleted'); loadHosting(); } catch (e) { showToast(e.message, 'error'); } },
         'hosting-tie': async t => { const sel = document.getElementById('hst-tie-' + t.dataset.id); if (!sel || !sel.value) { showToast('Choose a site first', 'error'); return; } try { await apiRequest('POST', '/sites/' + encodeURIComponent(sel.value) + '/hosting', { account_id: Number(t.dataset.id) }); loadHosting(); } catch (e) { showToast(e.message, 'error'); } },

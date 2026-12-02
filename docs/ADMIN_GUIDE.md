@@ -341,3 +341,5 @@ The **Hosting** page (administrators) lists the hosting accounts Sitewright know
 5. *Where is it?* next to a tied site asks the host for that site's document root, or says the domain is not on that account.
 
 Only an account's owner-chosen host is contacted, and only when you press a button. Publishing robots.txt, reading logs and certificates come in later steps.
+
+**Spaceship shared hosting.** Spaceship does not give out cPanel API tokens. Its *access token* (Hosting Manager, Manage, Access) works with Spaceship's own MCP service, which is built for automation. Choose *Add a Spaceship account (access token)*, paste the server address from *AI Agent setup instructions* and the token, and press *Test connection*: Sitewright lists the tools the host offers (shown under *What this host offers*). The token has the same power as your account and expires on the date you chose, so a new one is needed then. Sitewright does not log in to the cPanel web page. Publishing and log reading through this service come once the tool list is known.
