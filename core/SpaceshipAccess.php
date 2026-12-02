@@ -11,8 +11,9 @@ namespace Sitewright\Core;
 final class SpaceshipAccess
 {
     public const GATEWAY = 'https://www.spaceship.com/gateway/api/v1/controlpanelaccess-ui/requestAutologinLink';
+    private const WARMUP = ['https://www.spaceship.com/gateway/api/v1/activitycollection-ui/ipHash/get', 'https://www.spaceship.com/gateway/api/v1/identitybff/LoginStatus'];   // what the page asks for as it loads
     public const RETRIEVE = 'https://www.spaceship.com/gateway/api/v1/controlpanelaccess-ui/retreiveAutologinLink';   // (sic) the page's own spelling
-    private const POLLS = 5;
+    private const POLLS = 5;   // the page itself asks every 3 seconds for 12
     /** Test seam: fn(int $milliseconds). */
     public static $sleeper = null;
     private const HOP_LIMIT = 6;
@@ -72,21 +73,29 @@ final class SpaceshipAccess
     public static function session(array $account): array
     {
         $token = HostingAccounts::token((int)$account['id']); $http = SafeHttpClient::default();
-        $hdr = ['Content-Type: application/json', 'Accept: application/json', 'User-Agent: Sitewright/1 (hosting access)', 'z-lang: en-US', 'Origin: https://www.spaceship.com', 'Referer: https://www.spaceship.com/hosting/tools/cpanel-access/'];
-        try { $res = $http->request('POST', self::GATEWAY, ['headers' => $hdr, 'body' => (string)json_encode(['token' => $token]), 'follow' => false, 'max_bytes' => 1048576, 'timeout' => 25]); }
+        $hdr = ['Content-Type: application/json', 'Accept: application/json', 'User-Agent: Sitewright/1 (hosting access)', 'z-lang: en-US', 'z-currency: USD', 'Origin: https://www.spaceship.com', 'Referer: https://www.spaceship.com/hosting/tools/cpanel-access/'];
+        $gj = [];   // Spaceship ties the sign-in request to a web session that the page's own load calls start; without them the link never arrives
+        foreach (self::WARMUP as $w) {
+            try { $wr = $http->request('GET', $w, ['headers' => array_merge(array_values(array_filter($hdr, static fn ($h) => !str_starts_with($h, 'Content-Type'))), $gj ? ['Cookie: ' . self::jarHeader($gj)] : []), 'follow' => false, 'max_bytes' => 262144, 'timeout' => 25]); $gj = self::cookies((string)($wr['headers']['set-cookie'] ?? '')) + $gj; }
+            catch (\Throwable $e) { /* a failed warm-up only means the next step may be refused; that step says why */ }
+        }
+        try { $res = $http->request('POST', self::GATEWAY, ['headers' => $gj ? array_merge($hdr, ['Cookie: ' . self::jarHeader($gj)]) : $hdr, 'body' => (string)json_encode(['token' => $token]), 'follow' => false, 'max_bytes' => 1048576, 'timeout' => 25]); }
         catch (\Throwable $e) { throw new CpanelException('Could not reach Spaceship: ' . str_replace($token, '***', mb_substr($e->getMessage(), 0, 120))); }
         if ((int)$res['status'] === 403 && str_contains(strtolower((string)($res['headers']['cf-mitigated'] ?? '')), 'challenge')) { throw new CpanelException('Spaceship\'s page showed its bot check to this server, so it cannot sign in automatically right now.'); }
         $j = json_decode((string)$res['body'], true);
         if (!is_array($j)) { throw new CpanelException('Spaceship answered HTTP ' . (int)$res['status'] . ' with something that is not JSON.'); }
         if (is_string($j['code'] ?? null) && str_contains($j['code'], 'Invalid')) { throw new CpanelException('Spaceship says the access token is invalid, expired or revoked. Make a new one in the hosting manager (cPanel access).'); }
         if (is_string($j['code'] ?? null) && str_starts_with($j['code'], 'business.')) { throw new CpanelException('Spaceship refused it: ' . mb_substr((string)($j['detail'] ?? $j['code']), 0, 140)); }
+        $gj = self::cookies((string)($res['headers']['set-cookie'] ?? '')) + $gj;   // keep the session cookies, as a browser does
         $rid = self::findKey($j, 'requestId');
         if ($rid === null) { throw new CpanelException('Spaceship\'s answer had no request id. It looked like ' . mb_substr(self::shape($j), 0, 160) . '.'); }
         $link = null; $last = $j;   // the link is not in that answer: the page asks for it with the request id every 3 seconds, for up to 12
         for ($i = 0; $i < self::POLLS && $link === null; $i++) {
-            if ($i > 0) { $ms = 2500; if (self::$sleeper !== null) { (self::$sleeper)($ms); } else { usleep($ms * 1000); } }
-            try { $res = $http->request('POST', self::RETRIEVE, ['headers' => $hdr, 'body' => (string)json_encode(['requestId' => $rid]), 'follow' => false, 'max_bytes' => 1048576, 'timeout' => 25]); }
+            if ($i > 0) { $ms = 3000; if (self::$sleeper !== null) { (self::$sleeper)($ms); } else { usleep($ms * 1000); } }
+            try { $res = $http->request('POST', self::RETRIEVE, ['headers' => $gj ? array_merge($hdr, ['Cookie: ' . self::jarHeader($gj)]) : $hdr, 'body' => (string)json_encode(['requestId' => $rid]), 'follow' => false, 'max_bytes' => 1048576, 'timeout' => 25]); }
             catch (\Throwable $e) { throw new CpanelException('Could not reach Spaceship: ' . str_replace($token, '***', mb_substr($e->getMessage(), 0, 120))); }
+            $gj = self::cookies((string)($res['headers']['set-cookie'] ?? '')) + $gj;
+            if ((int)$res['status'] === 403 && str_contains(strtolower((string)($res['headers']['cf-mitigated'] ?? '')), 'challenge')) { throw new CpanelException('Spaceship\'s page showed its bot check to this server, so it cannot sign in automatically right now. Wait a few minutes and try once.'); }
             $last = json_decode((string)$res['body'], true); if (!is_array($last)) { throw new CpanelException('Spaceship answered HTTP ' . (int)$res['status'] . ' with something that is not JSON.'); }
             if (is_string($last['code'] ?? null) && str_starts_with($last['code'], 'business.')) { throw new CpanelException('Spaceship refused it: ' . mb_substr((string)($last['detail'] ?? $last['code']), 0, 140)); }
             $link = self::findLink($last);
