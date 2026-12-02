@@ -36,7 +36,7 @@ test('the test connects, starts a session, lists the tools and stores them; plai
 });
 test('a refused token, a web page and a dead host give sentences without the token', function () use ($reset, $add, $URL, $TOK, $db) {
     $reset(); $id = $add();
-    fakeWeb([$URL => [401, [], 'no']]); $r = HostingStatus::test($id); ok(!$r['ok'] && str_contains($r['note'], 'did not accept the access token'));
+    fakeWeb([$URL => [401, [], '{"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"unauthorized"}}']]); $r = HostingStatus::test($id); ok(!$r['ok'] && str_contains($r['note'], 'did not accept the access token (HTTP 401)') && str_contains($r['note'], 'unauthorized'), $r['note']);
     fakeWeb([$URL => [200, ['Content-Type' => 'text/html'], '<html>hi</html>']]); $r = HostingStatus::test($id); ok(str_contains($r['note'], 'did not look like an MCP'));
     fakeWeb([$URL => new Sitewright\Core\FetchException('boom ' . $TOK)]); $r = HostingStatus::test($id); ok(str_contains($r['note'], 'Could not reach') && !str_contains($r['note'], $TOK));
     fakeWeb([$URL => [301, [], '']]); $r = HostingStatus::test($id); ok(str_contains($r['note'], 'not the MCP address'));

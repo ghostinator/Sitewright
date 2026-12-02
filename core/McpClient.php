@@ -28,7 +28,10 @@ final class McpClient
         try { $res = SafeHttpClient::default()->withPorts([$this->port])->request('POST', $this->url, ['headers' => $h, 'body' => (string)json_encode($msg), 'follow' => false, 'max_bytes' => 4194304, 'timeout' => 30]); }
         catch (\Throwable $e) { throw new CpanelException('Could not reach the host: ' . str_replace($this->token, '***', mb_substr($e->getMessage(), 0, 140))); }
         $s = (int)$res['status'];
-        if ($s === 401 || $s === 403) { throw new CpanelException('The host did not accept the access token. It may have expired or been revoked; create a new one in the hosting manager.'); }
+        if ($s === 401 || $s === 403) {
+            $said = self::decode((string)$res['body']); $m = is_array($said) && isset($said['error']['message']) ? ' It said: "' . str_replace($this->token, '***', mb_substr((string)$said['error']['message'], 0, 100)) . '".' : '';
+            throw new CpanelException('The host did not accept the access token (HTTP ' . $s . ').' . $m . ' It may have expired or been revoked, or it may be a kind of token this service does not take; use the token from the host\'s AI agent tokens.');
+        }
         if ($s >= 300 && $s < 400) { throw new CpanelException('The host sent the request on to another address, so this is probably not the MCP address. Copy it from the host\'s AI agent setup instructions.'); }
         if ($s >= 400) { throw new CpanelException('The host answered HTTP ' . $s . '.'); }
         return ['status' => $s, 'headers' => (array)$res['headers'], 'body' => (string)$res['body']];
