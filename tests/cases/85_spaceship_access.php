@@ -4,7 +4,7 @@ use Sitewright\Core\{CpanelClient, HostingAccounts, HostingStatus, SpaceshipAcce
 // Spaceship shared hosting: the access token is exchanged for a one-time cPanel link, the link gives a session, and cPanel's API is called through that session. Spaceship is faked.
 if (!dbAvailable()) { test('database available', fn () => ok(false, 'MariaDB not reachable')); return; }
 $db = freshDb(); Config::set('app_key', Crypto::generateKey()); $ed = ['id' => 5, 'username' => 'adm', 'role' => 'admin']; $TOK = 'eyJhbGciOiJSUzI1NiJ9.eyJmb28iOiJiYXIifQ.SIGNATUREsignature123';
-$G = SpaceshipAccess::GATEWAY; $H = 'https://server39.shared.spaceship.host:2083';
+$G = SpaceshipAccess::GATEWAY; $H = 'https://server1.shared.spaceship.host:2083';
 $setup = function () use ($db, $ed, $TOK) { foreach (['hosting_accounts', 'sites', 'audit_log'] as $t) { $db->query("TRUNCATE sw_$t"); } return HostingAccounts::save(['kind' => 'spaceship', 'name' => 'Space', 'token' => $TOK], null, $ed)['id']; };
 $msg = function (callable $f): string { try { $f(); return ''; } catch (Sitewright\Core\CpanelException $e) { return $e->getMessage(); } };
 $pages = fn (array $extra = []) => $extra + [
@@ -32,4 +32,11 @@ test('an invalid token, a link to some other host, a missing link and a bot chec
     fakeWeb($pages([$G => [200, [], json_encode(['data' => ['nothing' => 1]])]])); $m = $msg(fn () => SpaceshipAccess::session($a)); ok(str_contains($m, 'no sign-in link') && str_contains($m, 'nothing'), $m);
     fakeWeb($pages([$G => [403, ['cf-mitigated' => 'challenge'], '<html>Just a moment</html>']])); ok(str_contains($msg(fn () => SpaceshipAccess::session($a)), 'bot check'));
     fakeWeb($pages([$G => new Sitewright\Core\FetchException('boom ' . $TOK)])); $m = $msg(fn () => SpaceshipAccess::session($a)); ok(str_contains($m, 'Could not reach') && !str_contains($m, $TOK));
+});
+test('a hosting-server link is preferred over another Spaceship address, and a chain that does not reach a session lists each hop without query strings', function () use ($setup, $pages, $G, $H, $msg) {
+    $id = $setup(); $a = ['id' => $id, 'kind' => 'spaceship'];
+    fakeWeb($pages([$G => [200, [], json_encode(['docs' => 'https://www.spaceship.com/help', 'link' => $H . '/cpsess111/login/?session=one-time'])]])); $x = SpaceshipAccess::session($a); eq($x['base'], $H . '/cpsess111');
+    fakeWeb($pages([$H . '/cpsess111/login/?session=one-time' => [200, [], 'login page']])); $m = $msg(fn () => SpaceshipAccess::session($a)); ok($m === '' || str_contains($m, 'server1.shared.spaceship.host/cpsess111/login'), $m);
+    fakeWeb($pages([$G => [200, [], json_encode(['link' => $H . '/login/?session=secret-xyz'])], $H . '/login/?session=secret-xyz' => [200, [], 'no session here']])); $m = $msg(fn () => SpaceshipAccess::session($a));
+    ok(str_contains($m, 'did not reach a cPanel session') && str_contains($m, 'server1.shared.spaceship.host/login/ 200') && !str_contains($m, 'secret-xyz'), $m);
 });

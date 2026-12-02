@@ -15,13 +15,24 @@ final class SpaceshipAccess
 
     private static function allowedHost(string $h): bool { $h = strtolower($h); return $h === 'spaceship.host' || str_ends_with($h, '.spaceship.host') || $h === 'spaceship.com' || str_ends_with($h, '.spaceship.com'); }
 
-    /** The first https address anywhere in the gateway's answer. */
+    /** @return list<string> every https address anywhere in the gateway's answer */
+    private static function links(mixed $n): array
+    {
+        if (is_string($n)) { return str_starts_with($n, 'https://') ? [$n] : []; }
+        $out = []; if (is_array($n)) { foreach ($n as $v) { $out = array_merge($out, self::links($v)); } }
+        return $out;
+    }
+
+    /** The sign-in link: one on a hosting server (*.spaceship.host) is preferred over any other Spaceship address. */
     private static function findLink(mixed $n): ?string
     {
-        if (is_string($n)) { return str_starts_with($n, 'https://') ? $n : null; }
-        if (is_array($n)) { foreach ($n as $v) { $l = self::findLink($v); if ($l !== null) { return $l; } } }
-        return null;
+        $all = self::links($n);
+        foreach ($all as $l) { $h = strtolower((string)parse_url($l, PHP_URL_HOST)); if ($h === 'spaceship.host' || str_ends_with($h, '.spaceship.host')) { return $l; } }
+        return $all[0] ?? null;
     }
+
+    /** host and path of an address, without its query string (a one-time secret may be in it) */
+    private static function bare(string $u): string { $p = parse_url($u); return mb_substr(strtolower((string)($p['host'] ?? '?')) . (string)($p['path'] ?? ''), 0, 80); }
 
     /** What the answer looked like, with no values: its keys and nesting, for a message when the link cannot be found. */
     private static function shape(mixed $n, int $depth = 0): string
@@ -66,11 +77,11 @@ final class SpaceshipAccess
             $port = (int)($p['port'] ?? 443); $headers = ['User-Agent: Sitewright/1 (hosting access)', 'Accept: text/html,application/json']; if ($jar) { $headers[] = 'Cookie: ' . self::jarHeader($jar); }
             try { $r = $http->withPorts([$port])->request('GET', $url, ['headers' => $headers, 'follow' => false, 'max_bytes' => 1048576, 'timeout' => 25]); }
             catch (\Throwable $e) { throw new CpanelException('Could not follow the sign-in link: ' . mb_substr($e->getMessage(), 0, 120)); }
-            $jar = self::cookies((string)($r['headers']['set-cookie'] ?? '')) + $jar; $s = (int)$r['status']; $trail[] = $s;
+            $jar = self::cookies((string)($r['headers']['set-cookie'] ?? '')) + $jar; $s = (int)$r['status']; $trail[] = self::bare($url) . ' ' . $s;
             if ($s < 400 && preg_match('#^(https://[^/]+)(/cpsess\d+)#', $url, $m) === 1) { return ['base' => $m[1] . $m[2], 'cookie' => self::jarHeader($jar), 'port' => $port]; }
             if ($s >= 300 && $s < 400 && !empty($r['headers']['location'])) { $next = Url::resolve($url, (string)$r['headers']['location']); if ($next !== null) { $url = $next; continue; } }
             break;
         }
-        throw new CpanelException('Following the sign-in link did not reach a cPanel session (HTTP ' . implode(', ', $trail) . ').');
+        throw new CpanelException('Following the sign-in link did not reach a cPanel session (' . implode(' -> ', $trail) . ').');
     }
 }

@@ -401,7 +401,7 @@
         kind = a ? a.kind : (kind || 'cpanel'); const mcp = kind === 'mcp', sp = kind === 'spaceship';
         const f = (id, v, type, ph) => el('input', { attrs: { id, type: type || 'text', value: v || '', placeholder: ph || '', autocomplete: type === 'password' ? 'new-password' : 'off', maxlength: '250' } });
         setContent(box, el('div', { class: 'cfd-box' }, el('h4', { text: a ? 'Edit ' + a.name : (mcp ? 'Add a Spaceship (MCP) account' : 'Add a cPanel account') }),
-            a ? null : el('p', {}, smallButton('cPanel API token', 'hosting-add', 'cpanel', kind === 'cpanel' ? 'btn-primary' : 'btn-secondary'), ' ', smallButton('Spaceship cPanel access token', 'hosting-add', 'spaceship', sp ? 'btn-primary' : 'btn-secondary'), ' ', smallButton('Spaceship MCP token', 'hosting-add', 'mcp', mcp ? 'btn-primary' : 'btn-secondary')),
+            a ? null : el('p', {}, smallButton('cPanel API token', 'hosting-add', 'cpanel', kind === 'cpanel' ? 'btn-primary' : 'btn-secondary'), ' ', smallButton('Spaceship cPanel access token', 'hosting-add', 'spaceship', sp ? 'btn-primary' : 'btn-secondary')),
             el('div', { class: 'cfd-form', attrs: { 'data-kind': kind } }, hostLabel('Name', f('hst-name', a && a.name, 'text', 'e.g. Main hosting')),
                 mcp ? hostLabel('MCP server address', f('hst-endpoint', a && a.endpoint, 'text', 'https://… (from the AI agent setup instructions)')) : sp ? null : hostLabel('Host', f('hst-host', a && a.host, 'text', 'server.example')),
                 (mcp || sp) ? null : hostLabel('cPanel user', f('hst-user', a && a.username)),
@@ -415,7 +415,7 @@
         const cards = accounts.map(a => {
             const free = sites.filter(s => !accounts.some(x => (x.sites || []).some(y => y.id === s.id)));
             const tie = el('select', { attrs: { id: 'hst-tie-' + a.id } }, el('option', { text: 'Tie a site to this account…', attrs: { value: '' } }), ...free.map(s => el('option', { text: s.name, attrs: { value: String(s.id) } })));
-            return el('div', { class: 'card' }, el('h4', { text: a.name }), el('p', { class: 'text-muted', text: a.kind === 'mcp' ? 'Spaceship MCP at ' + a.host : a.kind === 'spaceship' ? 'Spaceship cPanel access' : a.username + ' at ' + a.host + ':' + a.port }),
+            return el('div', { class: 'card' }, el('h4', { text: a.name }), el('p', { class: 'text-muted', text: a.kind === 'mcp' ? 'Spaceship MCP at ' + a.host + ' (old kind: it does not take the cPanel access token; delete it and add a Spaceship account instead)' : a.kind === 'spaceship' ? 'Spaceship cPanel access' : a.username + ' at ' + a.host + ':' + a.port }),
                 el('p', { class: 'text-muted', text: 'Stored token: ' + (a.token_hint || 'none') }),
                 a.last_test_at ? el('p', {}, el('span', { class: 'badge ' + (Number(a.last_test_ok) === 1 ? 'badge-ok' : 'badge-bad'), text: Number(a.last_test_ok) === 1 ? 'Connected' : 'Not working' }), ' ', muted(a.last_test_note + ' (' + a.last_test_at + ' UTC)')) : muted('Not tested yet.'),
                 el('p', {}, smallButton('Test connection', 'hosting-test', a.id, 'btn-primary'), ' ', smallButton('Edit', 'hosting-edit', a.id), ' ', smallButton('Delete', 'hosting-delete', a.id)),
@@ -424,7 +424,7 @@
                 (a.sites || []).length ? el('div', {}, ...a.sites.map(s => el('p', {}, el('strong', { text: s.name }), ' ', (a.kind === 'mcp' ? '' : smallButton('Where is it?', 'hosting-where', s.id)), ' ', smallButton('Untie', 'hosting-untie', s.id), ' ', el('span', { attrs: { id: 'hst-where-' + s.id }, class: 'text-muted' })))) : muted('No site is tied to this account yet.'),
                 el('p', {}, tie, ' ', smallButton('Tie', 'hosting-tie', a.id)));
         });
-        setContent(box, el('div', { attrs: { id: 'hst-form' } }), el('p', {}, smallButton('Add a cPanel account', 'hosting-add', 'cpanel', 'btn-primary'), ' ', smallButton('Add a Spaceship account (access token)', 'hosting-add', 'mcp')), accounts.length ? el('div', { class: 'cf-grid' }, ...cards) : muted('No hosting accounts yet. Several sites can share one account: add it once, then tie each site to it.'));
+        setContent(box, el('div', { attrs: { id: 'hst-form' } }), el('p', {}, smallButton('Add a cPanel account', 'hosting-add', 'cpanel', 'btn-primary'), ' ', smallButton('Add a Spaceship account (access token)', 'hosting-add', 'spaceship')), accounts.length ? el('div', { class: 'cf-grid' }, ...cards) : muted('No hosting accounts yet. Several sites can share one account: add it once, then tie each site to it.'));
     }
     const loadHosting = async () => {
         const box = document.getElementById('hosting-area'); if (!box) return;
