@@ -204,6 +204,14 @@ final class RobotsManager
     /** Where Sitewright can put the file for this site, and when a plugin is there but not ready, the sentence that says what to do. @return array{0:list<string>,1:string} */
     private static function targets(int $siteId, string $platform, bool $forum): array
     {
+        [$can, $hint] = self::pluginTargets($siteId, $platform, $forum);
+        $acct = HostingAccounts::forSite($siteId); if ($acct !== null && ($acct['kind'] ?? '') !== 'mcp' && !$forum) { $can[] = 'hosting'; }   // a host Sitewright can write to (cPanel, Spaceship)
+        return [$can, $can ? '' : $hint];
+    }
+
+    /** @return array{0:list<string>,1:string} */
+    private static function pluginTargets(int $siteId, string $platform, bool $forum): array
+    {
         if ($forum) { return [['discourse'], '']; }
         if ($platform === 'piwigo' && PiwigoPlugin::paired($siteId)) {
             $st = PiwigoPlugin::status($siteId);
@@ -254,6 +262,16 @@ final class RobotsManager
     /** Sends the result to the site: a Discourse forum through its admin API, a WordPress or Piwigo site through its Sitewright plugin. @return array{message:string} @throws JobFailedException */
     public static function apply(int $siteId, string $method, bool $confirm, array $user): array
     {
+        if ($method === 'hosting') {
+            $v = self::view($siteId);
+            if (!in_array('hosting', $v['can_apply'], true)) { throw new JobFailedException('This site is not tied to a hosting account Sitewright can write to (Hosting page).', 409); }
+            if ($v['blocks_everything'] && !$confirm) { throw new JobFailedException('This text keeps every search engine out of the whole site.', 409); }
+            $t = HostingFiles::target($siteId); $cur = HostingFiles::read($t['client'], $t['docroot'], 'robots.txt');
+            $text = $v['options']['mode'] === 'block' ? self::merge((string)$cur['content'], $v['generated']) : $v['generated'];   // the file on the host is the base, not the public copy (a CDN may add to that one)
+            HostingFiles::writeLogged($siteId, $t, 'robots.txt', $cur, $text, $user); self::remember($siteId, 'hosting'); $pg = self::purge($siteId); self::readLive($siteId);
+            Audit::log('robots_apply', isset($user['id']) ? (int)$user['id'] : null, (string)($user['username'] ?? ''), 'site #' . $siteId . ', hosting');
+            return ['message' => 'robots.txt is now on the host (' . $t['docroot'] . '). "Remove Sitewright\'s robots.txt" puts the earlier file back.' . $pg];
+        }
         if (in_array($method, ['wordpress', 'piwigo'], true)) {
             $v = self::view($siteId);
             if (!in_array($method, $v['can_apply'], true)) { throw new JobFailedException($v['apply_hint'] !== '' ? $v['apply_hint'] : 'This site cannot be changed from here: copy or download the text and put it in the site\'s root as robots.txt.', 409); }
@@ -276,7 +294,9 @@ final class RobotsManager
     public static function revert(int $siteId, array $user): array
     {
         $db = Database::getInstance(); $row = $db->fetchOne('SELECT applied_method FROM `' . $db->t('site_robots') . '` WHERE site_id = :s', ['s' => $siteId]);
-        $m = (string)($row['applied_method'] ?? ''); if (!in_array($m, ['wordpress', 'piwigo'], true)) { throw new JobFailedException('Sitewright has not put a robots.txt on this site.', 409); }
+        $m = (string)($row['applied_method'] ?? '');
+        if ($m === 'hosting') { $msg = HostingFiles::revert($siteId, 'robots.txt', $user); self::remember($siteId, null); $pg = self::purge($siteId); self::readLive($siteId); Audit::log('robots_revert', isset($user['id']) ? (int)$user['id'] : null, (string)($user['username'] ?? ''), 'site #' . $siteId . ', hosting'); return ['message' => $msg . $pg]; }
+        if (!in_array($m, ['wordpress', 'piwigo'], true)) { throw new JobFailedException('Sitewright has not put a robots.txt on this site.', 409); }
         self::pluginCall($siteId, $m, 'POST', ['text' => null]); self::remember($siteId, null); $pg = self::purge($siteId); self::readLive($siteId);
         Audit::log('robots_revert', isset($user['id']) ? (int)$user['id'] : null, (string)($user['username'] ?? ''), 'site #' . $siteId . ', ' . $m);
         return ['message' => 'Sitewright\'s robots.txt is removed; the site\'s own file is back.' . $pg];

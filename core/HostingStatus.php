@@ -12,7 +12,7 @@ namespace Sitewright\Core;
 final class HostingStatus
 {
     /** @return array<string,string> domain => document root, from the decoded UAPI data */
-    private static function docroots(mixed $data): array
+    public static function docroots(mixed $data): array
     {
         $out = [];
         $walk = static function (mixed $n) use (&$walk, &$out): void {

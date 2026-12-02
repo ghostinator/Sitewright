@@ -21,7 +21,7 @@ final class HostingAccounts
         $db = Database::getInstance(); $out = [];
         foreach ($db->fetchAll('SELECT id, name, kind, host, port, username, endpoint, tools_json, last_test_at, last_test_ok, last_test_note, created_at FROM `' . $db->t('hosting_accounts') . '` ORDER BY name, id') as $a) {
             $a['id'] = (int)$a['id']; $a['port'] = (int)$a['port']; $a['has_token'] = true; $a['token_hint'] = self::hint((int)$a['id']); $a['tools'] = json_decode((string)($a['tools_json'] ?? ''), true) ?: []; unset($a['tools_json']);
-            $a['sites'] = array_map(static fn (array $s): array => ['id' => (int)$s['id'], 'name' => (string)$s['name']], $db->fetchAll('SELECT id, name FROM `' . $db->t('sites') . '` WHERE hosting_account_id = :a ORDER BY name', ['a' => $a['id']]));
+            $a['sites'] = array_map(static fn (array $s): array => ['id' => (int)$s['id'], 'name' => (string)$s['name'], 'url' => (string)parse_url((string)$s['base_url'], PHP_URL_HOST)], $db->fetchAll('SELECT id, name, base_url FROM `' . $db->t('sites') . '` WHERE hosting_account_id = :a ORDER BY name', ['a' => $a['id']]));
             $out[] = $a;
         }
         return $out;

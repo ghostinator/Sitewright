@@ -23,12 +23,18 @@ final class CpanelClient
     }
 
     /** @param array<string,scalar> $params @return array<string,mixed> the decoded "result" of the UAPI answer (keys status, data, errors, ...) */
-    public function call(string $module, string $function, array $params = []): array
+    public function call(string $module, string $function, array $params = []): array { return $this->send('GET', $module, $function, $params); }
+
+    /** A call that changes something: the parameters go in the request body (a file's content can be longer than an address allows). @param array<string,scalar> $params @return array<string,mixed> */
+    public function post(string $module, string $function, array $params = []): array { return $this->send('POST', $module, $function, $params); }
+
+    /** @param array<string,scalar> $params @return array<string,mixed> */
+    private function send(string $method, string $module, string $function, array $params): array
     {
         if (preg_match('/^[A-Za-z0-9_]{1,40}$/D', $module . $function) !== 1) { throw new CpanelException('Not a valid cPanel function name.'); }
-        $url = $this->prefix . '/execute/' . $module . '/' . $function . ($params ? '?' . http_build_query($params) : '');
+        $url = $this->prefix . '/execute/' . $module . '/' . $function . ($params && $method === 'GET' ? '?' . http_build_query($params) : '');
         try {
-            $res = SafeHttpClient::default()->withPorts([$this->port])->request('GET', $url, ['headers' => array_merge($this->auth, ['Accept: application/json', 'User-Agent: Sitewright/1 (hosting access)']), 'follow' => false, 'max_bytes' => 4194304, 'timeout' => 25]);
+            $res = SafeHttpClient::default()->withPorts([$this->port])->request($method, $url, ['headers' => array_merge($this->auth, ['Accept: application/json', 'User-Agent: Sitewright/1 (hosting access)'], $method === 'POST' ? ['Content-Type: application/x-www-form-urlencoded'] : []), 'body' => $method === 'POST' ? http_build_query($params) : null, 'follow' => false, 'max_bytes' => 4194304, 'timeout' => 25]);
         } catch (\Throwable $e) {
             throw new CpanelException('Could not reach the host: ' . self::mask($this->secret, mb_substr($e->getMessage(), 0, 140)));
         }

@@ -1,6 +1,6 @@
 # Hosting access: cPanel, then SSH (design, draft for the owner's approval)
 
-Status: APPROVED by the owner on 2026-12-02 (with one addition: several sites can share one cPanel account, so accounts are separate records that sites are tied to). Release 1 is built. Generic on purpose: the repository is public, so no host names, addresses, accounts or secrets appear here or in any commit.
+Status: APPROVED by the owner on 2026-12-02 (with one addition: several sites can share one cPanel account, so accounts are separate records that sites are tied to). Releases 1 and 2 are built (Spaceship works through its cPanel access token, with a sign-in flow that follows Spaceship's own page). Generic on purpose: the repository is public, so no host names, addresses, accounts or secrets appear here or in any commit.
 
 ## Intent
 Sitewright already reads and changes what a site has at Cloudflare. The owner wants the same for the host behind the site: **read logs, publish files such as robots.txt, renew certificates, and more**, from one place, with the same safety habits (separate credential, preview, log with the old value, undo, read first).
