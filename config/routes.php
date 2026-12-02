@@ -126,6 +126,7 @@ return [
     ['GET',    '/api/sites/{id}/cloudflare/email', $C . 'CloudflareController@emailShow', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/cloudflare/email', $C . 'CloudflareController@emailSave', ['role' => 'admin', 'limit' => 'media']],
     ['POST',   '/api/sites/{id}/cloudflare/dns', $C . 'CloudflareController@dns', ['role' => 'admin', 'limit' => 'media']],
+    ['POST',   '/api/sites/{id}/cloudflare/setting', $C . 'CloudflareController@setting', ['role' => 'admin']],
     ['GET',    '/api/sites/{id}/cloudflare/redirects', $C . 'CloudflareController@redirects', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/cloudflare/redirects', $C . 'CloudflareController@redirectEdit', ['role' => 'admin', 'limit' => 'media']],
     ['POST',   '/api/sites/{id}/cloudflare/silence', $C . 'CloudflareController@silence', ['role' => 'admin']],

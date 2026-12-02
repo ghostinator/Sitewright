@@ -17,7 +17,7 @@ final class CloudflareController
     public function show(array $params): never { Response::success('Cloudflare', CloudflareFixes::panel($this->site($params))); }
 
     /** The saved copy of everything read from Cloudflare for the site (the central Cloudflare page). */
-    public function console(array $params): never { $id = $this->site($params); Response::success('Cloudflare', CloudflareSnapshot::get($id) + ['review' => CloudflareReview::review($id)]); }
+    public function console(array $params): never { $id = $this->site($params); Response::success('Cloudflare', CloudflareSnapshot::get($id) + ['review' => CloudflareReview::review($id), 'settings_catalog' => CloudflareSettings::catalog()]); }
 
     /** One row per site: findings by severity and the email records, for the all-sites view. */
     public function overview(array $params): never { Response::success('Cloudflare', ['sites' => CloudflareReview::overview()]); }
@@ -46,6 +46,15 @@ final class CloudflareController
         Response::success($r['message'] ?? 'Preview', $r);
     }
 
+    /** Previews or makes one change to an SSL or security setting at Cloudflare. */
+    public function setting(array $params): never
+    {
+        $id = $this->site($params); $in = Request::json(); $preview = ($in['preview'] ?? true) !== false;
+        $r = CloudflareSettings::edit($id, $in, $preview, Auth::user() ?? []);
+        if (!$preview) { CloudflareSnapshot::refresh($id); }
+        Response::success($r['message'] ?? 'Preview', $r);
+    }
+
     /** The rules of one kind (redirect, cache, respheader, reqheader) that Sitewright owns at Cloudflare for the site. */
     public function redirects(array $params): never { Response::success('Rules', CloudflareRules::state($this->site($params), (string)Request::query('kind', 'redirect'))); }
 
@@ -67,7 +76,7 @@ final class CloudflareController
     {
         $id = $this->site($params); $r = CloudflareSnapshot::refresh($id);
         if (!$r['ok']) { Response::error($r['message'], 409); }
-        Response::success($r['message'], CloudflareSnapshot::get($id) + ['review' => CloudflareReview::review($id)]);
+        Response::success($r['message'], CloudflareSnapshot::get($id) + ['review' => CloudflareReview::review($id), 'settings_catalog' => CloudflareSettings::catalog()]);
     }
 
     public function apply(array $params): never

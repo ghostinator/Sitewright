@@ -429,7 +429,7 @@ final class CloudflareFixes
     private static function changes(int $siteId): array
     {
         $db = Database::getInstance();
-        return array_map(static fn (array $r): array => ['id' => (int)$r['id'], 'fix' => $r['fix'], 'label' => self::FIXES[$r['fix']][0] ?? (self::EDIT_LABELS[$r['fix']] ?? (CloudflareDns::label((string)$r['fix']) ?? CloudflareRules::label((string)$r['fix']) ?? $r['fix'])), 'zone' => $r['zone_name'], 'by' => $r['username'], 'at' => $r['created_at'], 'undone_at' => $r['undone_at']],
+        return array_map(static fn (array $r): array => ['id' => (int)$r['id'], 'fix' => $r['fix'], 'label' => self::FIXES[$r['fix']][0] ?? (self::EDIT_LABELS[$r['fix']] ?? (CloudflareDns::label((string)$r['fix']) ?? CloudflareSettings::label((string)$r['fix']) ?? CloudflareRules::label((string)$r['fix']) ?? $r['fix'])), 'zone' => $r['zone_name'], 'by' => $r['username'], 'at' => $r['created_at'], 'undone_at' => $r['undone_at']],
             $db->fetchAll('SELECT id, fix, zone_name, username, created_at, undone_at FROM `' . $db->t('cloudflare_changes') . '` WHERE site_id = :s ORDER BY id DESC LIMIT 20', ['s' => $siteId]));
     }
 }

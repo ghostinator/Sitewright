@@ -1414,3 +1414,11 @@ test('Cloudflare page: the Rules card carries the container the Sitewright redir
   const d = { configured: true, zone: { name: 'x.example' }, fetched_at: '2026-12-01 10:00:00', review: { findings: [], silenced: [] }, areas: { rules: { data: { phases: {}, page_rules: [] } } } };
   SW.renderCloudflareConsole(box, { id: 3, name: 'X' }, d); assert.ok(dom.window.document.getElementById('cfr-box'), 'redirect container');
 });
+
+test('Cloudflare page: SSL card shows Change only for listed settings and not for HSTS', () => {
+  const { dom, SW, box } = load();
+  const d = { configured: true, zone: { name: 'x.example' }, fetched_at: '2026-12-01 10:00:00', review: { findings: [], silenced: [] }, settings_catalog: { min_tls_version: { label: 'Minimum TLS version', why: 'x', options: [['1.0', '1.0'], ['1.2', '1.2']] } },
+    areas: { settings: { data: { min_tls_version: { value: '1.0', editable: true }, security_header: { value: { strict_transport_security: { enabled: false } }, editable: true } } }, security: { data: { certificates: [], healthchecks: [] } } } };
+  SW.renderCloudflareConsole(box, { id: 3, name: 'X' }, d);
+  assert.ok(dom.window.document.getElementById('cfs-box'), 'editor container'); assert.equal(box.querySelectorAll('[data-action="cfs-edit"]').length, 1); assert.equal(box.querySelector('[data-action="cfs-edit"]').dataset.id, 'min_tls_version');
+});

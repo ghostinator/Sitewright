@@ -378,6 +378,22 @@
         try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(dnsCtx.site) + '/cloudflare/dns', body); if (preview) dnsShow(r, false); else { showToast(r.message || 'Saved'); loadCloudflareConsole(); } }
         catch (e) { setContent(o, el('div', { class: 'alert alert-error', text: e.message })); }
     }
+    const ssCtx = { site: 0, cat: {}, vals: {}, id: '' };
+    function ssForm(id) {
+        const box = document.getElementById('cfs-box'), c = ssCtx.cat[id]; if (!box || !c) return; ssCtx.id = id; const cur = String(ssCtx.vals[id]);
+        const sel = el('select', { attrs: { id: 'cfs-value' } }, ...c.options.map(([v, t]) => el('option', { text: t, attrs: Object.assign({ value: String(v) }, String(v) === cur ? { selected: 'selected' } : {}) })));
+        setContent(box, el('div', { class: 'cfd-box' }, el('p', {}, el('strong', { text: c.label }), ' ', muted(c.why)), el('p', {}, sel),
+            el('p', {}, smallButton('Preview', 'cfs-preview', id), ' ', smallButton('Save to Cloudflare', 'cfs-save', id, 'btn-primary'), ' ', smallButton('Cancel', 'cfs-cancel', id)), el('div', { attrs: { id: 'cfs-out' } })));
+        box.scrollIntoView({ block: 'nearest' });
+    }
+    async function ssSend(preview) {
+        const o = document.getElementById('cfs-out'), v = document.getElementById('cfs-value'); if (!o || !v) return;
+        try {
+            const r = await apiRequest('POST', '/sites/' + encodeURIComponent(ssCtx.site) + '/cloudflare/setting', { setting: ssCtx.id, value: v.value, preview, expect: ssCtx.vals[ssCtx.id] });
+            if (!preview) { showToast(r.message || 'Saved'); loadCloudflareConsole(); return; }
+            setContent(o, el('p', { class: 'text-muted', text: 'It would change from ' + cfVal(r.before) + ' to ' + cfVal(r.after) + '.' }), ...(r.warnings || []).map(w => el('div', { class: 'alert alert-warn', text: w })));
+        } catch (e) { setContent(o, el('div', { class: 'alert alert-error', text: e.message })); }
+    }
     const RD_KINDS = [['redirect', 'Redirects'], ['cache', 'Cache rules'], ['respheader', 'Response headers'], ['reqheader', 'Request headers']];
     const rdCtx = { site: 0, kind: 'redirect', rules: {}, id: '' };
     const rdScope = r => r.match === 'all' ? 'every address' : (r.match === 'starts_with' ? 'addresses starting with ' : '') + r.path;
@@ -436,7 +452,8 @@
             push(cfCard('Rules and cache', A.rules, el('div', { attrs: { id: 'cfr-box' } }), rows.length ? cfTable(['Kind', 'Description', 'Action', 'State', 'When'], rows) : muted('No rules in redirects, cache, firewall, transform, origin, rate limiting or error pages.'), (rl.page_rules || []).length ? cfTable(['Page rule', 'Status', 'Actions'], rl.page_rules.map(p => [(p.targets || []).join(', '), p.status, (p.actions || []).map(a => a.id).join(', ')])) : muted('No page rules.')));
         }
         const st = dat('settings') || {}, pick = ['ssl', 'min_tls_version', 'tls_1_3', 'always_use_https', 'automatic_https_rewrites', 'security_level', 'browser_cache_ttl', 'security_header', 'brotli', 'http3', 'early_hints', 'rocket_loader', 'email_obfuscation', 'hotlink_protection', 'waf', 'challenge_ttl', 'development_mode', 'cache_level'];
-        push(cfCard('SSL and security', A.security, cfTable(['Setting', 'Value'], pick.filter(k => st[k]).map(k => [k, st[k].value])), (sec.certificates || []).length ? cfTable(['Certificate', 'Hosts', 'Status', 'Valid days'], sec.certificates.map(c => [c.type, (c.hosts || []).join(', '), c.status, c.validity_days])) : null, muted('Health checks: ' + ((sec.healthchecks || []).length) + '. Managed headers and Page Shield are read too.')));
+        const cat = d.settings_catalog || {}; ssCtx.site = site.id; ssCtx.cat = cat; ssCtx.vals = {}; pick.forEach(k => { if (st[k]) ssCtx.vals[k] = st[k].value; });
+        push(cfCard('SSL and security', A.security, el('div', { attrs: { id: 'cfs-box' } }), cfTable(['Setting', 'Value'], pick.filter(k => st[k]).map(k => [k, cat[k] && st[k].editable !== false ? el('span', {}, cfVal(st[k].value) + ' ', smallButton('Change', 'cfs-edit', k)) : st[k].value])), (sec.certificates || []).length ? cfTable(['Certificate', 'Hosts', 'Status', 'Valid days'], sec.certificates.map(c => [c.type, (c.hosts || []).join(', '), c.status, c.validity_days])) : null, muted('Health checks: ' + ((sec.healthchecks || []).length) + '. Managed headers and Page Shield are read too.')));
         push(emailCard(site, d)); grid[grid.length - 1].classList.add('cf-full');
         push(el('details', { class: 'card cf-full' }, el('summary', { text: 'All ' + Object.keys(st).length + ' zone settings' }), cfTable(['Setting', 'Value', 'Changed'], Object.entries(st).map(([k, v]) => [k, v.value, v.modified_on]))));
         kids.push(el('div', { class: 'cf-grid' }, ...grid));
@@ -2672,6 +2689,8 @@
         'cfrd-delete': t => { rdCtx.id = t.dataset.id; const r = rdCtx.rules[rdCtx.id]; if (!r) return; const typed = prompt('Type this to delete the rule:\n' + (r.path || r.name || r.description), ''); if (typed !== null) rdSend('delete', false, { confirm: typed }); },
         'cfdns-add': () => renderDnsForm(null),
         'cfdns-edit': t => renderDnsForm(dnsCtx.recs[t.dataset.id]),
+        'cfs-edit': t => ssForm(t.dataset.id), 'cfs-preview': () => ssSend(true), 'cfs-cancel': () => { const h = document.getElementById('cfs-box'); if (h) setContent(h); },
+        'cfs-save': () => { if (confirm('Change this setting at Cloudflare now? The old value is kept in the log and you can undo it from the Sites page.')) ssSend(false); },
         'cfdns-cancel': () => { const h = document.getElementById('cfd-editor'); if (h) setContent(h); },
         'cfdns-preview': () => dnsSend(dnsCtx.id ? 'update' : 'create', true),
         'cfdns-save': () => { if (confirm('Write this record to the domain\'s DNS at Cloudflare now? The old record is kept in the log and you can undo it from the Sites page.')) dnsSend(dnsCtx.id ? 'update' : 'create', false); },
