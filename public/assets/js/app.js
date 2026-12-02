@@ -427,8 +427,16 @@
         });
         setContent(box, el('div', { attrs: { id: 'hst-form' } }), el('p', {}, smallButton('Add a cPanel account', 'hosting-add', 'cpanel', 'btn-primary'), ' ', smallButton('Add a Spaceship account (access token)', 'hosting-add', 'spaceship')), accounts.length ? el('div', { class: 'hst-grid' }, ...cards) : muted('No hosting accounts yet. Several sites can share one account: add it once, then tie each site to it.'), hostFilesCard(accounts), hostFactsCard(accounts));
     }
-    const hfxCtx = { box: null, ssl: null };
-    const hfxCert = async () => { const sel = document.getElementById('hfx-site'); if (!hfxCtx.box || !sel) return; if (!hfxCtx.ssl) { setContent(hfxCtx.box); return; } try { renderHostCert(hfxCtx.box, await apiRequest('GET', '/sites/' + encodeURIComponent(sel.value) + '/hosting/certificate'), hfxCtx.ssl); } catch (e) { setContent(hfxCtx.box, muted(e.message)); } };
+    const hfxCtx = { box: null, ssl: null, timer: null };
+    const hfxCert = async () => {
+        clearTimeout(hfxCtx.timer); const sel = document.getElementById('hfx-site'); if (!hfxCtx.box || !sel) return; if (!hfxCtx.ssl) { setContent(hfxCtx.box); return; }
+        try {
+            const st = await apiRequest('GET', '/sites/' + encodeURIComponent(sel.value) + '/hosting/certificate'); renderHostCert(hfxCtx.box, st, hfxCtx.ssl); const c = st.certificate;
+            if (c && (c.state === 'new' || c.state === 'issuing' || (c.state === 'issued' && c.auto && !c.on_host && !c.host_error))) { hfxCtx.timer = setTimeout(() => { if (document.getElementById('hfx-site') === sel) hfxCert(); }, 6000); }
+            else if (c && c.on_host && hfxCtx.waited) { hfxCtx.waited = false; showToast('The certificate is installed on the host.', 'success'); const r = await apiRequest('POST', '/sites/' + encodeURIComponent(sel.value) + '/hosting/facts/ssl', {}); hfxCtx.ssl = r.data; }
+            if (c && (c.state === 'new' || c.state === 'issuing' || c.state === 'issued') && !c.on_host) { hfxCtx.waited = true; }
+        } catch (e) { setContent(hfxCtx.box, muted(e.message)); }
+    };
     const hfxLine = (kind, f) => {
         if (!f) return muted('Nothing read yet.'); const d = f.data || {}, when = ' (read ' + f.read_at + ' UTC)';
         if (kind === 'ssl') {
@@ -442,9 +450,11 @@
     function renderHostCert(box, st, ssl) {
         const c = st.certificate, v = (ssl && ssl.verdict) || {}, kids = [];
         if (c) {
+            const busy = c.state === 'new' || c.state === 'issuing' || (c.state === 'issued' && c.auto && !c.on_host && !c.host_error);
+            if (busy) { const step = c.state === 'issued' ? 2 : 1; kids.push(el('div', { class: 'alert alert-info hfc-busy', attrs: { role: 'status' } }, el('strong', { text: step === 1 ? 'Getting the certificate now…' : 'Installing it on the host now…' }), el('div', { class: 'hfc-steps', text: (step === 1 ? '● ' : '✓ ') + 'Get it from Let\'s Encrypt (a minute or two)   ' + (step === 1 ? '○ ' : '● ') + 'Install it on the host   ○ Check the host serves it' }), el('small', { class: 'text-muted', text: 'This page updates by itself.' }))); }
             kids.push(el('h4', { text: 'Certificate kept by Sitewright' }), muted('"' + c.name + '": ' + ({ new: 'waiting to be issued', issuing: 'being issued', issued: 'issued, valid until ' + String(c.not_after || '').slice(0, 10), failed: 'could not be issued yet (see the Certificates page)' }[c.state] || c.state) + (c.auto ? '. Renewed and installed on the host automatically.' : '.')),
                 muted(c.on_host ? 'The host has the newest version (installed ' + c.host_installed_at + ' UTC).' : 'The host does not have the newest version yet.'), c.host_error ? el('div', { class: 'alert alert-error', text: c.host_error }) : null,
-                c.state === 'issued' && !c.on_host ? el('p', {}, smallButton('Install on the host now', 'hfc-push', '', 'btn-primary')) : null);
+                c.state === 'issued' && !c.on_host && (c.host_error || !c.auto) ? el('p', {}, smallButton('Install on the host now', 'hfc-push', '', 'btn-primary')) : null);
         } else if ((v.level === 'warn' || v.level === 'bad') && ssl.serves !== 'no') {
             kids.push(el('h4', { text: 'Fix it with a new certificate' }));
             if ((st.providers || []).length) {
