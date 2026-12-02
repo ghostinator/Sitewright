@@ -18,9 +18,9 @@ foreach (App::pageHeaders() as $k => $v) { header("$k: $v"); }
 $views = [
     'dashboard' => 'Dashboard', 'seo-analysis' => 'SEO Analysis', 'competitor' => 'Competitor Analysis', 'watchlist' => 'Watchlist', 'site-audit' => 'Site Audit', 'opportunities' => 'Search Opportunities', 'analytics' => 'Analytics', 'traffic' => 'Traffic',
     'content-ai' => 'Content AI', 'local-seo' => 'Local SEO', 'image-seo' => 'Image SEO', 'robots' => 'Robots.txt', 'sitemaps' => 'Sitemaps', 'cloudflare' => 'Cloudflare',
-    '404-monitor' => '404 Log', 'redirections' => 'Redirect Rules', 'account' => 'My Account', 'sites' => 'Sites', 'certificates' => 'Certificates', 'alerts' => 'Alerts', 'users' => 'Users', 'audit' => 'Audit Log', 'settings' => 'Settings',
+    '404-monitor' => '404 Log', 'redirections' => 'Redirect Rules', 'account' => 'My Account', 'sites' => 'Sites', 'certificates' => 'Certificates', 'hosting' => 'Hosting', 'alerts' => 'Alerts', 'users' => 'Users', 'audit' => 'Audit Log', 'settings' => 'Settings',
 ];
-$adminViews = ['sites', 'certificates', 'alerts', 'users', 'audit', 'settings', 'robots', 'cloudflare'];
+$adminViews = ['sites', 'certificates', 'hosting', 'alerts', 'users', 'audit', 'settings', 'robots', 'cloudflare'];
 $seoAdminViews = ['robots'];   // administrators only, but listed with the SEO tools
 $slug = trim(App::relativePath(), '/');
 $view = $slug === '' ? 'dashboard' : $slug;
@@ -460,6 +460,12 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                     <div id="cert-secret" class="hidden"></div>
                     <div id="cert-area" class="list-area"></div>
                 </div></div>
+
+                <div class="view" id="view-hosting"><div class="card">
+                    <h3>Hosting</h3>
+                    <p class="text-muted">The server behind your sites. Add a cPanel account once, then tie every site that lives on it, so Sitewright knows which account each site belongs to. This version only reads from the host (it tests the connection and finds each site's document root); publishing files, reading logs and certificates come in later steps.</p>
+                </div>
+                <div id="hosting-area" class="list-area"></div></div>
 
                 <div class="view" id="view-alerts"><div class="card">
                     <h3>Alerts</h3>

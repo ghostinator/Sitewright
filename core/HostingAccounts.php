@@ -1,0 +1,89 @@
+<?php
+declare(strict_types=1);
+
+namespace Sitewright\Core;
+
+/**
+ * Hosting accounts: a cPanel account (host, user, API token kept encrypted) and the sites tied to it. Several sites can share one account.
+ * The token is never returned, logged or put in an error message. Release 1 only reads from the host.
+ */
+final class HostingAccounts
+{
+    private const HOST = '/^[a-z0-9]([a-z0-9.-]{0,180}[a-z0-9])?\.[a-z]{2,}$/D';
+    private const TOKEN = '/^[A-Za-z0-9]{16,128}$/D';
+    private const USER = '/^[A-Za-z0-9._-]{1,60}$/D';
+
+    private static function fail(string $m, int $code = 400): never { Response::error($m, $code); }
+
+    /** @return list<array<string,mixed>> accounts with the sites tied to each; no secret */
+    public static function list(): array
+    {
+        $db = Database::getInstance(); $out = [];
+        foreach ($db->fetchAll('SELECT id, name, kind, host, port, username, last_test_at, last_test_ok, last_test_note, created_at FROM `' . $db->t('hosting_accounts') . '` ORDER BY name, id') as $a) {
+            $a['id'] = (int)$a['id']; $a['port'] = (int)$a['port']; $a['has_token'] = true;
+            $a['sites'] = array_map(static fn (array $s): array => ['id' => (int)$s['id'], 'name' => (string)$s['name']], $db->fetchAll('SELECT id, name FROM `' . $db->t('sites') . '` WHERE hosting_account_id = :a ORDER BY name', ['a' => $a['id']]));
+            $out[] = $a;
+        }
+        return $out;
+    }
+
+    /** @param array<string,mixed> $in name, host, username, token (empty on edit keeps the old one), port @return array<string,mixed> */
+    public static function save(array $in, ?int $id, array $user): array
+    {
+        $db = Database::getInstance(); $t = $db->t('hosting_accounts');
+        $name = trim((string)($in['name'] ?? '')); $host = strtolower(trim((string)($in['host'] ?? ''))); $username = trim((string)($in['username'] ?? '')); $token = trim((string)($in['token'] ?? '')); $port = (int)($in['port'] ?? 2083);
+        if ($name === '' || mb_strlen($name) > 100) { self::fail('Give the account a name (up to 100 characters).'); }
+        $isIp = filter_var($host, FILTER_VALIDATE_IP) !== false;
+        if ($isIp ? filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false : preg_match(self::HOST, $host) !== 1) { self::fail('The host must be a public host name such as server.example, with no https:// and no path.'); }
+        if (preg_match(self::USER, $username) !== 1) { self::fail('The cPanel user name is not valid.'); }
+        if (!in_array($port, [2083, 443], true)) { self::fail('The port must be 2083 (cPanel) or 443.'); }
+        $old = $id !== null ? ($db->fetchOne("SELECT id FROM `$t` WHERE id = :i", ['i' => $id]) ?? Response::notFound('Hosting account not found')) : null;
+        if ($old === null && preg_match(self::TOKEN, $token) !== 1) { self::fail('Paste the cPanel API token (letters and digits only, no spaces).'); }
+        if ($old !== null && $token !== '' && preg_match(self::TOKEN, $token) !== 1) { self::fail('The cPanel API token must be letters and digits only, no spaces.'); }
+        $dupe = $db->fetchOne("SELECT id FROM `$t` WHERE host = :h AND username = :u AND id <> :i", ['h' => $host, 'u' => $username, 'i' => $id ?? 0]);
+        if ($dupe) { self::fail('That host and user are already added.', 409); }
+        $row = ['name' => $name, 'host' => $host, 'port' => $port, 'username' => $username];
+        if ($old === null) {
+            $row['secret_enc'] = ''; $new = (int)$db->insert('hosting_accounts', $row);
+            $db->update('hosting_accounts', ['secret_enc' => Crypto::encrypt($token, 'hosting:' . $new)], ['id' => $new]); $id = $new;
+        } else {
+            if ($token !== '') { $row['secret_enc'] = Crypto::encrypt($token, 'hosting:' . $id); }
+            $db->update('hosting_accounts', $row + ['last_test_at' => null, 'last_test_ok' => null, 'last_test_note' => ''], ['id' => $id]);
+        }
+        self::audit($user, $old === null ? 'hosting_add' : 'hosting_edit', $name . ' (' . $username . '@' . $host . ')');
+        return ['id' => $id];
+    }
+
+    public static function delete(int $id, array $user): void
+    {
+        $db = Database::getInstance(); $a = $db->fetchOne('SELECT name FROM `' . $db->t('hosting_accounts') . '` WHERE id = :i', ['i' => $id]) ?? Response::notFound('Hosting account not found');
+        if ($db->fetchOne('SELECT id FROM `' . $db->t('sites') . '` WHERE hosting_account_id = :i LIMIT 1', ['i' => $id])) { self::fail('Sites are still tied to this account. Untie them first.', 409); }
+        $db->delete('hosting_accounts', ['id' => $id]); self::audit($user, 'hosting_delete', (string)$a['name']);
+    }
+
+    /** Ties a site to an account, or unties it (null). */
+    public static function link(int $siteId, ?int $accountId, array $user): void
+    {
+        $db = Database::getInstance(); $s = $db->fetchOne('SELECT name FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]) ?? Response::notFound('Site not found');
+        $a = null; if ($accountId !== null) { $a = $db->fetchOne('SELECT name FROM `' . $db->t('hosting_accounts') . '` WHERE id = :i', ['i' => $accountId]) ?? Response::notFound('Hosting account not found'); }
+        $db->update('sites', ['hosting_account_id' => $accountId], ['id' => $siteId]);
+        self::audit($user, 'hosting_link', $s['name'] . ($a ? ' -> ' . $a['name'] : ' untied'));
+    }
+
+    /** @return ?array<string,mixed> the account a site is tied to, without the secret */
+    public static function forSite(int $siteId): ?array
+    {
+        $db = Database::getInstance();
+        $r = $db->fetchOne('SELECT a.id, a.name, a.kind, a.host, a.port, a.username FROM `' . $db->t('hosting_accounts') . '` a JOIN `' . $db->t('sites') . '` s ON s.hosting_account_id = a.id WHERE s.id = :i', ['i' => $siteId]);
+        return $r ? ['id' => (int)$r['id'], 'port' => (int)$r['port']] + $r : null;
+    }
+
+    /** The decrypted token. Only for building a request; never return it. */
+    public static function token(int $id): string
+    {
+        $db = Database::getInstance(); $r = $db->fetchOne('SELECT secret_enc FROM `' . $db->t('hosting_accounts') . '` WHERE id = :i', ['i' => $id]) ?? Response::notFound('Hosting account not found');
+        return Crypto::decrypt((string)$r['secret_enc'], 'hosting:' . $id);
+    }
+
+    private static function audit(array $user, string $action, string $detail): void { Audit::log($action, isset($user['id']) ? (int)$user['id'] : null, (string)($user['username'] ?? ''), mb_substr($detail, 0, 250)); }
+}

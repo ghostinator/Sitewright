@@ -15,7 +15,7 @@
 - The token is stored with `Crypto::encrypt($token, 'hosting:' . $id)` and is never returned by any endpoint or written to a log or error message.
 - Requests go through `SafeHttpClient` (no private addresses, no redirects). cPanel's port 2083 must be allowed for these calls only, not added to the global `fetch.allow_ports`.
 - Authorization header format (cPanel docs, "How to Use cPanel API Tokens"): `Authorization: cpanel USERNAME:TOKEN`; calls are `https://HOST:2083/execute/Module/function?param=value`.
-- Confirmed against api.docs.cpanel.net: `DomainInfo::domains_data` (every domain with its `documentroot`) and `DomainInfo::single_domain_data`. **Not yet confirmed: the certificate function and its fields** — Task 3 starts by reading its documentation page and records the confirmed name in the code comment; if it cannot be confirmed, certificate status stays out of this release.
+- Confirmed against api.docs.cpanel.net: `DomainInfo::domains_data` (every domain with its `documentroot`) and `DomainInfo::single_domain_data`. **Not yet confirmed: the certificate function and its fields** — Outcome: `SSL::installed_hosts` exists but its result fields could not be confirmed, so certificate status stays out of this release (Sitewright's own check already covers expiry).
 - Admin-only routes. A refusal is a sentence. Tests use fakes only; no live host is contacted.
 - Existing `Certificates` class already issues Let's Encrypt certificates (DNS-proven, pulled by a server script). Release 5 of the design therefore becomes "install those certificates into cPanel hosts", not a second ACME client. Nothing in this release touches certificates beyond status.
 
@@ -55,7 +55,7 @@
 **Files:** Create `core/HostingController.php`, `tests/cases/83_hosting_routes.php`; modify `config/routes.php`, `public/index.php` (menu label), `public/assets/js/app.js`, `public/assets/css/style.css`, `tests/js/render.test.js`, `tests/cases/71_cloudflare_fixes.php` only if the route-count test breaks.
 **Interfaces:** Consumes Tasks 1 to 3. Routes (all admin): `GET /api/hosting`, `POST /api/hosting` (add or edit, `id` optional), `POST /api/hosting/{id}/test`, `POST /api/hosting/{id}/delete`, `POST /api/sites/{id}/hosting` (`account_id` or null), `GET /api/sites/{id}/hosting` (HostingStatus).
 - [ ] Route test first: each route exists, is admin-only, and no response contains the token. Expect FAIL.
-- [ ] Implement the controller; the Hosting page shows accounts as cards (name, host, last test, linked sites with a Remove-link button), an add and edit form (token is a password field, empty on edit means keep), Test and Delete buttons, and a "Tie a site to this account" selector. The Sites page gets a small Hosting line per site: the account name, document root, and certificate expiry when known, or "Not tied to a host".
+- [ ] Implement the controller; the Hosting page shows accounts as cards (name, host, last test, linked sites with a Remove-link button), an add and edit form (token is a password field, empty on edit means keep), Test and Delete buttons, and a "Tie a site to this account" selector. Each tied site has a *Where is it?* button (one call to the host on demand, so the page never calls cPanel for every site): its document root, or a note.
 - [ ] JS test: the page renders the account card with linked sites, never renders a token value, escapes hostile names.
 - [ ] Run the full PHP suite on 8.3 and 8.1 and the JS tests: all PASS. Commit.
 

@@ -63,6 +63,12 @@ final class SafeHttpClient
         self::$fingerprint = null;
     }
 
+    /** A copy of this client that also allows the given ports (one caller's need, not a global setting). */
+    public function withPorts(array $ports): self
+    {
+        $c = clone $this; $c->cfg['allow_ports'] = array_values(array_unique(array_merge(array_map('intval', (array)$this->cfg['allow_ports']), array_map('intval', $ports)))); return $c;
+    }
+
     // ------------------------------------------------------------------ public API
 
     /**

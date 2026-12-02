@@ -394,6 +394,35 @@
             setContent(o, el('p', { class: 'text-muted', text: 'It would change from ' + cfVal(r.before) + ' to ' + cfVal(r.after) + '.' }), ...(r.warnings || []).map(w => el('div', { class: 'alert alert-warn', text: w })));
         } catch (e) { setContent(o, el('div', { class: 'alert alert-error', text: e.message })); }
     }
+    // ------------------------------------------------------------------ hosting accounts
+    const hostCtx = { accounts: [], sites: [] };
+    const hostLabel = (text, input) => el('label', { class: 'cfd-wide' }, el('span', { text }), input);
+    function renderHostForm(box, a) {
+        const f = (id, v, type, ph) => el('input', { attrs: { id, type: type || 'text', value: v || '', placeholder: ph || '', autocomplete: 'off', maxlength: '190' } });
+        setContent(box, el('div', { class: 'cfd-box' }, el('h4', { text: a ? 'Edit ' + a.name : 'Add a cPanel account' }),
+            el('div', { class: 'cfd-form' }, hostLabel('Name', f('hst-name', a && a.name, 'text', 'e.g. Main hosting')), hostLabel('Host', f('hst-host', a && a.host, 'text', 'server.example')), hostLabel('cPanel user', f('hst-user', a && a.username)),
+                hostLabel(a ? 'API token (leave empty to keep it)' : 'API token', f('hst-token', '', 'password'))),
+            el('p', { class: 'text-muted', text: 'Create the token in cPanel under Manage API Tokens. Sitewright only reads from the host in this version, and keeps the token encrypted.' }),
+            el('p', {}, smallButton('Save', 'hosting-save', a ? a.id : '', 'btn-primary'), ' ', smallButton('Cancel', 'hosting-cancel', ''))));
+    }
+    function renderHosting(box, accounts, sites) {
+        hostCtx.accounts = accounts; hostCtx.sites = sites;
+        const cards = accounts.map(a => {
+            const free = sites.filter(s => !accounts.some(x => (x.sites || []).some(y => y.id === s.id)));
+            const tie = el('select', { attrs: { id: 'hst-tie-' + a.id } }, el('option', { text: 'Tie a site to this account…', attrs: { value: '' } }), ...free.map(s => el('option', { text: s.name, attrs: { value: String(s.id) } })));
+            return el('div', { class: 'card' }, el('h4', { text: a.name }), el('p', { class: 'text-muted', text: a.username + ' at ' + a.host + ':' + a.port }),
+                a.last_test_at ? el('p', {}, el('span', { class: 'badge ' + (Number(a.last_test_ok) === 1 ? 'badge-ok' : 'badge-bad'), text: Number(a.last_test_ok) === 1 ? 'Connected' : 'Not working' }), ' ', muted(a.last_test_note + ' (' + a.last_test_at + ' UTC)')) : muted('Not tested yet.'),
+                el('p', {}, smallButton('Test connection', 'hosting-test', a.id, 'btn-primary'), ' ', smallButton('Edit', 'hosting-edit', a.id), ' ', smallButton('Delete', 'hosting-delete', a.id)),
+                el('h4', { text: 'Sites on this account' }),
+                (a.sites || []).length ? el('div', {}, ...a.sites.map(s => el('p', {}, el('strong', { text: s.name }), ' ', smallButton('Where is it?', 'hosting-where', s.id), ' ', smallButton('Untie', 'hosting-untie', s.id), ' ', el('span', { attrs: { id: 'hst-where-' + s.id }, class: 'text-muted' })))) : muted('No site is tied to this account yet.'),
+                el('p', {}, tie, ' ', smallButton('Tie', 'hosting-tie', a.id)));
+        });
+        setContent(box, el('div', { attrs: { id: 'hst-form' } }), el('p', {}, smallButton('Add a cPanel account', 'hosting-add', '', 'btn-primary')), accounts.length ? el('div', { class: 'cf-grid' }, ...cards) : muted('No hosting accounts yet. Several sites can share one account: add it once, then tie each site to it.'));
+    }
+    const loadHosting = async () => {
+        const box = document.getElementById('hosting-area'); if (!box) return;
+        try { const d = await apiRequest('GET', '/hosting'); renderHosting(box, d.accounts || [], siteList.filter(s => s.id)); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
+    };
     const RD_KINDS = [['redirect', 'Redirects'], ['cache', 'Cache rules'], ['respheader', 'Response headers'], ['reqheader', 'Request headers']];
     const rdCtx = { site: 0, kind: 'redirect', rules: {}, id: '' };
     const rdScope = r => r.match === 'all' ? 'every address' : (r.match === 'starts_with' ? 'addresses starting with ' : '') + r.path;
@@ -1754,7 +1783,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderCloudflareConsole, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderHosting, renderCloudflareConsole, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -1874,7 +1903,7 @@
     // ------------------------------------------------------------------ navigation
 
     const TITLES = { dashboard: 'Dashboard', 'seo-analysis': 'SEO Analysis', competitor: 'Competitor Analysis', watchlist: 'Watchlist', alerts: 'Alerts', 'site-audit': 'Site Audit', opportunities: 'Search Opportunities', analytics: 'Analytics', traffic: 'Traffic', 'content-ai': 'Content AI',
-        'local-seo': 'Local SEO', 'image-seo': 'Image SEO', robots: 'Robots.txt', cloudflare: 'Cloudflare', sitemaps: 'Sitemaps', '404-monitor': '404 Log', redirections: 'Redirect Rules',
+        'local-seo': 'Local SEO', 'image-seo': 'Image SEO', robots: 'Robots.txt', cloudflare: 'Cloudflare', hosting: 'Hosting', sitemaps: 'Sitemaps', '404-monitor': '404 Log', redirections: 'Redirect Rules',
         account: 'My Account', sites: 'Sites', certificates: 'Certificates', users: 'Users', audit: 'Audit Log', settings: 'Settings' };
     const viewUrl = v => BASE + (v === 'dashboard' ? '/' : '/' + v);
 
@@ -1901,7 +1930,7 @@
         document.getElementById('page-title').textContent = TITLES[view];
         document.title = 'Sitewright - ' + TITLES[view];
         if (push) history.pushState({ view }, '', viewUrl(view));
-        const loaders = { opportunities: () => { loadOpportunities(); loadForumSearches(); }, robots: loadRobots, cloudflare: loadCloudflareConsole, 'image-seo': () => { loadImageSeo(); }, dashboard: loadDashboard, watchlist: loadWatchlist, alerts: loadAlerts, 'site-audit': () => { loadSiteAudits(); loadPageRules(); }, analytics: () => { loadAnalytics(); loadGsc(); loadGaLinks(); }, traffic: () => { loadTraffic(); loadTrafficSources(); loadGa(); loadVisits(); }, 'content-ai': loadAiStatus, 'local-seo': loadLocations, '404-monitor': load404, redirections: () => { loadRedirections(); loadRedirectCf(); }, sitemaps: loadSitemaps, account: loadAccount, sites: loadSites, certificates: loadCertificates, users: loadUsers, audit: () => loadAudit(false), settings: loadSettings };
+        const loaders = { opportunities: () => { loadOpportunities(); loadForumSearches(); }, robots: loadRobots, cloudflare: loadCloudflareConsole, hosting: loadHosting, 'image-seo': () => { loadImageSeo(); }, dashboard: loadDashboard, watchlist: loadWatchlist, alerts: loadAlerts, 'site-audit': () => { loadSiteAudits(); loadPageRules(); }, analytics: () => { loadAnalytics(); loadGsc(); loadGaLinks(); }, traffic: () => { loadTraffic(); loadTrafficSources(); loadGa(); loadVisits(); }, 'content-ai': loadAiStatus, 'local-seo': loadLocations, '404-monitor': load404, redirections: () => { loadRedirections(); loadRedirectCf(); }, sitemaps: loadSitemaps, account: loadAccount, sites: loadSites, certificates: loadCertificates, users: loadUsers, audit: () => loadAudit(false), settings: loadSettings };
         syncExportLinks();
         if (loaders[view]) loaders[view]();
         loadAllSitesSummary(view);
@@ -2691,6 +2720,14 @@
         'cfrd-delete': t => { rdCtx.id = t.dataset.id; const r = rdCtx.rules[rdCtx.id]; if (!r) return; const typed = prompt('Type this to delete the rule:\n' + (r.path || r.name || r.description), ''); if (typed !== null) rdSend('delete', false, { confirm: typed }); },
         'cfdns-add': () => renderDnsForm(null),
         'cfdns-edit': t => renderDnsForm(dnsCtx.recs[t.dataset.id]),
+        'hosting-add': () => renderHostForm(document.getElementById('hst-form'), null), 'hosting-cancel': () => setContent(document.getElementById('hst-form')),
+        'hosting-edit': t => renderHostForm(document.getElementById('hst-form'), hostCtx.accounts.find(a => String(a.id) === t.dataset.id)),
+        'hosting-save': async t => { const v = i => document.getElementById(i).value.trim(); try { await apiRequest('POST', '/hosting', { id: t.dataset.id || undefined, name: v('hst-name'), host: v('hst-host'), username: v('hst-user'), token: v('hst-token') }); showToast('Saved'); loadHosting(); } catch (e) { showToast(e.message, 'error'); } },
+        'hosting-test': async t => { t.disabled = true; t.textContent = 'Testing…'; try { const r = await apiRequest('POST', '/hosting/' + encodeURIComponent(t.dataset.id) + '/test', {}); showToast(r.note, r.ok ? undefined : 'error'); } catch (e) { showToast(e.message, 'error'); } loadHosting(); },
+        'hosting-delete': async t => { const a = hostCtx.accounts.find(x => String(x.id) === t.dataset.id); if (!a || !confirm('Delete the hosting account "' + a.name + '"? Sites tied to it must be untied first.')) return; try { await apiRequest('DELETE', '/hosting/' + encodeURIComponent(t.dataset.id)); showToast('Deleted'); loadHosting(); } catch (e) { showToast(e.message, 'error'); } },
+        'hosting-tie': async t => { const sel = document.getElementById('hst-tie-' + t.dataset.id); if (!sel || !sel.value) { showToast('Choose a site first', 'error'); return; } try { await apiRequest('POST', '/sites/' + encodeURIComponent(sel.value) + '/hosting', { account_id: Number(t.dataset.id) }); loadHosting(); } catch (e) { showToast(e.message, 'error'); } },
+        'hosting-untie': async t => { try { await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/hosting', { account_id: null }); loadHosting(); } catch (e) { showToast(e.message, 'error'); } },
+        'hosting-where': async t => { const o = document.getElementById('hst-where-' + t.dataset.id); if (o) o.textContent = 'Asking the host…'; try { const r = await apiRequest('GET', '/sites/' + encodeURIComponent(t.dataset.id) + '/hosting'); if (o) o.textContent = r.domain_found ? 'Document root: ' + r.docroot : r.note; } catch (e) { if (o) o.textContent = e.message; } },
         'cfs-edit': t => ssForm(t.dataset.id), 'cfs-preview': () => ssSend(true), 'cfs-cancel': () => ['cfs-box', 'cfa-box'].forEach(b => { const h = document.getElementById(b); if (h) setContent(h); }),
         'cfs-save': () => { if (confirm('Change this setting at Cloudflare now? The old value is kept in the log and you can undo it from the Sites page.')) ssSend(false); },
         'cfdns-cancel': () => { const h = document.getElementById('cfd-editor'); if (h) setContent(h); },

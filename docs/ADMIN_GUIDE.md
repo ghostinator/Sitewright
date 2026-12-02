@@ -328,3 +328,16 @@ The **Robots.txt** page (administrators) works for any site chosen in the header
 **SSL and security settings.** In the *SSL and security* card, a **Change** button sits next to each setting Sitewright can edit: encryption mode (flexible, full, strict; never off), minimum TLS, TLS 1.3, always https, automatic https rewrites, security level, challenge passage, browser cache time, cache level, Brotli, HTTP/3, Early Hints, Rocket Loader, e-mail address hiding, hotlink protection and development mode. Pick a value and press *Preview* to see the change and any warning (for example that strict mode needs a valid certificate on the site's own server, or that TLS 1.3 only locks out older programs); *Save to Cloudflare* applies it. Sitewright refuses when the setting changed at Cloudflare since it was shown, and refuses always-https on a site that is not on https. Every change keeps the old value in the log and can be undone from the Sites page while the setting still has the value Sitewright set. HSTS stays on hold.
 
 **AI and crawlers.** The *AI and crawlers* card has the same **Change** button for four of Cloudflare's bot settings: its own robots.txt rules, blocking AI bots (do not block, only on pages with ads, every page), bot fight mode and crawler protection. They work exactly like the SSL settings (preview, warning, stale refusal, log, undo). Cloudflare's finer AI settings (training, search, user agents) stay read-only until its API for them is documented.
+
+
+## Hosting
+
+The **Hosting** page (administrators) lists the hosting accounts Sitewright knows about. In this version it reads only.
+
+1. In cPanel, open *Manage API Tokens* and create a token for Sitewright. Copy it when cPanel shows it; cPanel never shows it again.
+2. On the Hosting page press *Add a cPanel account* and enter a name, the host name of the server (for example `server.example`, no https:// and no path), the cPanel user name and the token. Sitewright keeps the token encrypted and never shows it again; leave the field empty when you edit to keep it.
+3. Press *Test connection*. Sitewright asks the host for its domains and says how many it found.
+4. **Several sites can share one account.** Use *Tie a site to this account* for each site that lives on it. A site belongs to one account at a time; *Untie* removes the link. An account that still has sites cannot be deleted.
+5. *Where is it?* next to a tied site asks the host for that site's document root, or says the domain is not on that account.
+
+Only an account's owner-chosen host is contacted, and only when you press a button. Publishing robots.txt, reading logs and certificates come in later steps.

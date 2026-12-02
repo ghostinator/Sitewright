@@ -1431,3 +1431,12 @@ test('Cloudflare page: AI card shows Change for the four editable bot settings o
   SW.renderCloudflareConsole(box, { id: 3, name: 'X' }, d);
   assert.ok(dom.window.document.getElementById('cfa-box')); assert.equal(box.querySelectorAll('[data-action="cfs-edit"]').length, 4);
 });
+
+test('Hosting page: accounts show their tied sites, an untied-sites selector, never a token, and hostile text stays inert', () => {
+  const { dom, SW, box } = load(); const bad = '<img src=x onerror=alert(1)>';
+  const accounts = [{ id: 1, name: bad, host: 'server.example', port: 2083, username: 'bob', has_token: true, last_test_at: '2026-12-02 10:00:00', last_test_ok: 1, last_test_note: bad, sites: [{ id: 7, name: 'Shop' }] }, { id: 2, name: 'Second', host: 'b.example', port: 2083, username: 'amy', has_token: true, last_test_at: null, last_test_ok: null, last_test_note: '', sites: [] }];
+  SW.renderHosting(box, accounts, [{ id: 7, name: 'Shop' }, { id: 8, name: 'Blog' }]);
+  assert.equal(box.querySelectorAll('[data-action="hosting-test"]').length, 2); assert.equal(box.querySelectorAll('[data-action="hosting-where"]').length, 1); assert.equal(box.querySelectorAll('[data-action="hosting-untie"]').length, 1);
+  const sel = dom.window.document.getElementById('hst-tie-1'); assert.deepEqual([...sel.options].map(o => o.text), ['Tie a site to this account…', 'Blog'], 'a site already tied is not offered again');
+  assertInert(box, bad, 'hosting'); assert.ok(!/token/i.test(box.textContent.replace(/API token/gi, '')), 'no token text');
+});

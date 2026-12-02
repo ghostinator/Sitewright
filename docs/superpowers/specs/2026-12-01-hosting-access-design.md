@@ -1,6 +1,6 @@
 # Hosting access: cPanel, then SSH (design, draft for the owner's approval)
 
-Status: DRAFT, waiting for the owner's approval. Nothing here is built. Generic on purpose: the repository is public, so no host names, addresses, accounts or secrets appear here or in any commit.
+Status: APPROVED by the owner on 2026-12-02 (with one addition: several sites can share one cPanel account, so accounts are separate records that sites are tied to). Release 1 is built. Generic on purpose: the repository is public, so no host names, addresses, accounts or secrets appear here or in any commit.
 
 ## Intent
 Sitewright already reads and changes what a site has at Cloudflare. The owner wants the same for the host behind the site: **read logs, publish files such as robots.txt, renew certificates, and more**, from one place, with the same safety habits (separate credential, preview, log with the old value, undo, read first).
@@ -61,7 +61,7 @@ Preview before apply; stale refusal; typed confirmation for anything that remove
 2. Publish robots.txt through cPanel (diff, stale refusal, log, undo). llms.txt and security.txt follow the same path.
 3. Log summaries, the Traffic and 404 views, and the first reviewer rules.
 4. SSH accounts: host-key pinning, the same read and publish operations on the owner's own server.
-5. Certificate renewal with ACME where the host's own renewal is not enough.
+5. Install the certificates Sitewright already issues (the Certificates page) into cPanel hosts, and read certificate status from the host (its `SSL::installed_hosts` call exists, but its result fields were not confirmed in release 1, so none are assumed).
 6. DNS at the host (cPanel zone editor and similar) reusing the DNS editor's checks.
 
 ## Calls I made (the owner can overrule)

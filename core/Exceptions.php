@@ -112,3 +112,6 @@ final class DnsProviderException extends \RuntimeException {}
 
 /** A Cloudflare call that failed; the message is a sentence safe to show (never the token). */
 final class CloudflareException extends \RuntimeException {}
+
+/** A refusal or failure from a cPanel host; the message is a sentence safe to show (never the token). */
+final class CpanelException extends \RuntimeException {}
