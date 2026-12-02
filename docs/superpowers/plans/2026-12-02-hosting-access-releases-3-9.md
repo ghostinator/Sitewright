@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - No secrets, host names, addresses, account names or paths of real accounts in git, logs or error messages (the repo is public).
-- Never store raw log lines, visitor IPs or email addresses; store counts and summaries only.
+- Summaries are the default and are what the pages show first. **Owner decision (2026-12-02):** a raw copy of a log is also kept so it can be read and downloaded: administrators only, size-capped, kept for a number of days the owner can change (default 30, then deleted), listed in docs/NETWORK_AND_PRIVACY.md. Email addresses are never stored (counts only).
 - Anything that writes follows: preview, confirm, write, read back, log in `hosting_changes` + Audit, undo only while unchanged.
 - Everything that reads saves a copy with a time (same pattern as `saveDomains` / `saveDocroot`).
 - Unknown cPanel result fields are never assumed: each release starts with a live probe (scratch script, not committed) whose real field names go into the fixtures.
@@ -73,31 +73,37 @@ Smallest step: same path as robots.txt, new file names.
 
 (Release 9 later adds installing the certificates Sitewright already issues; out of scope here.)
 
-## Release 5: Disk and bandwidth use
+## Release 5: Disk and bandwidth use, and where it goes
 
-- [ ] **Step 1: Probe** `Quota::get_quota_info` (UAPI), `Bandwidth::query` / `StatsBar::get_stats` (display=diskusage|bandwidthusage); record fields.
-- [ ] **Step 2: Failing tests** `test_usage_percent_of_limit`, `test_unlimited_reads_as_null_not_zero`, `test_usage_is_per_account_and_labelled_so` (shared by all sites on the account).
-- [ ] **Step 3: Implement** `usage` reader in `HostingFacts`; store used, limit, percent, month.
-- [ ] **Step 4: UI** one line per site with "shared across N sites" when the account has several. Flag at 85%.
-- [ ] **Step 5: Suites, deploy, commit.** Test file `tests/89_hosting_facts_usage.php`.
+**Owner decision:** not just how much, but where it is used (which site, which folder, which domain).
 
-## Release 6: PHP error log (summary only)
+- [ ] **Step 1: Probe** `Quota::get_quota_info`; per-domain bandwidth (`Bandwidth::query`, API 2 `Stats`/`StatsBar`, whichever the host offers); per-folder disk use (cPanel's Disk Usage data, or sizes of each top-level folder in the account's home from `Fileman::list_files` with sizes, or API 2 `Fileman::getdiskinfo`). Record real fields and which hosts offer which.
+- [ ] **Step 2: Failing tests** `test_usage_percent_of_limit`, `test_unlimited_reads_as_null_not_zero`, `test_disk_rows_are_matched_to_sites_by_saved_docroot`, `test_unmatched_folders_are_listed_as_other`, `test_bandwidth_rows_are_matched_to_sites_by_domain`, `test_account_totals_say_shared_across_n_sites`.
+- [ ] **Step 3: Implement** `usage` reader: account totals (used, limit, percent, month) plus top 15 rows of disk by folder and bandwidth by domain, each row tied to a Sitewright site when its folder equals a saved docroot or its domain equals a site's; others labelled by folder or domain.
+- [ ] **Step 4: UI** a table under From your host: Where | Disk | Bandwidth | Share of account; flag at 85% of the account limit, and a row over a third of the account's disk.
+- [ ] **Step 5: Suites, deploy, commit.** Test `tests/91_hosting_facts_usage.php`.
 
-- [ ] **Step 1: Probe** `Fileman::get_file_content` on `error_log` in the docroot and in `~/logs`; size, encoding, and whether `Fileman::list_files` shows it. Cap read size (last 64 KB if the host offers a range, else skip files over 1 MB).
-- [ ] **Step 2: Failing tests** `test_errors_grouped_by_message_with_counts`, `test_paths_and_ips_are_stripped_before_saving`, `test_huge_log_is_capped`, `test_no_log_file_says_none_found`.
-- [ ] **Step 3: Implement** `errors` reader: group by normalised message (file paths reduced to the file name, numbers collapsed), keep the top 10 with count and last-seen time.
-- [ ] **Step 4: UI** a short table, "Fatal / Warning / Notice" counts first.
-- [ ] **Step 5: Suites, deploy, commit.** Test `tests/90_hosting_facts_errors.php`.
+## Release 6: PHP error log
 
-## Release 7: Access logs (summary only)
+**Owner decision:** summary by default; a raw copy is kept and can be shown in an easier-to-read form.
+
+- [ ] **Step 1: Probe** `Fileman::get_file_content` on `error_log` in the docroot and in `~/logs`; size, encoding, range support. Cap the read (last 256 KB, or skip files over 5 MB and say so).
+- [ ] **Step 2: Failing tests** `test_errors_grouped_by_message_with_counts`, `test_raw_copy_kept_capped_and_expired_after_retention_days`, `test_raw_copy_is_admin_only`, `test_readable_view_parses_time_level_file_line_message`, `test_no_log_file_says_none_found`.
+- [ ] **Step 3: Implement** `errors` reader (summary: top 10 messages with count, level, last seen) and a raw-copy store (`site_hosting_raw(site_id, kind, body_gz, taken_at, bytes)`, migration 059, shared with release 7); a worker tick deletes copies older than the retention setting (Settings: default 30 days).
+- [ ] **Step 4: UI** summary table; "Show the log" opens a readable table (time, level, file:line, message; filters by level and text); "Download raw" gives the copy as it was read.
+- [ ] **Step 5: Suites, deploy, commit.** Test `tests/92_hosting_facts_errors.php`.
+
+## Release 7: Access logs
+
+**Owner decision:** same as release 6: summary first, raw copy kept and readable, download available.
 
 Known blocker: the monthly archives are `.gz` and `get_file_content` rejects binary.
 
-- [ ] **Step 1: Probe** for a way to read them: `Fileman::get_file_content` on the current un-gzipped domlog if the host exposes one; otherwise the cPanel file download endpoint `/cpsessN/download?file=...` through `CpanelClient` (new `download(string $path, int $maxBytes): string`). Record which works on each host type.
-- [ ] **Step 2: Failing tests** with a small gzip fixture: `test_gunzip_capped_at_5mb`, `test_counts_requests_status_classes_top_paths_bots`, `test_bot_user_agents_grouped_never_ips`, `test_404_paths_top_20`, `test_ungzippable_file_gives_plain_message`.
-- [ ] **Step 3: Implement** `CpanelClient::download` (GET, size-capped stream) and the `logs` reader: requests per day, status class counts, top 20 paths, top 20 404 paths, AI-crawler hits using the existing crawler list (grep `GPTBot` in `core/`). Save only the aggregate.
-- [ ] **Step 4: UI** a small table plus "404s worth redirecting" linking to the existing redirects feature.
-- [ ] **Step 5: Suites, deploy, commit.** Test `tests/91_hosting_facts_logs.php`.
+- [ ] **Step 1: Probe** for a way to read them: the cPanel file download endpoint (`/cpsessN/download?file=...`) through `CpanelClient` (new `download(string $path, int $maxBytes): string`) or the un-gzipped current domlog. Record which works on each host type.
+- [ ] **Step 2: Failing tests** with a small gzip fixture: `test_gunzip_capped_at_5mb`, `test_counts_requests_status_classes_top_paths_bots`, `test_bot_user_agents_grouped_in_the_summary`, `test_404_paths_top_20`, `test_readable_view_parses_combined_log_format`, `test_raw_copy_expires`, `test_ungzippable_file_gives_plain_message`.
+- [ ] **Step 3: Implement** `CpanelClient::download` and the `logs` reader: summary (requests per day, status classes, top 20 paths, top 20 404s, AI-crawler hits using the existing crawler list); the raw copy goes in `site_hosting_raw` (compressed, capped at 5 MB per site and kind).
+- [ ] **Step 4: UI** summary, "404s worth redirecting" (links to Redirect Rules), "Show the log" readable table (time, status, method, path, address, crawler name; filters), "Download raw".
+- [ ] **Step 5: Suites, deploy, commit.** Test `tests/93_hosting_facts_logs.php`. Add the raw-copy rows to NETWORK_AND_PRIVACY.md and ADMIN_GUIDE.md.
 
 ## Release 8: Backups list, cron jobs, email accounts (read only)
 
@@ -107,7 +113,7 @@ One release because each is one small reader and one table row.
 - [ ] **Step 2: Failing tests** `test_backups_newest_first_with_age`, `test_cron_lists_schedule_and_command_without_arguments_that_look_like_secrets`, `test_email_keeps_counts_per_domain_never_addresses`, one per block for the missing-function message.
 - [ ] **Step 3: Implement** the three readers. Cron commands: keep schedule plus the first word only (arguments may hold secrets). Email: keep the address count and per-domain counts only, not the addresses (they are personal data).
 - [ ] **Step 4: UI** three collapsed blocks under "From your host".
-- [ ] **Step 5: Suites, deploy, commit.** Test `tests/92_hosting_facts_misc.php`.
+- [ ] **Step 5: Suites, deploy, commit.** Test `tests/94_hosting_facts_misc.php`.
 
 ## Release 9: Install Sitewright's certificates on cPanel hosts (BUILT early as release 4c: HostingCerts, migration 058)
 
@@ -118,3 +124,8 @@ Depends on release 4. Uses `SSL::install_ssl` with the existing `Certificates` o
 - Spec coverage: logs, certs, robots.txt and more (user's list) are covered by releases 3–9; DNS at the host and SSH for the private host stay in the design doc as later stages.
 - Every release starts with a live probe because field names are unconfirmed; fixtures come from it.
 - Interfaces: `HostingFacts::read/saved` are defined in release 4 and reused by 5–8; `HostedFiles` only in release 3.
+
+## Added after release 4c
+
+- **Strict switch** (next): a button on the certificate card, shown when the host certificate is valid and on the host and Cloudflare is in Full, that previews and, only on an explicit confirm, sets the zone's SSL mode to Full (strict) through the existing Cloudflare setting editor (preview, stale-edit refusal, log, undo).
+- **SSH for the private server** (LLP, ghostinator.co): host key pinned, system `ssh`/`sftp`; then the same file publishing, certificate install and log reading there.

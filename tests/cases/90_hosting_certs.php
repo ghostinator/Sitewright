@@ -12,6 +12,7 @@ DnsProvider::$factories['fake'] = static fn (array $c) => new class($c) extends 
     public function domains(): ?array { return explode(',', $this->c['zones'] ?? 'shop.example'); }
     public function elsewhere(): array { return []; }
 };
+HostingCerts::$verifyWait = 0;
 $ok = fn ($d) => [200, [], json_encode(['result' => ['status' => 1, 'data' => $d, 'errors' => null]])];
 $posts = []; $installed = false; $notAfter = 0; $refuse = false;
 $setup = function () use ($db, $ed, $TOK, $B, $ok, &$posts, &$installed, &$notAfter, &$refuse) {
@@ -58,6 +59,13 @@ test('install pushes the leaf, key and chain with a POST, checks the host now li
     ok(str_contains($posts[0]['cert'], 'BEGIN CERTIFICATE') && str_contains($posts[0]['key'], 'PRIVATE KEY') && !str_contains($posts[0]['url'], 'PRIVATE'), 'key only in the body');
     $row = $db->fetchOne('SELECT * FROM sw_certificates'); eq([$row['host_fp'] === $row['fingerprint'], $row['host_error']], [true, null]); ok(HostingCerts::status($site)['certificate']['on_host']);
     ok(!str_contains((string)$db->fetchOne("SELECT detail FROM sw_audit_log WHERE action = 'hosting_cert_install'")['detail'], 'PRIVATE'));
+});
+test('a host whose web hosts have internal names (Spaceship) is installed for the site\'s own name, and a list that lags a moment is checked again', function () use ($setup, $issue, $db, $ed, $B, $ok, &$posts, &$installed, &$notAfter) {
+    [$site, $prov] = $setup(); HostingCerts::import($site, $prov, $ed); [$c] = $issue($site); $calls = 0;
+    fakeWeb(["$B/DomainInfo/domains_data" => $ok(['main_domain' => ['domain' => 'shop.example', 'documentroot' => '/h/a']]),
+        "$B/SSL/installed_hosts" => function () use ($ok, &$installed, &$notAfter, &$calls) { $calls++; return $ok([['servername' => 'internal-abc.host.test', 'ip' => '203.0.113.5', 'domains' => ['internal-abc.host.test', 'shop.example', 'www.shop.example'], 'certificate' => ['not_after' => ($installed && $calls >= 4) ? $notAfter : time() - 100]]]); },
+        "$B/SSL/install_ssl" => function ($r) use ($ok, &$posts, &$installed) { parse_str($r['body'], $b); $posts[] = $b; $installed = true; return $ok([]); }]);
+    ok(str_contains(HostingCerts::install($c, $ed), 'shop.example')); eq($posts[0]['domain'], 'shop.example'); ok($calls >= 4, 'asked again until the list showed it');
 });
 test('a refusal is kept as a sentence without the key, and the retry runs at most once an hour', function () use ($setup, $issue, $db, $ed, &$posts, &$refuse, &$installed) {
     [$site, $prov] = $setup(); HostingCerts::import($site, $prov, $ed); [$c] = $issue($site); $refuse = true;

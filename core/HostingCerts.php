@@ -11,6 +11,8 @@ namespace Sitewright\Core;
 final class HostingCerts
 {
     private const RETRY_SECONDS = 3600;
+    /** seconds between the checks that the host lists the installed certificate (0 in tests) */
+    public static int $verifyWait = 3;
 
     private static function host(int $siteId): string
     {
@@ -63,12 +65,16 @@ final class HostingCerts
             $t = HostingFiles::target($siteId); $client = $t['client']; $host = self::host($siteId); $bare = preg_replace('/^www\./', '', $host) ?? $host;
             preg_match_all('/-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----/s', $b['chain'], $m); $pems = $m[0] ?? []; if (!$pems) { throw new JobFailedException('The stored certificate cannot be read.', 500); }
             $leaf = array_shift($pems) . "\n"; $bundle = $pems ? implode("\n", $pems) . "\n" : '';
-            $domain = $host;
-            foreach ((array)($client->call('SSL', 'installed_hosts')['data'] ?? []) as $h) { $n = array_map('strtolower', array_merge((array)($h['domains'] ?? []), [(string)($h['servername'] ?? '')])); if (array_intersect($n, [$host, $bare, 'www.' . $bare]) && ($h['servername'] ?? '') !== '') { $domain = (string)$h['servername']; break; } }
+            // the name to install for: the site's own name from the host's list (Spaceship's web hosts are named internally, so the servername is not the site)
+            $domain = $host; $mine = static fn (array $h): bool => (bool)array_intersect(array_map('strtolower', (array)($h['domains'] ?? [])), [$host, $bare, 'www.' . $bare]);
+            foreach ((array)($client->call('SSL', 'installed_hosts')['data'] ?? []) as $h) { if ($mine($h)) { $names = array_map('strtolower', (array)$h['domains']); $domain = in_array($bare, $names, true) ? $bare : (in_array($host, $names, true) ? $host : (string)reset($names)); break; } }
             $client->post('SSL', 'install_ssl', ['domain' => $domain, 'cert' => $leaf, 'key' => $b['key'], 'cabundle' => $bundle]);
             $end = strtotime((string)$c['not_after'] . ' UTC'); $seen = false;
-            foreach ((array)($client->call('SSL', 'installed_hosts')['data'] ?? []) as $h) { if (($h['servername'] ?? '') === $domain && abs((int)($h['certificate']['not_after'] ?? 0) - $end) <= 5) { $seen = true; } }
-            if (!$seen) { throw new JobFailedException('The host accepted the certificate, but does not list it as installed. Check the host\'s SSL page.', 502); }
+            for ($try = 0; $try < 4 && !$seen; $try++) {   // the host's list can lag a moment behind the install
+                if ($try > 0 && self::$verifyWait > 0) { sleep(self::$verifyWait); }
+                foreach ((array)($client->call('SSL', 'installed_hosts')['data'] ?? []) as $h) { if ($mine($h) && abs((int)($h['certificate']['not_after'] ?? 0) - $end) <= 5) { $seen = true; } }
+            }
+            if (!$seen) { throw new JobFailedException('The host accepted the certificate, but its list does not show it yet. Press Read certificate in a minute to check; if it shows the new date, nothing more is needed.', 502); }
         } catch (JobFailedException | CpanelException $e) {
             $msg = mb_substr(preg_replace('/-----BEGIN [A-Z ]+-----.*/s', '[key removed]', $e->getMessage()) ?? '', 0, 280);
             $db->update('certificates', ['host_error' => $msg], ['id' => $certId]); throw new JobFailedException($msg, 502);
