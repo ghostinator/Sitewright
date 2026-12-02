@@ -6,7 +6,7 @@ namespace Sitewright\Core;
 /**
  * Files on a site's host, through the hosting account the site is tied to (cPanel or Spaceship): read a file, write one, and take a write back.
  * Every write keeps what it replaced in hosting_changes; an undo is refused when the file changed since Sitewright wrote it.
- * Calls: Fileman::get_file_content (documented: dir, file; answer content) and Fileman::save_file_content (documented: file, content, charsets; the directory is passed as dir).
+ * Calls (all documented, cPanel UAPI Fileman): get_file_content (dir, file), save_file_content (dir, file, content, from_charset, to_charset), trash_file (path).
  */
 final class HostingFiles
 {
@@ -36,6 +36,14 @@ final class HostingFiles
         catch (CpanelException $e) { throw new JobFailedException($e->getMessage(), 502); }
     }
 
+    /** Moves one file to the host's trash (reversible; never the permanent delete, which also removes folders). */
+    public static function trash(CpanelClient $c, string $dir, string $file): void
+    {
+        if (preg_match('#^/[A-Za-z0-9._/-]+$#', $dir) !== 1 || preg_match('/^[A-Za-z0-9._-]+$/', $file) !== 1) { throw new JobFailedException('That path is not safe to remove.', 400); }
+        try { $c->call('Fileman', 'trash_file', ['path' => rtrim($dir, '/') . '/' . $file]); }
+        catch (CpanelException $e) { throw new JobFailedException($e->getMessage(), 502); }
+    }
+
     private static function norm(?string $t): string { return str_replace("\r\n", "\n", (string)$t); }
 
     /**
@@ -53,17 +61,16 @@ final class HostingFiles
         Audit::log('hosting_write', isset($user['id']) ? (int)$user['id'] : null, (string)($user['username'] ?? ''), 'site #' . $siteId . ', ' . $file . ' (' . strlen($text) . ' bytes)' . ($before['exists'] ? ', replaced a file of ' . strlen((string)$before['content']) . ' bytes' : ', new file'));
     }
 
-    /** Takes the last write for the file back: the old content returns (a file that did not exist is left empty, which for robots.txt means everything is allowed). @return string a sentence */
+    /** Takes the last write for the file back: the old content returns (a file that did not exist is moved to the host's trash). @return string a sentence */
     public static function revert(int $siteId, string $file, array $user): string
     {
         $db = Database::getInstance();
         $c = $db->fetchOne('SELECT * FROM `' . $db->t('hosting_changes') . '` WHERE site_id = :s AND path LIKE :p AND undone_at IS NULL ORDER BY id DESC LIMIT 1', ['s' => $siteId, 'p' => '%/' . $file]) ?? throw new JobFailedException('Sitewright has not written ' . $file . ' on this site through hosting.', 409);
         $t = self::target($siteId); $now = self::read($t['client'], $t['docroot'], $file);
         if (!$now['exists'] || rtrim(self::norm($now['content'])) !== rtrim(self::norm((string)$c['after_text']))) { throw new JobFailedException('The file was changed on the host since Sitewright wrote it, so it is left as it is now.', 409); }
-        $restore = $c['before_existed'] ? (string)$c['before_text'] : '';
-        self::write($t['client'], $t['docroot'], $file, $restore);
+        if ($c['before_existed']) { self::write($t['client'], $t['docroot'], $file, (string)$c['before_text']); } else { self::trash($t['client'], $t['docroot'], $file); }
         $db->update('hosting_changes', ['undone_at' => gmdate('Y-m-d H:i:s')], ['id' => (int)$c['id']]);
         Audit::log('hosting_undo', isset($user['id']) ? (int)$user['id'] : null, (string)($user['username'] ?? ''), 'site #' . $siteId . ', ' . $file);
-        return $c['before_existed'] ? 'The earlier ' . $file . ' is back on the host.' : $file . ' on the host is now empty, which is the same as having none.';
+        return $c['before_existed'] ? 'The earlier ' . $file . ' is back on the host.' : $file . ' is removed from the host (it is in the host\'s trash), as it was before Sitewright wrote it.';
     }
 }
