@@ -1422,3 +1422,12 @@ test('Cloudflare page: SSL card shows Change only for listed settings and not fo
   SW.renderCloudflareConsole(box, { id: 3, name: 'X' }, d);
   assert.ok(dom.window.document.getElementById('cfs-box'), 'editor container'); assert.equal(box.querySelectorAll('[data-action="cfs-edit"]').length, 1); assert.equal(box.querySelector('[data-action="cfs-edit"]').dataset.id, 'min_tls_version');
 });
+
+test('Cloudflare page: AI card shows Change for the four editable bot settings only, with its own container', () => {
+  const { dom, SW, box } = load();
+  const o = (l) => [l, l]; const cat = {}; ['bot:is_robots_txt_managed', 'bot:ai_bots_protection', 'bot:fight_mode', 'bot:crawler_protection'].forEach(k => { cat[k] = { label: k, why: 'x', options: [o('a')] }; });
+  const d = { configured: true, zone: { name: 'x.example' }, fetched_at: '2026-12-01 10:00:00', review: { findings: [], silenced: [] }, settings_catalog: cat,
+    areas: { security: { data: { certificates: [], healthchecks: [], bot: { is_robots_txt_managed: true, ai_bots_protection: 'disabled', ai_training: 'disabled', fight_mode: false, crawler_protection: 'enabled' } } } } };
+  SW.renderCloudflareConsole(box, { id: 3, name: 'X' }, d);
+  assert.ok(dom.window.document.getElementById('cfa-box')); assert.equal(box.querySelectorAll('[data-action="cfs-edit"]').length, 4);
+});

@@ -9,7 +9,7 @@ $set = []; $calls = [];
 $reset = function (string $url = 'https://shop.example') use ($db, &$set, &$calls) {
     foreach (['sites', 'cloudflare_changes', 'audit_log', 'cloudflare_snapshot'] as $t) { $db->query("TRUNCATE sw_$t"); }
     Config::set('cloudflare', ['write_token' => 'cf_' . str_repeat('x', 40), 'skip_ips' => '', 'dmarc_rua' => []]);
-    $set = ['min_tls_version' => '1.0', 'ssl' => 'full', 'always_use_https' => 'off', 'browser_cache_ttl' => 14400, 'security_header' => ['strict_transport_security' => ['enabled' => false]]]; $calls = [];
+    $set = ['min_tls_version' => '1.0', 'ssl' => 'full', 'always_use_https' => 'off', 'browser_cache_ttl' => 14400, 'security_header' => ['strict_transport_security' => ['enabled' => false]], 'bot' => ['is_robots_txt_managed' => true, 'ai_bots_protection' => 'disabled', 'fight_mode' => false]]; $calls = [];
     return (int)$db->insert('sites', ['name' => 'Shop', 'base_url' => $url, 'secret_enc' => '', 'sync_enabled' => 0]);
 };
 $web = function () use ($API, $Z, &$set, &$calls) {
@@ -21,6 +21,10 @@ $web = function () use ($API, $Z, &$set, &$calls) {
             return $ok(['id' => $id, 'value' => $set[$id] ?? 'off']);
         };
     }
+    $pages["$API/zones/$Z/bot_management"] = function ($r) use (&$set, &$calls) {
+        if ($r['method'] === 'PUT') { $b = json_decode($r['body'], true); $calls[] = 'bot ' . json_encode($b); $set['bot'] = $b + $set['bot']; }
+        return [200, ['Content-Type' => 'application/json'], json_encode(['success' => true, 'errors' => [], 'result' => $set['bot']])];
+    };
     fakeWeb($pages);
 };
 $fail = function (callable $f): string { try { $f(); return ''; } catch (ResponseException $e) { return (string)$e->body; } };
@@ -56,4 +60,13 @@ test('always https is refused on a site that is not on https; strict mode warns 
 });
 test('without the token for changes nothing is attempted', function () use ($reset, $ed, $fail) {
     $id = $reset(); Config::set('cloudflare.write_token', ''); ok(str_contains($fail(fn () => CloudflareSettings::edit($id, ['setting' => 'ssl', 'value' => 'strict'], false, $ed)), 'token'));
+});
+test('bot settings: AI blocking and the managed robots.txt change with the right types, warn, log, undo; a setting Cloudflare did not report is refused', function () use ($db, $reset, $web, $ed, $fail, &$set, &$calls) {
+    $id = $reset(); $web();
+    $p = CloudflareSettings::edit($id, ['setting' => 'bot:ai_bots_protection', 'value' => 'block', 'expect' => 'disabled'], true, $ed); ok(count($p['warnings']) > 0); eq($calls, []);
+    CloudflareSettings::edit($id, ['setting' => 'bot:ai_bots_protection', 'value' => 'block', 'expect' => 'disabled'], false, $ed); eq($set['bot']['ai_bots_protection'], 'block'); eq($calls, ['bot {"ai_bots_protection":"block"}']);
+    CloudflareSettings::edit($id, ['setting' => 'bot:is_robots_txt_managed', 'value' => 'false', 'expect' => true], false, $ed); ok($set['bot']['is_robots_txt_managed'] === false, 'a real boolean is sent');
+    $c = $db->fetchOne("SELECT id FROM sw_cloudflare_changes WHERE target = 'bot:is_robots_txt_managed'"); CloudflareFixes::undo($id, (int)$c['id'], $ed); ok($set['bot']['is_robots_txt_managed'] === true);
+    eq(CloudflareSettings::label('setting_bot:ai_bots_protection'), 'Changed: Block AI bots');
+    unset($set['bot']['fight_mode']); ok(str_contains($fail(fn () => CloudflareSettings::edit($id, ['setting' => 'bot:fight_mode', 'value' => 'true'], true, $ed)), 'did not report'));
 });
