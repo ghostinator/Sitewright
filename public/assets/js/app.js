@@ -425,7 +425,20 @@
                 (a.sites || []).length ? el('ul', { class: 'hst-sites' }, ...a.sites.map(s => el('li', {}, el('span', {}, el('strong', { text: s.name }), s.url ? el('small', { class: 'text-muted', text: ' ' + s.url }) : null, s.docroot ? el('div', { class: 'text-muted hst-root' }, 'Folder on the host: ', el('code', { text: s.docroot }), ' ', el('small', { text: '(read ' + s.docroot_at + ' UTC)' })) : null), el('span', {}, (a.kind === 'mcp' ? '' : smallButton('Where is it?', 'hosting-where', s.id)), ' ', smallButton('Untie', 'hosting-untie', s.id)), el('span', { attrs: { id: 'hst-where-' + s.id }, class: 'text-muted hst-where' })))) : muted('No site is tied to this account yet.'),
                 el('p', {}, tie, ' ', smallButton('Tie', 'hosting-tie', a.id)));
         });
-        setContent(box, el('div', { attrs: { id: 'hst-form' } }), el('p', {}, smallButton('Add a cPanel account', 'hosting-add', 'cpanel', 'btn-primary'), ' ', smallButton('Add a Spaceship account (access token)', 'hosting-add', 'spaceship')), accounts.length ? el('div', { class: 'hst-grid' }, ...cards) : muted('No hosting accounts yet. Several sites can share one account: add it once, then tie each site to it.'), hostFilesCard(accounts));
+        setContent(box, el('div', { attrs: { id: 'hst-form' } }), el('p', {}, smallButton('Add a cPanel account', 'hosting-add', 'cpanel', 'btn-primary'), ' ', smallButton('Add a Spaceship account (access token)', 'hosting-add', 'spaceship')), accounts.length ? el('div', { class: 'hst-grid' }, ...cards) : muted('No hosting accounts yet. Several sites can share one account: add it once, then tie each site to it.'), hostFilesCard(accounts), hostFactsCard(accounts));
+    }
+    const hfxLine = (kind, f) => {
+        if (!f) return muted('Nothing read yet.'); const d = f.data || {}, when = ' (read ' + f.read_at + ' UTC)';
+        if (kind === 'ssl') { if (!d.found || !d.has_cert) return muted((d.note || 'No certificate found.') + when); return el('p', {}, el('span', { class: 'badge ' + (d.self_signed || d.days_left < 21 ? 'badge-bad' : 'badge-ok'), text: d.days_left < 0 ? 'Expired' : d.days_left + ' days left' }), ' ', muted('Ends ' + d.not_after + '; ' + (d.self_signed ? 'self-signed' : (d.issuer || 'unknown issuer')) + (d.auto ? ', renewed automatically by the host' : '') + when)); }
+        return muted('');
+    };
+    function hostFactsCard(accounts) {
+        const tied = accounts.filter(a => a.kind !== 'mcp').flatMap(a => a.sites || []); if (!tied.length) return null;
+        const sel = el('select', { attrs: { id: 'hfx-site' } }, ...tied.map(s => el('option', { text: s.name, attrs: { value: String(s.id) } })));
+        const out = el('div', { attrs: { id: 'hfx-out' } });
+        const show = async () => { try { const r = await apiRequest('GET', '/sites/' + encodeURIComponent(sel.value) + '/hosting/facts'); setContent(out, hfxLine('ssl', (r.facts || {}).ssl)); } catch (e) { setContent(out, muted(e.message)); } };
+        sel.addEventListener('change', show); show();
+        return el('div', { class: 'card' }, el('h4', { text: 'From your host' }), el('p', { class: 'text-muted', text: 'What the host says about a site. Sitewright keeps a copy of everything it reads, with the time, and never changes anything here.' }), el('p', {}, sel, ' ', smallButton('Read certificate', 'hfx-read', 'ssl')), out);
     }
     const hfCtx = { site: '', name: '', expect: null };
     function hostFilesCard(accounts) {
@@ -2743,6 +2756,7 @@
         'cfdns-add': () => renderDnsForm(null),
         'cfdns-edit': t => renderDnsForm(dnsCtx.recs[t.dataset.id]),
         'hosting-add': t => renderHostForm(document.getElementById('hst-form'), null, t.dataset.id), 'hosting-cancel': () => setContent(document.getElementById('hst-form')),
+        'hfx-read': async t => { const out = document.getElementById('hfx-out'); setContent(out, muted('Asking the host…')); try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(document.getElementById('hfx-site').value) + '/hosting/facts/' + encodeURIComponent(t.dataset.id), {}); setContent(out, hfxLine(r.kind, r)); } catch (e) { setContent(out, el('div', { class: 'alert alert-error', text: e.message })); } },
         'hf-open': async t => { const box = document.getElementById('hf-edit'); hfCtx.site = document.getElementById('hf-site').value; setContent(box, muted('Reading the file on the host…')); try { renderHostFile(box, await apiRequest('GET', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id))); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); } },
         'hf-save': async t => { if (!confirm('Write this file to the site\'s folder on its host now? The old file is kept and you can undo.')) return; const box = document.getElementById('hf-edit'); try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id), { content: document.getElementById('hf-text').value, expect: hfCtx.expect }); showToast(r.message, 'success'); renderHostFile(box, await apiRequest('GET', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id))); } catch (e) { showToast(e.message, 'error'); } },
         'hf-undo': async t => { if (!confirm('Put the earlier file back on the host?')) return; const box = document.getElementById('hf-edit'); try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id) + '/undo', {}); showToast(r.message, 'success'); renderHostFile(box, await apiRequest('GET', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id))); } catch (e) { showToast(e.message, 'error'); } },

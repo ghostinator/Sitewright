@@ -1436,7 +1436,8 @@ test('Hosting page: Site files card lists tied sites and opens llms.txt / securi
   const { dom, SW, box } = load();
   SW.renderHosting(box, [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [{ id: 7, name: 'Shop' }] }], [{ id: 7, name: 'Shop' }]);
   assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 2); assert.deepEqual([...dom.window.document.getElementById('hf-site').options].map(o => o.text), ['Shop']);
-  SW.renderHosting(box, [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [] }], []); assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 0);
+  assert.equal(box.querySelectorAll('[data-action="hfx-read"]').length, 1);
+  SW.renderHosting(box, [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [] }], []); assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 0); assert.equal(box.querySelectorAll('[data-action="hfx-read"]').length, 0);
 });
 
 test('Hosting page: accounts show their tied sites, an untied-sites selector, never a token, and hostile text stays inert', () => {

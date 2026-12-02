@@ -136,6 +136,8 @@ return [
     ['GET',    '/api/sites/{id}/hosting/file/{name}', $C . 'HostingController@fileView', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/hosting/file/{name}', $C . 'HostingController@fileSave', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/hosting/file/{name}/undo', $C . 'HostingController@fileUndo', ['role' => 'admin']],
+    ['GET',    '/api/sites/{id}/hosting/facts', $C . 'HostingController@facts', ['role' => 'admin']],
+    ['POST',   '/api/sites/{id}/hosting/facts/{kind}', $C . 'HostingController@factRead', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/cloudflare/setting', $C . 'CloudflareController@setting', ['role' => 'admin']],
     ['GET',    '/api/sites/{id}/cloudflare/redirects', $C . 'CloudflareController@redirects', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/cloudflare/redirects', $C . 'CloudflareController@redirectEdit', ['role' => 'admin', 'limit' => 'media']],

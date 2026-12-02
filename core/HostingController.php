@@ -43,4 +43,8 @@ final class HostingController
     }
 
     public function fileUndo(array $params): never { Response::success('Undone', ['message' => HostedFiles::undo(Validator::id($params['id'] ?? null), (string)($params['name'] ?? ''), $this->user())]); }
+
+    public function facts(array $params): never { Response::success('Host information', ['facts' => HostingFacts::saved(Validator::id($params['id'] ?? null))]); }
+
+    public function factRead(array $params): never { Response::success('Read from the host', HostingFacts::read(Validator::id($params['id'] ?? null), (string)($params['kind'] ?? ''))); }
 }
