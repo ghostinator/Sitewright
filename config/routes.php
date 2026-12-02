@@ -130,6 +130,7 @@ return [
     ['POST',   '/api/hosting', $C . 'HostingController@save', ['role' => 'admin']],
     ['POST',   '/api/hosting/{id}/test', $C . 'HostingController@test', ['role' => 'admin']],
     ['DELETE', '/api/hosting/{id}', $C . 'HostingController@delete', ['role' => 'admin']],
+    ['POST',   '/api/hosting/{id}/find', $C . 'HostingController@find', ['role' => 'admin']],
     ['GET',    '/api/sites/{id}/hosting', $C . 'HostingController@status', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/hosting', $C . 'HostingController@link', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/cloudflare/setting', $C . 'CloudflareController@setting', ['role' => 'admin']],

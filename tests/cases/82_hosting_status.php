@@ -28,3 +28,11 @@ test('a domain that is not on the account, a site with no account, and a failing
     HostingAccounts::link($s, $id, $ed); $r = HostingStatus::forSite($s); ok(!$r['domain_found'] && str_contains($r['note'], 'not on that cPanel account')); eq($r['docroot'], null);
     fakeWeb([$U => [401, [], '']]); $r = HostingStatus::forSite($s); ok(str_contains($r['note'], 'did not accept'));
 });
+test('finding sites: a preview lists the sites on the account, apply ties only the untied ones, a site tied to another account is left alone', function () use ($setup, $U, $ok, $ed, $db) {
+    [$id, $mk] = $setup(); fakeWeb([$U => $ok()]);
+    $a = $mk('main.example'); $b = $mk('www.shop.example'); $c = $mk('blog.main.example'); $mk('unrelated.example');
+    $other = HostingAccounts::save(['name' => 'Other', 'host' => 'other.example', 'username' => 'amy', 'token' => 'abcdEFGH1234abcdEFGH1234'], null, $ed)['id']; HostingAccounts::link($c, $other, $ed);
+    $p = HostingStatus::find($id, false, $ed); eq($p['domains'], 3); eq(array_column($p['matches'], 'state', 'name'), ['blog.main.example' => 'other', 'main.example' => 'new', 'www.shop.example' => 'new']); eq(HostingAccounts::forSite($a), null);
+    $r = HostingStatus::find($id, true, $ed); eq($r['tied'], 2); eq(HostingAccounts::forSite($a)['id'], $id); eq(HostingAccounts::forSite($b)['id'], $id); eq(HostingAccounts::forSite($c)['id'], $other);
+    eq(array_column(HostingStatus::find($id, true, $ed)['matches'], 'state', 'name')['main.example'], 'already');
+});

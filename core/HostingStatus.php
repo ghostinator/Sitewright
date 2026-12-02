@@ -46,6 +46,28 @@ final class HostingStatus
         return $r;
     }
 
+    /**
+     * The sites whose domain is on the account, found by asking the host for its domains. Preview lists them; apply ties the ones not already tied to another account.
+     * @return array{domains:int,matches:list<array{id:int,name:string,domain:string,docroot:string,state:string}>,tied:int}
+     */
+    public static function find(int $accountId, bool $apply, array $user): array
+    {
+        $db = Database::getInstance(); $a = $db->fetchOne('SELECT id, name, host, port, username, kind, endpoint FROM `' . $db->t('hosting_accounts') . '` WHERE id = :i', ['i' => $accountId]) ?? Response::notFound('Hosting account not found');
+        if ($a['kind'] === 'mcp') { Response::error('This kind of account does not list domains.', 409); }
+        try { $roots = self::docroots(CpanelClient::forAccount($a)->call('DomainInfo', 'domains_data')['data'] ?? []); }
+        catch (CpanelException $e) { Response::error($e->getMessage(), 502); }
+        $out = []; $tied = 0;
+        foreach ($db->fetchAll('SELECT id, name, base_url, hosting_account_id FROM `' . $db->t('sites') . '` ORDER BY name') as $s) {
+            $h = strtolower((string)parse_url((string)$s['base_url'], PHP_URL_HOST)); $bare = preg_replace('/^www\./', '', $h) ?? $h; $dom = isset($roots[$h]) ? $h : (isset($roots[$bare]) ? $bare : (isset($roots['www.' . $bare]) ? 'www.' . $bare : null));
+            if ($dom === null) { continue; }
+            $cur = $s['hosting_account_id'] === null ? null : (int)$s['hosting_account_id'];
+            $state = $cur === $accountId ? 'already' : ($cur === null ? 'new' : 'other');
+            if ($apply && $state === 'new') { HostingAccounts::link((int)$s['id'], $accountId, $user); $tied++; $state = 'tied'; }
+            $out[] = ['id' => (int)$s['id'], 'name' => (string)$s['name'], 'domain' => $dom, 'docroot' => $roots[$dom], 'state' => $state];
+        }
+        return ['domains' => count($roots), 'matches' => $out, 'tied' => $tied];
+    }
+
     /** @return array{account:?string,domain_found:bool,docroot:?string,note:string} */
     public static function forSite(int $siteId): array
     {

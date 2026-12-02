@@ -26,5 +26,11 @@ final class HostingController
         HostingAccounts::link(Validator::id($params['id'] ?? null), $acc, $this->user()); Response::success($acc === null ? 'Untied' : 'Tied', []);
     }
 
+    public function find(array $params): never
+    {
+        $in = Request::json(); $apply = ($in['apply'] ?? false) === true;
+        $r = HostingStatus::find(Validator::id($params['id'] ?? null), $apply, $this->user()); Response::success($apply ? ($r['tied'] . ' site' . ($r['tied'] === 1 ? '' : 's') . ' tied') : 'Sites found', $r);
+    }
+
     public function status(array $params): never { Response::success('Hosting', HostingStatus::forSite(Validator::id($params['id'] ?? null))); }
 }
