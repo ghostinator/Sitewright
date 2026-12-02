@@ -11,7 +11,7 @@ $good = ['name' => 'Main', 'host' => 'server.example', 'username' => 'bob', 'tok
 
 test('save refuses a bad host, a bad token and a bad port; a token is needed on add', function () use ($reset, $ed, $fail, $good, $TOK) {
     $reset();
-    foreach ([['host', 'https://server.example'], ['host', 'server.example/path'], ['host', '10.0.0.5'], ['host', 'localhost'], ['token', 'short'], ['token', 'has space has space 1234'], ['port', 22], ['username', 'a b']] as [$k, $v]) { ok($fail(fn () => HostingAccounts::save([$k => $v] + $good, null, $ed)) !== '', "$k $v refused"); }
+    foreach ([['host', 'ftp://server.example'], ['host', 'server.example/path'], ['host', '10.0.0.5'], ['host', 'localhost'], ['token', 'short'], ['token', 'has space has space 1234'], ['port', 22], ['username', 'a b']] as [$k, $v]) { ok($fail(fn () => HostingAccounts::save([$k => $v] + $good, null, $ed)) !== '', "$k $v refused"); }
     ok($fail(fn () => HostingAccounts::save(['token' => ''] + $good, null, $ed)) !== '');
     ok(HostingAccounts::save($good, null, $ed)['id'] > 0);
 });
@@ -33,4 +33,7 @@ test('several sites can be tied to one account; delete is refused until they are
     eq(array_column(HostingAccounts::list()[0]['sites'], 'name'), ['one', 'two']); eq(HostingAccounts::forSite($b)['id'], $id); ok(!array_key_exists('secret_enc', HostingAccounts::forSite($b)));
     ok(str_contains($fail(fn () => HostingAccounts::delete($id, $ed)), 'Untie'));
     HostingAccounts::link($a, null, $ed); HostingAccounts::link($b, null, $ed); eq(HostingAccounts::forSite($a), null); HostingAccounts::delete($id, $ed); eq(HostingAccounts::list(), []);
+});
+test('a pasted address is reduced to its host and port', function () use ($db, $reset, $ed, $good) {
+    $reset(); HostingAccounts::save(['host' => 'https://Server.example:2083/cpsess1/frontend'] + $good, null, $ed); $r = $db->fetchOne('SELECT host, port FROM sw_hosting_accounts'); eq([$r['host'], (int)$r['port']], ['server.example', 2083]);
 });

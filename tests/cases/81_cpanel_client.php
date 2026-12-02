@@ -22,3 +22,6 @@ test('a refused token, a cPanel error, a login page and a dead host are sentence
     fakeWeb([$U => new Sitewright\Core\FetchException('Connection refused')]); $m = $msg(fn () => CpanelClient::forAccount($acct)->call('DomainInfo', 'domains_data')); ok(str_contains($m, 'Could not reach'));
     ok(str_contains($msg(fn () => CpanelClient::forAccount($acct)->call('Bad/Module', 'x')), 'valid'));
 });
+test('a redirect says the host is probably a website, naming where it went', function () use ($acct, $U, $msg) {
+    fakeWeb([$U => [301, ['Location' => 'https://www.company.example/'], '']]); $m = $msg(fn () => CpanelClient::forAccount($acct)->call('DomainInfo', 'domains_data')); ok(str_contains($m, 'www.company.example') && str_contains($m, 'not the cPanel server'), $m);
+});

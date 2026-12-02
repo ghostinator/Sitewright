@@ -334,8 +334,8 @@ The **Robots.txt** page (administrators) works for any site chosen in the header
 
 The **Hosting** page (administrators) lists the hosting accounts Sitewright knows about. In this version it reads only.
 
-1. In cPanel, open *Manage API Tokens* and create a token for Sitewright. Copy it when cPanel shows it; cPanel never shows it again.
-2. On the Hosting page press *Add a cPanel account* and enter a name, the host name of the server (for example `server.example`, no https:// and no path), the cPanel user name and the token. Sitewright keeps the token encrypted and never shows it again; leave the field empty when you edit to keep it.
+1. **Log in to cPanel itself** (not the registrar or hosting company dashboard) and open *Security, Manage API Tokens*; create a token for Sitewright and copy it when cPanel shows it (it never shows it again). The keys a registrar gives you (Namecheap's *API Access*, Spaceship's *API Manager*) are a different thing and will not work here. If *Manage API Tokens* is missing from your cPanel, the host has switched it off for your plan.
+2. On the Hosting page press *Add a cPanel account* and enter a name, the host name of the cPanel server: the address in your browser's address bar when cPanel is open (for example `server123.example-hosting.com`, or your own domain). It is not the hosting company's website. Pasting the whole address is fine; Sitewright keeps the host and port, the cPanel user name and the token. Sitewright keeps the token encrypted and never shows it again; leave the field empty when you edit to keep it.
 3. Press *Test connection*. Sitewright asks the host for its domains and says how many it found.
 4. **Several sites can share one account.** Use *Tie a site to this account* for each site that lives on it. A site belongs to one account at a time; *Untie* removes the link. An account that still has sites cannot be deleted.
 5. *Where is it?* next to a tied site asks the host for that site's document root, or says the domain is not on that account.

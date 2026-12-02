@@ -29,6 +29,7 @@ final class CpanelClient
         }
         $s = (int)$res['status'];
         if ($s === 401 || $s === 403) { throw new CpanelException('cPanel did not accept the token. Check the user name, that the token is current and not limited to other functions, and that this server may use the API.'); }
+        if ($s >= 300 && $s < 400) { $to = strtolower((string)parse_url((string)($res['headers']['location'] ?? $res['headers']['Location'] ?? ''), PHP_URL_HOST)); throw new CpanelException('The host sent the request on to ' . ($to !== '' ? mb_substr($to, 0, 80) : 'another address') . ', so this is probably a company website and not the cPanel server. Use the host name you see in your browser when you open cPanel.'); }
         $j = json_decode((string)$res['body'], true);
         if ($s >= 300 || !is_array($j) || !isset($j['result']) && !isset($j['status'])) { throw new CpanelException($s >= 300 ? 'The host answered HTTP ' . $s . '.' : 'That did not look like a cPanel answer (a login page or the wrong host?).'); }
         $r = is_array($j['result'] ?? null) ? $j['result'] : $j;

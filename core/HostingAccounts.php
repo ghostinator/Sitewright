@@ -31,7 +31,9 @@ final class HostingAccounts
     public static function save(array $in, ?int $id, array $user): array
     {
         $db = Database::getInstance(); $t = $db->t('hosting_accounts');
-        $name = trim((string)($in['name'] ?? '')); $host = strtolower(trim((string)($in['host'] ?? ''))); $username = trim((string)($in['username'] ?? '')); $token = trim((string)($in['token'] ?? '')); $port = (int)($in['port'] ?? 2083);
+        $name = trim((string)($in['name'] ?? '')); $host = strtolower(trim((string)($in['host'] ?? '')));
+        if (preg_match('#^https?://([^/:?\#]+)(?::(\d+))?(?:[/?\#].*)?$#i', $host, $m) === 1) { $host = $m[1]; if (($m[2] ?? '') !== '' && !isset($in['port'])) { $in['port'] = (int)$m[2]; } }
+        $username = trim((string)($in['username'] ?? '')); $token = trim((string)($in['token'] ?? '')); $port = (int)($in['port'] ?? 2083);
         if ($name === '' || mb_strlen($name) > 100) { self::fail('Give the account a name (up to 100 characters).'); }
         $isIp = filter_var($host, FILTER_VALIDATE_IP) !== false;
         if ($isIp ? filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false : preg_match(self::HOST, $host) !== 1) { self::fail('The host must be a public host name such as server.example, with no https:// and no path.'); }
