@@ -13,7 +13,7 @@ final class SpaceshipAccess
     public const GATEWAY = 'https://www.spaceship.com/gateway/api/v1/controlpanelaccess-ui/requestAutologinLink';
     private const WARMUP = ['https://www.spaceship.com/gateway/api/v1/activitycollection-ui/ipHash/get', 'https://www.spaceship.com/gateway/api/v1/identitybff/LoginStatus'];   // what the page asks for as it loads
     public const RETRIEVE = 'https://www.spaceship.com/gateway/api/v1/controlpanelaccess-ui/retreiveAutologinLink';   // (sic) the page's own spelling
-    private const POLLS = 5;   // the page itself asks every 3 seconds for 12
+    private const POLLS = 4;   // the page waits 3 seconds, then asks, up to four times (an earlier ask makes the link never arrive)
     /** Test seam: fn(int $milliseconds). */
     public static $sleeper = null;
     private const HOP_LIMIT = 6;
@@ -91,7 +91,7 @@ final class SpaceshipAccess
         if ($rid === null) { throw new CpanelException('Spaceship\'s answer had no request id. It looked like ' . mb_substr(self::shape($j), 0, 160) . '.'); }
         $link = null; $last = $j;   // the link is not in that answer: the page asks for it with the request id every 3 seconds, for up to 12
         for ($i = 0; $i < self::POLLS && $link === null; $i++) {
-            if ($i > 0) { $ms = 3000; if (self::$sleeper !== null) { (self::$sleeper)($ms); } else { usleep($ms * 1000); } }
+            $ms = 3000; if (self::$sleeper !== null) { (self::$sleeper)($ms); } else { usleep($ms * 1000); }   // always wait first, like the page
             try { $res = $http->request('POST', self::RETRIEVE, ['headers' => $gj ? array_merge($hdr, ['Cookie: ' . self::jarHeader($gj)]) : $hdr, 'body' => (string)json_encode(['requestId' => $rid]), 'follow' => false, 'max_bytes' => 1048576, 'timeout' => 25]); }
             catch (\Throwable $e) { throw new CpanelException('Could not reach Spaceship: ' . str_replace($token, '***', mb_substr($e->getMessage(), 0, 120))); }
             $gj = self::cookies((string)($res['headers']['set-cookie'] ?? '')) + $gj;
