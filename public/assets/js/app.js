@@ -514,7 +514,7 @@
     const SEV_BADGE = { high: 'badge-bad', medium: '', low: '', info: '' };
     function cfFindings(site, review, only) {
         const f = (review.findings || []).filter(x => !only || only.includes(x.area)); if (!f.length) return null;
-        return el('div', { class: 'card' }, el('h4', { text: 'Review: ' + f.length + ' thing' + (f.length === 1 ? '' : 's') + ' to look at' }),
+        return el('div', { class: 'card cf-review' }, el('h4', { text: 'Review: ' + f.length + ' thing' + (f.length === 1 ? '' : 's') + ' to look at' }),
             ...f.map(x => el('div', { class: 'cf-finding' }, el('p', {}, el('span', { class: 'badge ' + (SEV_BADGE[x.severity] || ''), text: x.severity }), ' ', el('strong', { text: x.title })), el('p', { class: 'text-muted', text: x.why }), x.evidence ? el('p', {}, el('code', { text: x.evidence })) : null,
                 el('p', {}, x.fix ? (/_edit$/.test(x.fix) ? el('button', { class: 'btn btn-sm btn-primary', text: 'Open the editor', attrs: { type: 'button' }, data: { action: 'email-edit', id: site.id } }) : el('button', { class: 'btn btn-sm btn-primary', text: 'Fix it', attrs: { type: 'button' }, data: { action: 'cloudflare-fix', id: site.id, fix: x.fix } })) : null, ' ', el('button', { class: 'btn btn-sm btn-secondary', text: 'Hide', attrs: { type: 'button' }, data: { action: 'cloudflare-hide', id: site.id, rule: x.rule } })))));
     }
