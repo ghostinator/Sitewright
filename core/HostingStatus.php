@@ -29,7 +29,7 @@ final class HostingStatus
     {
         $db = Database::getInstance(); $a = $db->fetchOne('SELECT id, host, port, username, kind, endpoint FROM `' . $db->t('hosting_accounts') . '` WHERE id = :i', ['i' => $id]) ?? Response::notFound('Hosting account not found');
         if ($a['kind'] === 'mcp') { return self::testMcp($a); }
-        try { $n = count(self::docroots(CpanelClient::forAccount($a)->call('DomainInfo', 'domains_data')['data'] ?? [])); $r = ['ok' => true, 'note' => 'Connected. ' . $n . ' domain' . ($n === 1 ? '' : 's') . ' on this account.', 'domains' => $n]; }
+        try { $roots = self::docroots(CpanelClient::forAccount($a)->call('DomainInfo', 'domains_data')['data'] ?? []); $n = count($roots); HostingAccounts::saveDomains((int)$a['id'], $roots); $r = ['ok' => true, 'note' => 'Connected. ' . $n . ' domain' . ($n === 1 ? '' : 's') . ' on this account.', 'domains' => $n]; }
         catch (CpanelException $e) { $r = ['ok' => false, 'note' => mb_substr($e->getMessage(), 0, 250), 'domains' => 0]; }
         $db->update('hosting_accounts', ['last_test_at' => gmdate('Y-m-d H:i:s'), 'last_test_ok' => $r['ok'] ? 1 : 0, 'last_test_note' => $r['note']], ['id' => $id]);
         return $r;
@@ -56,13 +56,14 @@ final class HostingStatus
         if ($a['kind'] === 'mcp') { Response::error('This kind of account does not list domains.', 409); }
         try { $roots = self::docroots(CpanelClient::forAccount($a)->call('DomainInfo', 'domains_data')['data'] ?? []); }
         catch (CpanelException $e) { Response::error($e->getMessage(), 502); }
-        $out = []; $tied = 0;
+        HostingAccounts::saveDomains($accountId, $roots); $out = []; $tied = 0;
         foreach ($db->fetchAll('SELECT id, name, base_url, hosting_account_id FROM `' . $db->t('sites') . '` ORDER BY name') as $s) {
             $h = strtolower((string)parse_url((string)$s['base_url'], PHP_URL_HOST)); $bare = preg_replace('/^www\./', '', $h) ?? $h; $dom = isset($roots[$h]) ? $h : (isset($roots[$bare]) ? $bare : (isset($roots['www.' . $bare]) ? 'www.' . $bare : null));
             if ($dom === null) { continue; }
             $cur = $s['hosting_account_id'] === null ? null : (int)$s['hosting_account_id'];
             $state = $cur === $accountId ? 'already' : ($cur === null ? 'new' : 'other');
             if ($apply && $state === 'new') { HostingAccounts::link((int)$s['id'], $accountId, $user); $tied++; $state = 'tied'; }
+            if ($state === 'already' || $state === 'tied') { HostingAccounts::saveDocroot((int)$s['id'], $roots[$dom]); }
             $out[] = ['id' => (int)$s['id'], 'name' => (string)$s['name'], 'domain' => $dom, 'docroot' => $roots[$dom], 'state' => $state];
         }
         return ['domains' => count($roots), 'matches' => $out, 'tied' => $tied];
@@ -78,7 +79,7 @@ final class HostingStatus
         $host = strtolower((string)parse_url((string)$site['base_url'], PHP_URL_HOST)); $bare = preg_replace('/^www\./', '', $host) ?? $host;
         try { $roots = self::docroots(CpanelClient::forAccount($a)->call('DomainInfo', 'domains_data')['data'] ?? []); }
         catch (CpanelException $e) { return ['account' => (string)$a['name'], 'domain_found' => false, 'docroot' => null, 'note' => $e->getMessage()]; }
-        $root = $roots[$host] ?? $roots[$bare] ?? $roots['www.' . $bare] ?? null;
+        $root = $roots[$host] ?? $roots[$bare] ?? $roots['www.' . $bare] ?? null; HostingAccounts::saveDomains((int)$a['id'], $roots); HostingAccounts::saveDocroot($siteId, $root);
         return ['account' => (string)$a['name'], 'domain_found' => $root !== null, 'docroot' => $root, 'note' => $root === null ? 'This domain is not on that cPanel account.' : ''];
     }
 }

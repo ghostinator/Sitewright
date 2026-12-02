@@ -19,9 +19,9 @@ final class HostingAccounts
     public static function list(): array
     {
         $db = Database::getInstance(); $out = [];
-        foreach ($db->fetchAll('SELECT id, name, kind, host, port, username, endpoint, tools_json, last_test_at, last_test_ok, last_test_note, created_at FROM `' . $db->t('hosting_accounts') . '` ORDER BY name, id') as $a) {
-            $a['id'] = (int)$a['id']; $a['port'] = (int)$a['port']; $a['has_token'] = true; $a['token_hint'] = self::hint((int)$a['id']); $a['tools'] = json_decode((string)($a['tools_json'] ?? ''), true) ?: []; unset($a['tools_json']);
-            $a['sites'] = array_map(static fn (array $s): array => ['id' => (int)$s['id'], 'name' => (string)$s['name'], 'url' => (string)parse_url((string)$s['base_url'], PHP_URL_HOST)], $db->fetchAll('SELECT id, name, base_url FROM `' . $db->t('sites') . '` WHERE hosting_account_id = :a ORDER BY name', ['a' => $a['id']]));
+        foreach ($db->fetchAll('SELECT id, name, kind, host, port, username, endpoint, tools_json, domains_json, domains_at, last_test_at, last_test_ok, last_test_note, created_at FROM `' . $db->t('hosting_accounts') . '` ORDER BY name, id') as $a) {
+            $a['id'] = (int)$a['id']; $a['port'] = (int)$a['port']; $a['has_token'] = true; $a['token_hint'] = self::hint((int)$a['id']); $a['tools'] = json_decode((string)($a['tools_json'] ?? ''), true) ?: []; unset($a['tools_json']); $a['domains'] = json_decode((string)($a['domains_json'] ?? ''), true) ?: (object)[]; unset($a['domains_json']);
+            $a['sites'] = array_map(static fn (array $s): array => ['id' => (int)$s['id'], 'name' => (string)$s['name'], 'url' => (string)parse_url((string)$s['base_url'], PHP_URL_HOST), 'docroot' => $s['hosting_docroot'], 'docroot_at' => $s['hosting_docroot_at']], $db->fetchAll('SELECT id, name, base_url, hosting_docroot, hosting_docroot_at FROM `' . $db->t('sites') . '` WHERE hosting_account_id = :a ORDER BY name', ['a' => $a['id']]));
             $out[] = $a;
         }
         return $out;
@@ -85,7 +85,7 @@ final class HostingAccounts
     {
         $db = Database::getInstance(); $s = $db->fetchOne('SELECT name FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]) ?? Response::notFound('Site not found');
         $a = null; if ($accountId !== null) { $a = $db->fetchOne('SELECT name FROM `' . $db->t('hosting_accounts') . '` WHERE id = :i', ['i' => $accountId]) ?? Response::notFound('Hosting account not found'); }
-        $db->update('sites', ['hosting_account_id' => $accountId], ['id' => $siteId]);
+        $db->update('sites', ['hosting_account_id' => $accountId, 'hosting_docroot' => null, 'hosting_docroot_at' => null], ['id' => $siteId]);   // what was read from the old account no longer applies
         self::audit($user, 'hosting_link', $s['name'] . ($a ? ' -> ' . $a['name'] : ' untied'));
     }
 
@@ -102,6 +102,18 @@ final class HostingAccounts
     {
         try { $t = self::token($id); } catch (\Throwable) { return 'unreadable (the app key changed?)'; }
         return strlen($t) . ' characters, ends …' . substr($t, -4);
+    }
+
+    /** Keeps what was just read from a host: the account's domains with their document roots (domain => root). */
+    public static function saveDomains(int $accountId, array $roots): void
+    {
+        ksort($roots); Database::getInstance()->update('hosting_accounts', ['domains_json' => json_encode($roots, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'domains_at' => gmdate('Y-m-d H:i:s')], ['id' => $accountId]);
+    }
+
+    /** Keeps the document root just read for a site (null when its domain is not on the account). */
+    public static function saveDocroot(int $siteId, ?string $docroot): void
+    {
+        Database::getInstance()->update('sites', ['hosting_docroot' => $docroot === null ? null : mb_substr($docroot, 0, 500), 'hosting_docroot_at' => gmdate('Y-m-d H:i:s')], ['id' => $siteId]);
     }
 
     /** The decrypted token. Only for building a request; never return it. */

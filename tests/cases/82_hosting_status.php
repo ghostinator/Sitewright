@@ -36,3 +36,11 @@ test('finding sites: a preview lists the sites on the account, apply ties only t
     $r = HostingStatus::find($id, true, $ed); eq($r['tied'], 2); eq(HostingAccounts::forSite($a)['id'], $id); eq(HostingAccounts::forSite($b)['id'], $id); eq(HostingAccounts::forSite($c)['id'], $other);
     eq(array_column(HostingStatus::find($id, true, $ed)['matches'], 'state', 'name')['main.example'], 'already');
 });
+test('what is read from a host is kept: the account\'s domains, and each site\'s document root; untying clears the root', function () use ($setup, $U, $ok, $ed) {
+    [$id, $mk] = $setup(); fakeWeb([$U => $ok()]); $s = $mk('www.shop.example'); HostingAccounts::link($s, $id, $ed);
+    eq(HostingAccounts::list()[0]['domains'] == (object)[], true, 'nothing read yet'); HostingStatus::test($id);
+    $l = HostingAccounts::list()[0]; eq($l['domains']['shop.example'], '/home/bob/shop.example'); ok($l['domains_at'] !== null); eq($l['sites'][0]['docroot'], null);
+    HostingStatus::forSite($s); $l = HostingAccounts::list()[0]; eq([$l['sites'][0]['docroot'], $l['sites'][0]['docroot_at'] !== null], ['/home/bob/shop.example', true]);
+    HostingAccounts::link($s, null, $ed); HostingAccounts::link($s, $id, $ed); eq(HostingAccounts::list()[0]['sites'][0]['docroot'], null, 'a new tie starts without the old reading');
+    HostingStatus::find($id, true, $ed); eq(HostingAccounts::list()[0]['sites'][0]['docroot'], '/home/bob/shop.example', 'finding sites keeps each root too');
+});

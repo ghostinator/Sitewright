@@ -19,6 +19,7 @@ final class HostingFiles
         try { $client = CpanelClient::forAccount($a); $roots = HostingStatus::docroots($client->call('DomainInfo', 'domains_data')['data'] ?? []); }
         catch (CpanelException $e) { throw new JobFailedException($e->getMessage(), 502); }
         $root = $roots[$host] ?? $roots[$bare] ?? $roots['www.' . $bare] ?? null;
+        HostingAccounts::saveDomains((int)$a['id'], $roots); HostingAccounts::saveDocroot($siteId, $root);   // whatever is read is kept
         if ($root === null) { throw new JobFailedException('This site\'s domain is not on that hosting account.', 409); }
         return ['account' => $a, 'client' => $client, 'docroot' => $root];
     }
