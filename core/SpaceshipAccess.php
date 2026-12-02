@@ -1,0 +1,76 @@
+<?php
+declare(strict_types=1);
+
+namespace Sitewright\Core;
+
+/**
+ * Spaceship shared hosting without a cPanel API token: the "cPanel access token" Spaceship's own page takes. That page posts {"token": ...} to Spaceship's gateway, which answers with a
+ * one-time sign-in link to the hosting server's cPanel; following it gives a cPanel session (cookies and a /cpsessNNN/ path), through which cPanel's normal API (/cpsessNNN/execute/...) works.
+ * Sitewright does the same steps, with its own honest User-Agent. The link must lead to a Spaceship hosting host; nothing else is followed. The token and the link never appear in a message.
+ */
+final class SpaceshipAccess
+{
+    public const GATEWAY = 'https://www.spaceship.com/gateway/api/v1/controlpanelaccess-ui/requestAutologinLink';
+    private const HOP_LIMIT = 6;
+
+    private static function allowedHost(string $h): bool { $h = strtolower($h); return $h === 'spaceship.host' || str_ends_with($h, '.spaceship.host') || $h === 'spaceship.com' || str_ends_with($h, '.spaceship.com'); }
+
+    /** The first https address anywhere in the gateway's answer. */
+    private static function findLink(mixed $n): ?string
+    {
+        if (is_string($n)) { return str_starts_with($n, 'https://') ? $n : null; }
+        if (is_array($n)) { foreach ($n as $v) { $l = self::findLink($v); if ($l !== null) { return $l; } } }
+        return null;
+    }
+
+    /** What the answer looked like, with no values: its keys and nesting, for a message when the link cannot be found. */
+    private static function shape(mixed $n, int $depth = 0): string
+    {
+        if (!is_array($n)) { return gettype($n); }
+        if ($depth >= 3) { return 'array'; }
+        $parts = []; foreach (array_slice($n, 0, 8, true) as $k => $v) { $parts[] = (is_int($k) ? '#' : preg_replace('/[^A-Za-z0-9_.-]/', '', (string)$k)) . ':' . self::shape($v, $depth + 1); }
+        return '{' . implode(', ', $parts) . '}';
+    }
+
+    /** @return array<string,string> cookie name => value from the Set-Cookie header(s), attributes dropped */
+    private static function cookies(string $header): array
+    {
+        $out = [];
+        if (preg_match_all('/(?:^|,\s*)([A-Za-z0-9_.-]+)=([^;,\s]*)/', $header, $m, PREG_SET_ORDER)) {
+            foreach ($m as $c) { if (!in_array(strtolower($c[1]), ['path', 'domain', 'expires', 'max-age', 'samesite', 'secure', 'httponly', 'priority'], true)) { $out[$c[1]] = $c[2]; } }
+        }
+        return $out;
+    }
+
+    private static function jarHeader(array $jar): string { return implode('; ', array_map(static fn ($k, $v) => $k . '=' . $v, array_keys($jar), $jar)); }
+
+    /** @return array{base:string,cookie:string,port:int} the session prefix (https://host:2083/cpsessNNN) and the cookie header value */
+    public static function session(array $account): array
+    {
+        $token = HostingAccounts::token((int)$account['id']); $http = SafeHttpClient::default();
+        $hdr = ['Content-Type: application/json', 'Accept: application/json', 'User-Agent: Sitewright/1 (hosting access)', 'z-lang: en-US', 'Origin: https://www.spaceship.com', 'Referer: https://www.spaceship.com/hosting/tools/cpanel-access/'];
+        try { $res = $http->request('POST', self::GATEWAY, ['headers' => $hdr, 'body' => (string)json_encode(['token' => $token]), 'follow' => false, 'max_bytes' => 1048576, 'timeout' => 25]); }
+        catch (\Throwable $e) { throw new CpanelException('Could not reach Spaceship: ' . str_replace($token, '***', mb_substr($e->getMessage(), 0, 120))); }
+        if ((int)$res['status'] === 403 && str_contains(strtolower((string)($res['headers']['cf-mitigated'] ?? '')), 'challenge')) { throw new CpanelException('Spaceship\'s page showed its bot check to this server, so it cannot sign in automatically right now.'); }
+        $j = json_decode((string)$res['body'], true);
+        if (!is_array($j)) { throw new CpanelException('Spaceship answered HTTP ' . (int)$res['status'] . ' with something that is not JSON.'); }
+        if (is_string($j['code'] ?? null) && str_contains($j['code'], 'Invalid')) { throw new CpanelException('Spaceship says the access token is invalid, expired or revoked. Make a new one in the hosting manager (cPanel access).'); }
+        if (is_string($j['code'] ?? null) && str_starts_with($j['code'], 'business.')) { throw new CpanelException('Spaceship refused it: ' . mb_substr((string)($j['detail'] ?? $j['code']), 0, 140)); }
+        $link = self::findLink($j);
+        if ($link === null) { throw new CpanelException('Spaceship\'s answer had no sign-in link. It looked like ' . mb_substr(self::shape($j), 0, 160) . '.'); }
+
+        $url = $link; $jar = []; $trail = [];
+        for ($hop = 0; $hop < self::HOP_LIMIT; $hop++) {
+            $p = parse_url($url); $h = strtolower((string)($p['host'] ?? ''));
+            if (($p['scheme'] ?? '') !== 'https' || !self::allowedHost($h)) { throw new CpanelException('The sign-in link leads to ' . mb_substr($h !== '' ? $h : 'an unexpected address', 0, 80) . ', which is not a Spaceship hosting server, so it was not followed.'); }
+            $port = (int)($p['port'] ?? 443); $headers = ['User-Agent: Sitewright/1 (hosting access)', 'Accept: text/html,application/json']; if ($jar) { $headers[] = 'Cookie: ' . self::jarHeader($jar); }
+            try { $r = $http->withPorts([$port])->request('GET', $url, ['headers' => $headers, 'follow' => false, 'max_bytes' => 1048576, 'timeout' => 25]); }
+            catch (\Throwable $e) { throw new CpanelException('Could not follow the sign-in link: ' . mb_substr($e->getMessage(), 0, 120)); }
+            $jar = self::cookies((string)($r['headers']['set-cookie'] ?? '')) + $jar; $s = (int)$r['status']; $trail[] = $s;
+            if ($s < 400 && preg_match('#^(https://[^/]+)(/cpsess\d+)#', $url, $m) === 1) { return ['base' => $m[1] . $m[2], 'cookie' => self::jarHeader($jar), 'port' => $port]; }
+            if ($s >= 300 && $s < 400 && !empty($r['headers']['location'])) { $next = Url::resolve($url, (string)$r['headers']['location']); if ($next !== null) { $url = $next; continue; } }
+            break;
+        }
+        throw new CpanelException('Following the sign-in link did not reach a cPanel session (HTTP ' . implode(', ', $trail) . ').');
+    }
+}

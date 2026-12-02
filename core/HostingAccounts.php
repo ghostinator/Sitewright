@@ -37,7 +37,11 @@ final class HostingAccounts
         if ($name === '' || mb_strlen($name) > 100) { self::fail('Give the account a name (up to 100 characters).'); }
         $kind = (string)($in['kind'] ?? 'cpanel'); $endpoint = null;
         if ($id !== null) { $k = $db->fetchOne("SELECT kind FROM `$t` WHERE id = :i", ['i' => $id]); if ($k) { $kind = (string)$k['kind']; } }
-        if ($kind === 'mcp') {
+        if (!in_array($kind, ['cpanel', 'mcp', 'spaceship'], true)) { self::fail('Unknown kind of hosting account.'); }
+        if ($kind === 'spaceship') {
+            $host = 'www.spaceship.com'; $port = 443; $tokenOk = static fn (string $x): bool => preg_match('/^[\x21-\x7E]{16,2000}$/D', $x) === 1; $isIp = false;   // an access token is a long signed string
+            $username = $token !== '' ? substr(sha1($token), 0, 16) : (string)($db->fetchOne("SELECT username FROM `$t` WHERE id = :i", ['i' => $id ?? 0])['username'] ?? '');
+        } elseif ($kind === 'mcp') {
             $endpoint = trim((string)($in['endpoint'] ?? '')); $u = parse_url($endpoint);
             $h = strtolower((string)($u['host'] ?? '')); $pp = (int)($u['port'] ?? 443);
             if (!is_array($u) || ($u['scheme'] ?? '') !== 'https' || isset($u['user']) || isset($u['fragment']) || strlen($endpoint) > 250 || preg_match('/\s/', $endpoint) === 1) { self::fail('The address must be an https:// address copied from the host\'s AI agent setup instructions.'); }
@@ -49,12 +53,12 @@ final class HostingAccounts
             $isIp = false;
         } else { $tokenOk = static fn (string $x): bool => preg_match(self::TOKEN, $x) === 1; }
         $isIp = $kind === 'mcp' ? true : filter_var($host, FILTER_VALIDATE_IP) !== false;
-        if ($kind !== 'mcp' && ($isIp ? filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false : preg_match(self::HOST, $host) !== 1)) { self::fail('The host must be a public host name such as server.example, with no https:// and no path.'); }
-        if ($kind !== 'mcp' && preg_match(self::USER, $username) !== 1) { self::fail('The cPanel user name is not valid.'); }
-        if ($kind !== 'mcp' && !in_array($port, [2083, 443], true)) { self::fail('The port must be 2083 (cPanel) or 443.'); }
+        if ($kind === 'cpanel' && ($isIp ? filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false : preg_match(self::HOST, $host) !== 1)) { self::fail('The host must be a public host name such as server.example, with no https:// and no path.'); }
+        if ($kind === 'cpanel' && preg_match(self::USER, $username) !== 1) { self::fail('The cPanel user name is not valid.'); }
+        if ($kind === 'cpanel' && !in_array($port, [2083, 443], true)) { self::fail('The port must be 2083 (cPanel) or 443.'); }
         $old = $id !== null ? ($db->fetchOne("SELECT id FROM `$t` WHERE id = :i", ['i' => $id]) ?? Response::notFound('Hosting account not found')) : null;
-        if ($old === null && !$tokenOk($token)) { self::fail($kind === 'mcp' ? 'Paste the access token from the host (no spaces).' : 'Paste the cPanel API token (letters and digits only, no spaces).'); }
-        if ($old !== null && $token !== '' && !$tokenOk($token)) { self::fail($kind === 'mcp' ? 'The access token must have no spaces.' : 'The cPanel API token must be letters and digits only, no spaces.'); }
+        if ($old === null && !$tokenOk($token)) { self::fail($kind !== 'cpanel' ? 'Paste the access token (no spaces).' : 'Paste the cPanel API token (letters and digits only, no spaces).'); }
+        if ($old !== null && $token !== '' && !$tokenOk($token)) { self::fail($kind !== 'cpanel' ? 'The access token must have no spaces.' : 'The cPanel API token must be letters and digits only, no spaces.'); }
         $dupe = $db->fetchOne("SELECT id FROM `$t` WHERE host = :h AND username = :u AND id <> :i", ['h' => $host, 'u' => $username, 'i' => $id ?? 0]);
         if ($dupe) { self::fail('That host and user are already added.', 409); }
         $row = ['name' => $name, 'host' => $host, 'port' => $port, 'username' => $username, 'kind' => $kind, 'endpoint' => $endpoint];

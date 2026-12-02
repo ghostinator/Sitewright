@@ -9,23 +9,28 @@ namespace Sitewright\Core;
  */
 final class CpanelClient
 {
-    private function __construct(private readonly string $host, private readonly int $port, private readonly string $user, private readonly string $token) {}
+    private function __construct(private readonly string $prefix, private readonly int $port, private readonly array $auth, private readonly string $secret) {}
+
+    private static function mask(string $secret, string $text): string { foreach (explode('|', $secret) as $p) { if (strlen($p) > 6) { $text = str_replace($p, '***', $text); } } return $text; }
 
     /** @param array<string,mixed> $account a row from HostingAccounts::forSite or list (id, host, port, username) */
     public static function forAccount(array $account): self
     {
-        return new self((string)$account['host'], (int)$account['port'], (string)$account['username'], HostingAccounts::token((int)$account['id']));
+        $token = HostingAccounts::token((int)$account['id']);
+        if (($account['kind'] ?? 'cpanel') === 'spaceship') { $x = SpaceshipAccess::session($account); return new self($x['base'], $x['port'], ['Cookie: ' . $x['cookie']], $x['cookie'] . '|' . $token); }   // a session instead of a token header
+        $port = (int)$account['port'];
+        return new self('https://' . $account['host'] . ($port === 443 ? '' : ':' . $port), $port, ['Authorization: cpanel ' . $account['username'] . ':' . $token], $token);
     }
 
     /** @param array<string,scalar> $params @return array<string,mixed> the decoded "result" of the UAPI answer (keys status, data, errors, ...) */
     public function call(string $module, string $function, array $params = []): array
     {
         if (preg_match('/^[A-Za-z0-9_]{1,40}$/D', $module . $function) !== 1) { throw new CpanelException('Not a valid cPanel function name.'); }
-        $url = 'https://' . $this->host . ($this->port === 443 ? '' : ':' . $this->port) . '/execute/' . $module . '/' . $function . ($params ? '?' . http_build_query($params) : '');
+        $url = $this->prefix . '/execute/' . $module . '/' . $function . ($params ? '?' . http_build_query($params) : '');
         try {
-            $res = SafeHttpClient::default()->withPorts([$this->port])->request('GET', $url, ['headers' => ['Authorization: cpanel ' . $this->user . ':' . $this->token, 'Accept: application/json'], 'follow' => false, 'max_bytes' => 4194304, 'timeout' => 25]);
+            $res = SafeHttpClient::default()->withPorts([$this->port])->request('GET', $url, ['headers' => array_merge($this->auth, ['Accept: application/json', 'User-Agent: Sitewright/1 (hosting access)']), 'follow' => false, 'max_bytes' => 4194304, 'timeout' => 25]);
         } catch (\Throwable $e) {
-            throw new CpanelException('Could not reach the host: ' . str_replace($this->token, '***', mb_substr($e->getMessage(), 0, 140)));
+            throw new CpanelException('Could not reach the host: ' . self::mask($this->secret, mb_substr($e->getMessage(), 0, 140)));
         }
         $s = (int)$res['status'];
         if ($s === 401 || $s === 403) { throw new CpanelException('cPanel did not accept the token. Check the user name, that the token is current and not limited to other functions, and that this server may use the API.'); }
@@ -33,7 +38,7 @@ final class CpanelClient
         $j = json_decode((string)$res['body'], true);
         if ($s >= 300 || !is_array($j) || !isset($j['result']) && !isset($j['status'])) { throw new CpanelException($s >= 300 ? 'The host answered HTTP ' . $s . '.' : 'That did not look like a cPanel answer (a login page or the wrong host?).'); }
         $r = is_array($j['result'] ?? null) ? $j['result'] : $j;
-        if ((int)($r['status'] ?? 0) !== 1) { $why = is_array($r['errors'] ?? null) && $r['errors'] ? (string)reset($r['errors']) : 'no reason given'; throw new CpanelException('cPanel refused it: ' . str_replace($this->token, '***', mb_substr($why, 0, 160))); }
+        if ((int)($r['status'] ?? 0) !== 1) { $why = is_array($r['errors'] ?? null) && $r['errors'] ? (string)reset($r['errors']) : 'no reason given'; throw new CpanelException('cPanel refused it: ' . self::mask($this->secret, mb_substr($why, 0, 160))); }
         return $r;
     }
 }

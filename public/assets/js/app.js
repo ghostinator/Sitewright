@@ -398,15 +398,15 @@
     const hostCtx = { accounts: [], sites: [] };
     const hostLabel = (text, input) => el('label', { class: 'cfd-wide' }, el('span', { text }), input);
     function renderHostForm(box, a, kind) {
-        kind = a ? a.kind : (kind || 'cpanel'); const mcp = kind === 'mcp';
+        kind = a ? a.kind : (kind || 'cpanel'); const mcp = kind === 'mcp', sp = kind === 'spaceship';
         const f = (id, v, type, ph) => el('input', { attrs: { id, type: type || 'text', value: v || '', placeholder: ph || '', autocomplete: type === 'password' ? 'new-password' : 'off', maxlength: '250' } });
         setContent(box, el('div', { class: 'cfd-box' }, el('h4', { text: a ? 'Edit ' + a.name : (mcp ? 'Add a Spaceship (MCP) account' : 'Add a cPanel account') }),
-            a ? null : el('p', {}, smallButton('cPanel API token', 'hosting-add', 'cpanel', mcp ? 'btn-secondary' : 'btn-primary'), ' ', smallButton('Spaceship access token (MCP)', 'hosting-add', 'mcp', mcp ? 'btn-primary' : 'btn-secondary')),
+            a ? null : el('p', {}, smallButton('cPanel API token', 'hosting-add', 'cpanel', kind === 'cpanel' ? 'btn-primary' : 'btn-secondary'), ' ', smallButton('Spaceship cPanel access token', 'hosting-add', 'spaceship', sp ? 'btn-primary' : 'btn-secondary'), ' ', smallButton('Spaceship MCP token', 'hosting-add', 'mcp', mcp ? 'btn-primary' : 'btn-secondary')),
             el('div', { class: 'cfd-form', attrs: { 'data-kind': kind } }, hostLabel('Name', f('hst-name', a && a.name, 'text', 'e.g. Main hosting')),
-                mcp ? hostLabel('MCP server address', f('hst-endpoint', a && a.endpoint, 'text', 'https://… (from the AI agent setup instructions)')) : hostLabel('Host', f('hst-host', a && a.host, 'text', 'server.example')),
-                mcp ? null : hostLabel('cPanel user', f('hst-user', a && a.username)),
+                mcp ? hostLabel('MCP server address', f('hst-endpoint', a && a.endpoint, 'text', 'https://… (from the AI agent setup instructions)')) : sp ? null : hostLabel('Host', f('hst-host', a && a.host, 'text', 'server.example')),
+                (mcp || sp) ? null : hostLabel('cPanel user', f('hst-user', a && a.username)),
                 hostLabel(a ? 'Token (leave empty to keep it)' : (mcp ? 'Access token' : 'API token'), f('hst-token', '', 'password'))),
-            el('p', { class: 'text-muted', text: mcp ? 'In the Spaceship hosting manager, open Manage, then Access: copy the server address from "AI Agent setup instructions" and generate an access token. The token has the same power as your account and expires; Sitewright keeps it encrypted.' : 'Create the token in cPanel under Manage API Tokens. Sitewright only reads from the host in this version, and keeps the token encrypted.' }),
+            el('p', { class: 'text-muted', text: sp ? 'In the Spaceship hosting manager, open Manage, then Access, and generate a token under cPanel access. Sitewright signs in to cPanel with it the way Spaceship\'s own cPanel access page does, then uses cPanel\'s API. The token expires on the date you choose; Sitewright keeps it encrypted.' : mcp ? 'In the Spaceship hosting manager, open Manage, then Access: copy the server address from "AI Agent setup instructions" and generate an access token. The token has the same power as your account and expires; Sitewright keeps it encrypted.' : 'Create the token in cPanel under Manage API Tokens. Sitewright only reads from the host in this version, and keeps the token encrypted.' }),
             el('p', {}, smallButton('Save', 'hosting-save', a ? a.id : '', 'btn-primary'), ' ', smallButton('Cancel', 'hosting-cancel', ''))));
         box.dataset.kind = kind;
     }
@@ -415,7 +415,7 @@
         const cards = accounts.map(a => {
             const free = sites.filter(s => !accounts.some(x => (x.sites || []).some(y => y.id === s.id)));
             const tie = el('select', { attrs: { id: 'hst-tie-' + a.id } }, el('option', { text: 'Tie a site to this account…', attrs: { value: '' } }), ...free.map(s => el('option', { text: s.name, attrs: { value: String(s.id) } })));
-            return el('div', { class: 'card' }, el('h4', { text: a.name }), el('p', { class: 'text-muted', text: a.kind === 'mcp' ? 'Spaceship MCP at ' + a.host : a.username + ' at ' + a.host + ':' + a.port }),
+            return el('div', { class: 'card' }, el('h4', { text: a.name }), el('p', { class: 'text-muted', text: a.kind === 'mcp' ? 'Spaceship MCP at ' + a.host : a.kind === 'spaceship' ? 'Spaceship cPanel access' : a.username + ' at ' + a.host + ':' + a.port }),
                 el('p', { class: 'text-muted', text: 'Stored token: ' + (a.token_hint || 'none') }),
                 a.last_test_at ? el('p', {}, el('span', { class: 'badge ' + (Number(a.last_test_ok) === 1 ? 'badge-ok' : 'badge-bad'), text: Number(a.last_test_ok) === 1 ? 'Connected' : 'Not working' }), ' ', muted(a.last_test_note + ' (' + a.last_test_at + ' UTC)')) : muted('Not tested yet.'),
                 el('p', {}, smallButton('Test connection', 'hosting-test', a.id, 'btn-primary'), ' ', smallButton('Edit', 'hosting-edit', a.id), ' ', smallButton('Delete', 'hosting-delete', a.id)),
