@@ -71,11 +71,11 @@ final class HostingFiles
     }
 
     /** Takes the last write for the file back: the old content returns (a file that did not exist is moved to the host's trash). @return string a sentence */
-    public static function revert(int $siteId, string $file, array $user): string
+    public static function revert(int $siteId, string $file, array $user, string $sub = ''): string
     {
         $db = Database::getInstance();
         $c = $db->fetchOne('SELECT * FROM `' . $db->t('hosting_changes') . '` WHERE site_id = :s AND path LIKE :p AND undone_at IS NULL ORDER BY id DESC LIMIT 1', ['s' => $siteId, 'p' => '%/' . $file]) ?? throw new JobFailedException('Sitewright has not written ' . $file . ' on this site through hosting.', 409);
-        $t = self::target($siteId); $now = self::read($t['client'], $t['docroot'], $file);
+        $t = self::target($siteId); $t['docroot'] .= $sub; $now = self::read($t['client'], $t['docroot'], $file);
         if (!$now['exists'] || rtrim(self::norm($now['content'])) !== rtrim(self::norm((string)$c['after_text']))) { throw new JobFailedException('The file was changed on the host since Sitewright wrote it, so it is left as it is now.', 409); }
         if ($c['before_existed']) { self::write($t['client'], $t['docroot'], $file, (string)$c['before_text']); } else { self::trash($t['client'], $t['docroot'], $file); }
         $db->update('hosting_changes', ['undone_at' => gmdate('Y-m-d H:i:s')], ['id' => (int)$c['id']]);

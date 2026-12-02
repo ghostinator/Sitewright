@@ -425,8 +425,22 @@
                 (a.sites || []).length ? el('ul', { class: 'hst-sites' }, ...a.sites.map(s => el('li', {}, el('span', {}, el('strong', { text: s.name }), s.url ? el('small', { class: 'text-muted', text: ' ' + s.url }) : null, s.docroot ? el('div', { class: 'text-muted hst-root' }, 'Folder on the host: ', el('code', { text: s.docroot }), ' ', el('small', { text: '(read ' + s.docroot_at + ' UTC)' })) : null), el('span', {}, (a.kind === 'mcp' ? '' : smallButton('Where is it?', 'hosting-where', s.id)), ' ', smallButton('Untie', 'hosting-untie', s.id)), el('span', { attrs: { id: 'hst-where-' + s.id }, class: 'text-muted hst-where' })))) : muted('No site is tied to this account yet.'),
                 el('p', {}, tie, ' ', smallButton('Tie', 'hosting-tie', a.id)));
         });
-        setContent(box, el('div', { attrs: { id: 'hst-form' } }), el('p', {}, smallButton('Add a cPanel account', 'hosting-add', 'cpanel', 'btn-primary'), ' ', smallButton('Add a Spaceship account (access token)', 'hosting-add', 'spaceship')), accounts.length ? el('div', { class: 'hst-grid' }, ...cards) : muted('No hosting accounts yet. Several sites can share one account: add it once, then tie each site to it.'));
+        setContent(box, el('div', { attrs: { id: 'hst-form' } }), el('p', {}, smallButton('Add a cPanel account', 'hosting-add', 'cpanel', 'btn-primary'), ' ', smallButton('Add a Spaceship account (access token)', 'hosting-add', 'spaceship')), accounts.length ? el('div', { class: 'hst-grid' }, ...cards) : muted('No hosting accounts yet. Several sites can share one account: add it once, then tie each site to it.'), hostFilesCard(accounts));
     }
+    const hfCtx = { site: '', name: '', expect: null };
+    function hostFilesCard(accounts) {
+        const tied = accounts.filter(a => a.kind !== 'mcp').flatMap(a => a.sites || []); if (!tied.length) return null;
+        const sel = el('select', { attrs: { id: 'hf-site' } }, ...tied.map(s => el('option', { text: s.name, attrs: { value: String(s.id) } })));
+        return el('div', { class: 'card' }, el('h4', { text: 'Site files' }), el('p', { class: 'text-muted', text: 'Publish llms.txt (a short guide for AI assistants) or security.txt (who to contact about a security problem) into the site\'s folder on its host. You see the file first; the old one is kept and you can undo.' }),
+            el('p', {}, sel, ' ', smallButton('Open llms.txt', 'hf-open', 'llms'), ' ', smallButton('Open security.txt', 'hf-open', 'security')), el('div', { attrs: { id: 'hf-edit' } }));
+    }
+    function renderHostFile(box, d) {
+        hfCtx.name = d.name; hfCtx.expect = d.exists ? d.content : null;
+        setContent(box, el('h4', { text: d.file }), muted(d.exists ? 'On the host now: ' + d.path : 'Not on the host yet (' + d.path + '). Starting text below: edit it, then publish.'),
+            el('textarea', { attrs: { id: 'hf-text', rows: '10', spellcheck: 'false' }, class: 'hst-text', text: d.exists ? d.content : d.suggested }),
+            el('p', {}, smallButton('Publish to the host', 'hf-save', d.name, 'btn-primary'), ' ', d.can_undo ? smallButton('Undo my last publish', 'hf-undo', d.name) : ''));
+    }
+
     const loadHosting = async () => {
         const box = document.getElementById('hosting-area'); if (!box) return;
         try { const [d, sites] = await Promise.all([apiRequest('GET', '/hosting'), apiRequest('GET', '/sites/options')]); renderHosting(box, d.accounts || [], (sites || []).filter(s => s.id)); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
@@ -2729,6 +2743,9 @@
         'cfdns-add': () => renderDnsForm(null),
         'cfdns-edit': t => renderDnsForm(dnsCtx.recs[t.dataset.id]),
         'hosting-add': t => renderHostForm(document.getElementById('hst-form'), null, t.dataset.id), 'hosting-cancel': () => setContent(document.getElementById('hst-form')),
+        'hf-open': async t => { const box = document.getElementById('hf-edit'); hfCtx.site = document.getElementById('hf-site').value; setContent(box, muted('Reading the file on the host…')); try { renderHostFile(box, await apiRequest('GET', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id))); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); } },
+        'hf-save': async t => { if (!confirm('Write this file to the site\'s folder on its host now? The old file is kept and you can undo.')) return; const box = document.getElementById('hf-edit'); try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id), { content: document.getElementById('hf-text').value, expect: hfCtx.expect }); showToast(r.message, 'success'); renderHostFile(box, await apiRequest('GET', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id))); } catch (e) { showToast(e.message, 'error'); } },
+        'hf-undo': async t => { if (!confirm('Put the earlier file back on the host?')) return; const box = document.getElementById('hf-edit'); try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id) + '/undo', {}); showToast(r.message, 'success'); renderHostFile(box, await apiRequest('GET', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id))); } catch (e) { showToast(e.message, 'error'); } },
         'hosting-edit': t => renderHostForm(document.getElementById('hst-form'), hostCtx.accounts.find(a => String(a.id) === t.dataset.id)),
         'hosting-save': async t => { const v = i => { const x = document.getElementById(i); return x ? x.value.trim() : undefined; }; try { await apiRequest('POST', '/hosting', { id: t.dataset.id || undefined, kind: document.getElementById('hst-form').dataset.kind || 'cpanel', name: v('hst-name'), host: v('hst-host'), username: v('hst-user'), endpoint: v('hst-endpoint'), token: v('hst-token') }); showToast('Saved'); loadHosting(); } catch (e) { showToast(e.message, 'error'); } },
         'hosting-find': async t => {

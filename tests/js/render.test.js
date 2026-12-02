@@ -1432,6 +1432,13 @@ test('Cloudflare page: AI card shows Change for the four editable bot settings o
   assert.ok(dom.window.document.getElementById('cfa-box')); assert.equal(box.querySelectorAll('[data-action="cfs-edit"]').length, 4);
 });
 
+test('Hosting page: Site files card lists tied sites and opens llms.txt / security.txt; none tied, no card', () => {
+  const { dom, SW, box } = load();
+  SW.renderHosting(box, [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [{ id: 7, name: 'Shop' }] }], [{ id: 7, name: 'Shop' }]);
+  assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 2); assert.deepEqual([...dom.window.document.getElementById('hf-site').options].map(o => o.text), ['Shop']);
+  SW.renderHosting(box, [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [] }], []); assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 0);
+});
+
 test('Hosting page: accounts show their tied sites, an untied-sites selector, never a token, and hostile text stays inert', () => {
   const { dom, SW, box } = load(); const bad = '<img src=x onerror=alert(1)>';
   const accounts = [{ id: 1, name: bad, host: 'server.example', port: 2083, username: 'bob', has_token: true, last_test_at: '2026-12-02 10:00:00', last_test_ok: 1, last_test_note: bad, sites: [{ id: 7, name: 'Shop' }] }, { id: 2, name: 'Second', host: 'b.example', port: 2083, username: 'amy', has_token: true, last_test_at: null, last_test_ok: null, last_test_note: '', sites: [] }];

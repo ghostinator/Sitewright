@@ -33,4 +33,14 @@ final class HostingController
     }
 
     public function status(array $params): never { Response::success('Hosting', HostingStatus::forSite(Validator::id($params['id'] ?? null))); }
+
+    public function fileView(array $params): never { Response::success('File', HostedFiles::view(Validator::id($params['id'] ?? null), (string)($params['name'] ?? ''))); }
+
+    public function fileSave(array $params): never
+    {
+        $in = Request::json(); $r = HostedFiles::save(Validator::id($params['id'] ?? null), (string)($params['name'] ?? ''), (string)($in['content'] ?? ''), array_key_exists('expect', $in) ? ($in['expect'] === null ? null : (string)$in['expect']) : null, $this->user());
+        Response::success($r['message'], $r);
+    }
+
+    public function fileUndo(array $params): never { Response::success('Undone', ['message' => HostedFiles::undo(Validator::id($params['id'] ?? null), (string)($params['name'] ?? ''), $this->user())]); }
 }
