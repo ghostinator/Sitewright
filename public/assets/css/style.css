@@ -760,7 +760,7 @@ details.how-to ol { margin: 6px 0 0; padding-left: 20px; } details.how-to li { m
 .cf-grid > .card { margin-bottom: 0; min-width: 0; }
 .cf-grid > .cf-full { grid-column: 1 / -1; order: 1; }
 .cf-grid .table { width: 100%; }
-.cf-grid > .card:not(.cf-full) { max-height: 340px; overflow: auto; }
+.cf-grid > .card:not(.cf-full) { height: 340px; max-height: 340px; overflow: auto; }
 .cf-grid > .card:not(.cf-full) > h4 { position: sticky; top: 0; background: white; z-index: 1; margin-top: 0; padding-bottom: 8px; }
 .cf-grid > .card:not(.cf-full) .cf-wrap { max-height: none; overflow: visible; }
 .cf-review { max-height: 380px; overflow: auto; }
