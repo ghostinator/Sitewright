@@ -429,7 +429,12 @@
     }
     const hfxLine = (kind, f) => {
         if (!f) return muted('Nothing read yet.'); const d = f.data || {}, when = ' (read ' + f.read_at + ' UTC)';
-        if (kind === 'ssl') { if (!d.found || !d.has_cert) return muted((d.note || 'No certificate found.') + when); return el('p', {}, el('span', { class: 'badge ' + (d.self_signed || d.days_left < 21 ? 'badge-bad' : 'badge-ok'), text: d.days_left < 0 ? 'Expired' : d.days_left + ' days left' }), ' ', muted('Ends ' + d.not_after + '; ' + (d.self_signed ? 'self-signed' : (d.issuer || 'unknown issuer')) + (d.auto ? ', renewed automatically by the host' : '') + when)); }
+        if (kind === 'ssl') {
+            const v = d.verdict || {}, cls = { ok: 'badge-ok', warn: 'badge-warn', bad: 'badge-bad', info: '' }[v.level] || '';
+            const cert = d.has_cert ? 'Host certificate: ends ' + d.not_after + ' (' + (d.days_left < 0 ? 'expired' : d.days_left + ' days left') + '), ' + (d.self_signed ? 'self-signed' : (d.issuer || 'unknown issuer')) + (d.auto ? ', renewed by the host' : '') : (d.note || 'No certificate found.');
+            const c = d.cloudflare; const cf = c ? 'Cloudflare: SSL mode ' + (c.mode || 'unknown') + (c.proxied === true ? ', site proxied' : c.proxied === false ? ', site not proxied (DNS only)' : '') + ', ' + c.edge_active + ' of ' + c.edge_total + ' edge certificates active' : 'Not on Cloudflare (or its settings were not read yet).';
+            return el('div', {}, v.text ? el('p', {}, el('span', { class: 'badge ' + cls, text: { ok: 'Fine', warn: 'Check', bad: 'Problem', info: 'Note' }[v.level] || 'Note' }), ' ', v.text) : null, muted(cert), muted(cf + when));
+        }
         return muted('');
     };
     function hostFactsCard(accounts) {
@@ -2765,7 +2770,7 @@
         'hosting-find': async t => {
             t.disabled = true; const label = t.textContent; t.textContent = 'Asking the host…';
             try {
-                const r = await apiRequest('POST', '/hosting/' + encodeURIComponent(t.dataset.id) + '/find', { apply: false }); const fresh = r.matches.filter(m => m.state === 'new'), other = r.matches.filter(m => m.state === 'other');
+                const r = await apiRequest('POST', '/hosting/' + encodeURIComponent(t.dataset.id) + '/find', { apply: false }); const fresh = r.matches.filter(m => m.state === 'new'), other = r.matches.filter(m => m.state === 'other'), away = r.matches.filter(m => m.state === 'elsewhere' || (m.state === 'already' && m.serves === 'no')); if (away.length) showToast(away.length + ' site(s) have a domain on this account but their address points at another server, so they are not tied: ' + away.map(m => m.name).join(', ') + (r.matches.some(m => m.state === 'already' && m.serves === 'no') ? ' (some tied ones: untie them if they are not hosted here)' : ''));
                 if (!fresh.length) { showToast(r.matches.length ? 'Your sites on this account are already tied.' + (other.length ? ' ' + other.length + ' are tied to another account.' : '') : 'None of your sites uses a domain on this account (' + r.domains + ' domains found).'); return; }
                 if (!confirm('Tie these ' + fresh.length + ' site(s) to this account?\n\n' + fresh.map(m => m.name + ' (' + m.domain + ')').join('\n'))) return;
                 const done = await apiRequest('POST', '/hosting/' + encodeURIComponent(t.dataset.id) + '/find', { apply: true }); showToast(done.message || 'Tied');

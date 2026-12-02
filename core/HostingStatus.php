@@ -48,7 +48,7 @@ final class HostingStatus
 
     /**
      * The sites whose domain is on the account, found by asking the host for its domains. Preview lists them; apply ties the ones not already tied to another account.
-     * @return array{domains:int,matches:list<array{id:int,name:string,domain:string,docroot:string,state:string}>,tied:int}
+     * @return array{domains:int,matches:list<array{id:int,name:string,domain:string,docroot:string,state:string,serves:string}>,tied:int}  (state elsewhere: listed on the account, but the site's address points at another server, so it is not tied)
      */
     public static function find(int $accountId, bool $apply, array $user): array
     {
@@ -56,15 +56,16 @@ final class HostingStatus
         if ($a['kind'] === 'mcp') { Response::error('This kind of account does not list domains.', 409); }
         try { $roots = self::docroots(CpanelClient::forAccount($a)->call('DomainInfo', 'domains_data')['data'] ?? []); }
         catch (CpanelException $e) { Response::error($e->getMessage(), 502); }
-        HostingAccounts::saveDomains($accountId, $roots); $out = []; $tied = 0;
+        HostingAccounts::saveDomains($accountId, $roots); $out = []; $tied = 0; $hostIps = HostingServes::hostIps(CpanelClient::forAccount($a));
         foreach ($db->fetchAll('SELECT id, name, base_url, hosting_account_id FROM `' . $db->t('sites') . '` ORDER BY name') as $s) {
             $h = strtolower((string)parse_url((string)$s['base_url'], PHP_URL_HOST)); $bare = preg_replace('/^www\./', '', $h) ?? $h; $dom = isset($roots[$h]) ? $h : (isset($roots[$bare]) ? $bare : (isset($roots['www.' . $bare]) ? 'www.' . $bare : null));
             if ($dom === null) { continue; }
             $cur = $s['hosting_account_id'] === null ? null : (int)$s['hosting_account_id'];
-            $state = $cur === $accountId ? 'already' : ($cur === null ? 'new' : 'other');
+            $state = $cur === $accountId ? 'already' : ($cur === null ? 'new' : 'other'); $serves = HostingServes::check((int)$s['id'], $h, $hostIps)['state'];
+            if ($state === 'new' && $serves === 'no') { $state = 'elsewhere'; }   // the domain is listed on the account but the site's address points at another server
             if ($apply && $state === 'new') { HostingAccounts::link((int)$s['id'], $accountId, $user); $tied++; $state = 'tied'; }
             if ($state === 'already' || $state === 'tied') { HostingAccounts::saveDocroot((int)$s['id'], $roots[$dom]); }
-            $out[] = ['id' => (int)$s['id'], 'name' => (string)$s['name'], 'domain' => $dom, 'docroot' => $roots[$dom], 'state' => $state];
+            $out[] = ['id' => (int)$s['id'], 'name' => (string)$s['name'], 'domain' => $dom, 'docroot' => $roots[$dom], 'state' => $state, 'serves' => $serves];
         }
         return ['domains' => count($roots), 'matches' => $out, 'tied' => $tied];
     }
