@@ -129,3 +129,10 @@ Depends on release 4. Uses `SSL::install_ssl` with the existing `Certificates` o
 
 - **Strict switch** (next): a button on the certificate card, shown when the host certificate is valid and on the host and Cloudflare is in Full, that previews and, only on an explicit confirm, sets the zone's SSL mode to Full (strict) through the existing Cloudflare setting editor (preview, stale-edit refusal, log, undo).
 - **SSH for the private server** (LLP, ghostinator.co): host key pinned, system `ssh`/`sftp`; then the same file publishing, certificate install and log reading there.
+
+## Release 5 probe results (2026-12-03, both cPanel-family hosts)
+
+- Account totals: `Quota::get_quota_info` (megabytes_used, limit 0 = unlimited, inodes used/limit) and `Fileman::getdiskinfo` (spaceused, spacelimit) work on both. `ResourceUsage::get_usages` also works (adds database disk use).
+- Bandwidth by domain: `Stats::get_bandwidth` works on both: rows of domain, protocol (http, smtp, ftp, imap, pop3), month_start, bytes, about 130 to 330 rows. On Spaceship the domain is an internal hash name, so it needs the same mapping through `DomainInfo::domains_data` / `SSL::installed_hosts` domains as the certificate work. `Bandwidth::query` fails on the host's own SQLite file; do not use it.
+- Disk by folder: no UAPI call gives a folder total (`DiskUsage` does not exist, `Fileman::list_files` shows 4096 for a directory). It needs a bounded walk with `list_files` summing file sizes, so it must have a call budget and say "partial" when cut off. Site 1 has 282,000 files, so a full walk is not acceptable.
+- `Stats::list_sites` and the web stats need webalizer or analog, which these hosts lack; `LogManager::list_logs` does not exist (releases 6 and 7 need their own probe).
