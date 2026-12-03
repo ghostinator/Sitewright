@@ -25,6 +25,12 @@ test('summary: newest month, status classes, 404 list without query strings, bot
     eq($d['top_404'][0], ['path' => '/missing', 'count' => 2]); ok(in_array('/a', array_column($d['top_paths'], 'path'), true)); eq($d['ai_hits'], 1); ok(in_array('Googlebot', array_column($d['bots'], 'name'), true));
     ok(!str_contains(json_encode($d), '203.0.113') && !str_contains(json_encode($d), 'SECRET'), 'the summary keeps no addresses or query strings');
 });
+test('scanner probes are kept out of the 404 list and reported by kind; a probe that answered 200 is flagged', function () {
+    $mk = fn ($p, $st) => ['path' => $p, 'status' => $st, 'time' => null, 'bot' => null];
+    $d = HostingLogs::summary([$mk('/.env', 404), $mk('/.git-credentials', 404), $mk('/wp-login.php', 200), $mk('/actuator/env', 404), $mk('/old-page', 404), $mk('/db.sql', 404), $mk('/ok', 200)]);
+    eq(array_column($d['top_404'], 'path'), ['/old-page']); eq(array_column($d['probe_answered'], 'path'), ['/wp-login.php']);
+    $k = array_column($d['probes'], 'count', 'kind'); eq([$k['Secrets and settings files'], $k['Admin and login panels'], $k['Backups and database dumps']], [2, 1, 1]); ok(HostingLogs::probe('/about') === null);
+});
 test('the raw copy keeps the lines (with addresses) but not email addresses, and the readable view filters', function () use ($web, $session) {
     $web(); HostingLogs::read($session(), '/home/bob/site', 'shop.example', 1); $t = HostingRaw::get(1, 'logs')['text'];
     ok(str_contains($t, '203.0.113.9') && !str_contains($t, 'bob@example.com') && str_contains($t, '[email removed]'));

@@ -495,8 +495,11 @@
                 muted('Answers: ' + ['2xx', '3xx', '4xx', '5xx'].map(k => k + ' ' + (st[k] || 0)).join(', ') + '. AI crawler requests: ' + d.ai_hits + '.'),
                 days.length ? useTable(['Day', 'Requests'], days.slice(-10).map(([k, n]) => [k, n])) : null,
                 el('h4', { text: 'Most requested pages' }), (d.top_paths || []).length ? useTable(['Page', 'Requests'], d.top_paths.slice(0, 10).map(r => [r.path, r.count])) : muted('None.'),
-                el('h4', { text: '404s worth redirecting' }), (d.top_404 || []).length ? useTable(['Missing page', 'Requests'], d.top_404.map(r => [r.path, r.count])) : muted('No 404s.'),
+                el('h4', { text: '404s worth redirecting' }), (d.top_404 || []).length ? useTable(['Missing page', 'Requests'], d.top_404.map(r => [r.path, r.count])) : muted('No real misses (scanner probes are listed below).'),
                 (d.top_404 || []).length ? muted('Add a redirect for the ones that matter under Redirect rules.') : null,
+                (d.probes || []).length ? el('div', {}, el('h4', { text: 'Security: scanners probing the site' }),
+                    (d.probe_answered || []).length ? el('div', { class: 'alert alert-danger', text: 'These probed files answered with a success code, so check that they are not exposing anything: ' + d.probe_answered.map(r => r.path).join(', ') }) : el('div', { class: 'alert alert-success', text: 'None of the probed files answered with a success code.' }),
+                    useTable(['What they looked for', 'Requests', 'Examples'], d.probes.map(r => [r.kind, r.count, (r.examples || []).join(', ')]))) : null,
                 (d.bots || []).length ? el('div', {}, el('h4', { text: 'Crawlers and bots' }), useTable(['Name', 'Requests'], d.bots.map(r => [r.name, r.count]))) : null,
                 el('p', {}, smallButton('Show the log', 'hfx-log', 'logs'), ' ', sid ? el('a', { class: 'btn btn-secondary btn-sm', text: 'Download raw', attrs: { href: BASE + '/api/sites/' + encodeURIComponent(sid.value) + '/hosting/raw/logs/download' } }) : null),
                 el('div', { attrs: { id: 'hfx-logview-logs' } }), muted('Read' + when + '. A raw copy (newest ' + fmtSize(d.kept_bytes) + ') is kept for administrators with email addresses removed, then deleted after the retention period (Settings). The summary keeps no visitor addresses.'));

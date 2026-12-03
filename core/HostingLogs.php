@@ -72,21 +72,34 @@ final class HostingLogs
         return preg_match('/(Googlebot|bingbot|Baiduspider|YandexBot|DuckDuckBot|Slurp|AhrefsBot|SemrushBot|MJ12bot|facebookexternalhit|[A-Za-z]*bot|crawler|spider)/i', $ua, $m) ? $m[1] : null;
     }
 
+    /** What a scanner looks for, by kind (a path matching one is a probe, not a missing page). */
+    private const PROBES = ['Secrets and settings files' => '#(^|/)\.(env|git|svn|aws|ssh|htpasswd|docker|npmrc)|wp-config|config\.(json|ya?ml|php\.bak)|credentials|id_rsa|secrets?\.#i',
+        'Backups and database dumps' => '#\.(sql|bak|old|orig|zip|tar|tgz|gz|7z|rar)$|(^|/)(backup|dump|db)[^/]*\.#i',
+        'Admin and login panels' => '#phpmyadmin|(^|/)(wp-login|wp-admin|xmlrpc|administrator|admin|manager|console|adminer|cpanel|webmail)\b#i',
+        'Frameworks and cloud endpoints' => '#actuator|vendor/phpunit|eval-stdin|cgi-bin|(^|/)(server-status|\.well-known/security\.txt\.bak|solr|jenkins|boaform|HNAP1|owa|ecp)\b|/api/(v\d/)?(env|config|debug)#i',
+        'Web shells and exploits' => '#(^|/)(shell|c99|r57|wso|cmd|alfa|b374k|up|uploader|wp-content/uploads/[^/]+)\.php$|\.(asp|aspx|jsp|cgi)$#i'];
+
+    /** @return ?string the kind of scan this path belongs to */
+    public static function probe(string $path): ?string { foreach (self::PROBES as $k => $re) { if (preg_match($re, $path) === 1) { return $k; } } return null; }
+
     /** @param list<array<string,mixed>> $e @return array<string,mixed> no addresses, no query strings */
     public static function summary(array $e): array
     {
-        $days = []; $cls = ['2xx' => 0, '3xx' => 0, '4xx' => 0, '5xx' => 0]; $paths = []; $nf = []; $bots = []; $ai = 0; $times = [];
+        $days = []; $cls = ['2xx' => 0, '3xx' => 0, '4xx' => 0, '5xx' => 0]; $paths = []; $nf = []; $pr = []; $prHit = []; $bots = []; $ai = 0; $times = [];
         $ais = array_map('strtolower', RobotsManager::AI_AGENTS);
         foreach ($e as $r) {
             $p = (string)strtok($r['path'], '?'); $k = intdiv($r['status'], 100) . 'xx'; if (isset($cls[$k])) { $cls[$k]++; }
             if ($r['time'] !== null) { $d = substr($r['time'], 0, 10); $days[$d] = ($days[$d] ?? 0) + 1; $times[] = $r['time']; }
-            $paths[$p] = ($paths[$p] ?? 0) + 1; if ($r['status'] === 404) { $nf[$p] = ($nf[$p] ?? 0) + 1; }
+            $paths[$p] = ($paths[$p] ?? 0) + 1; $pk = self::probe($p);
+            if ($pk !== null) { $pr[$pk]['count'] = ($pr[$pk]['count'] ?? 0) + 1; $pr[$pk]['paths'][$p] = true; if ($r['status'] >= 200 && $r['status'] < 300) { $prHit[$p] = ($prHit[$p] ?? 0) + 1; } }
+            elseif ($r['status'] === 404) { $nf[$p] = ($nf[$p] ?? 0) + 1; }
             if ($r['bot'] !== null) { $bots[$r['bot']] = ($bots[$r['bot']] ?? 0) + 1; if (in_array(strtolower($r['bot']), $ais, true)) { $ai++; } }
         }
-        arsort($paths); arsort($nf); arsort($bots); ksort($days);
+        arsort($paths); arsort($nf); arsort($prHit); arsort($bots); ksort($days);
         $top = static fn (array $a, int $n): array => array_map(static fn ($k, $v) => ['path' => (string)$k, 'count' => $v], array_slice(array_keys($a), 0, $n), array_slice($a, 0, $n));
         return ['requests' => count($e), 'first' => $times ? min($times) : null, 'last' => $times ? max($times) : null, 'days' => array_slice($days, -31, null, true), 'status' => $cls,
-            'top_paths' => $top($paths, 20), 'top_404' => $top($nf, 20), 'bots' => array_map(static fn ($k, $v) => ['name' => (string)$k, 'count' => $v], array_slice(array_keys($bots), 0, 10), array_slice($bots, 0, 10)), 'ai_hits' => $ai];
+            'top_paths' => $top($paths, 20), 'top_404' => $top($nf, 20),
+            'probes' => array_map(static fn ($k, $v) => ['kind' => (string)$k, 'count' => $v['count'], 'examples' => array_slice(array_keys($v['paths']), 0, 3)], array_keys($pr), $pr), 'probe_answered' => $top($prHit, 10), 'bots' => array_map(static fn ($k, $v) => ['name' => (string)$k, 'count' => $v], array_slice(array_keys($bots), 0, 10), array_slice($bots, 0, 10)), 'ai_hits' => $ai];
     }
 
     /** Entries for the readable view, newest first. @return array{total:int,rows:list<array<string,mixed>>} */
