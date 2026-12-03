@@ -50,17 +50,19 @@ final class HostingController
 
     public function rawView(array $params): never
     {
-        $id = Validator::id($params['id'] ?? null); $kind = (string)($params['kind'] ?? ''); $raw = $kind === 'errors' ? HostingRaw::get($id, $kind) : null;
+        $id = Validator::id($params['id'] ?? null); $kind = (string)($params['kind'] ?? ''); $raw = in_array($kind, ['errors', 'logs'], true) ? HostingRaw::get($id, $kind) : null;
         if ($raw === null) { Response::error('No copy has been read yet. Read the log first.', 404); }
-        Response::success('Log', HostingErrors::view($raw['text'], mb_substr((string)Request::query('level', ''), 0, 20), mb_substr((string)Request::query('q', ''), 0, 100), Request::queryInt('limit', 100, 1, 200), Request::queryInt('offset', 0, 0, 100000)) + ['taken_at' => $raw['taken_at'], 'bytes' => $raw['bytes']]);
+        $q = mb_substr((string)Request::query('q', ''), 0, 100); $limit = Request::queryInt('limit', 100, 1, 200); $off = Request::queryInt('offset', 0, 0, 100000);
+        $v = $kind === 'logs' ? HostingLogs::view($raw['text'], mb_substr((string)Request::query('status', ''), 0, 3), $q, Request::query('bots', '') === '1', $limit, $off) : HostingErrors::view($raw['text'], mb_substr((string)Request::query('level', ''), 0, 20), $q, $limit, $off);
+        Response::success('Log', $v + ['taken_at' => $raw['taken_at'], 'bytes' => $raw['bytes']]);
     }
 
     public function rawDownload(array $params): never
     {
-        $id = Validator::id($params['id'] ?? null); $kind = (string)($params['kind'] ?? ''); $raw = $kind === 'errors' ? HostingRaw::get($id, $kind) : null;
+        $id = Validator::id($params['id'] ?? null); $kind = (string)($params['kind'] ?? ''); $raw = in_array($kind, ['errors', 'logs'], true) ? HostingRaw::get($id, $kind) : null;
         if ($raw === null) { Response::error('No copy has been read yet. Read the log first.', 404); }
         $u = $this->user(); Audit::log('hosting_raw_download', isset($u['id']) ? (int)$u['id'] : null, (string)($u['username'] ?? ''), 'site #' . $id . ', ' . $kind);
-        Response::raw($raw['text'], 'text/plain; charset=utf-8', ['Content-Disposition' => 'attachment; filename="php-errors-site' . $id . '-' . gmdate('Y-m-d', strtotime($raw['taken_at'] . ' UTC')) . '.txt"', 'X-Content-Type-Options' => 'nosniff']);
+        Response::raw($raw['text'], 'text/plain; charset=utf-8', ['Content-Disposition' => 'attachment; filename="' . ($kind === 'logs' ? 'access-log' : 'php-errors') . '-site' . $id . '-' . gmdate('Y-m-d', strtotime($raw['taken_at'] . ' UTC')) . '.txt"', 'X-Content-Type-Options' => 'nosniff']);
     }
 
     public function certStatus(array $params): never { Response::success('Certificate', HostingCerts::status(Validator::id($params['id'] ?? null))); }

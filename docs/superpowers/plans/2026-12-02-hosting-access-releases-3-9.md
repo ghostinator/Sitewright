@@ -136,3 +136,10 @@ Depends on release 4. Uses `SSL::install_ssl` with the existing `Certificates` o
 - Bandwidth by domain: `Stats::get_bandwidth` works on both: rows of domain, protocol (http, smtp, ftp, imap, pop3), month_start, bytes, about 130 to 330 rows. On Spaceship the domain is an internal hash name, so it needs the same mapping through `DomainInfo::domains_data` / `SSL::installed_hosts` domains as the certificate work. `Bandwidth::query` fails on the host's own SQLite file; do not use it.
 - Disk by folder: no UAPI call gives a folder total (`DiskUsage` does not exist, `Fileman::list_files` shows 4096 for a directory). It needs a bounded walk with `list_files` summing file sizes, so it must have a call budget and say "partial" when cut off. Site 1 has 282,000 files, so a full walk is not acceptable.
 - `Stats::list_sites` and the web stats need webalizer or analog, which these hosts lack; `LogManager::list_logs` does not exist (releases 6 and 7 need their own probe).
+
+## Release 7 probe results (2026-12-03)
+
+- `~/access-logs` is a dead link on both host types. The monthly archives are `~/logs/<site>-<Mon>-<YYYY>.gz` (http) and `<site>-ssl_log-<Mon>-<YYYY>.gz`; Spaceship names them after the internal host name. Only the ssl_log files are Combined Log Format with real traffic (the others are ftp logs).
+- `Fileman::viewfile` and `get_file_content` cannot return a gzip file (they send JSON/HTML).
+- The control panel download address (`/download?skipencode=1&file=<full path>`) returns the gzip on Spaceship (session cookie). On a cPanel account that uses an API token it answers 403: no read-only route exists there. `Fileman::fileop` extract would write temp files on the host, so it is not used.
+- Archives can be several members joined; the reader decodes all of them with a cap.

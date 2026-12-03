@@ -1437,7 +1437,7 @@ test('Hosting page: Site files card lists tied sites and opens llms.txt / securi
   const { dom, SW, box } = load(7);
   SW.renderHosting(box, [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [{ id: 7, name: 'Shop' }] }], [{ id: 7, name: 'Shop' }]);
   assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 2); assert.equal(dom.window.document.getElementById('hf-site').value, '7'); assert.match(box.textContent, /Site: Shop/); assert.equal(dom.window.document.getElementById('hfx-site').tagName, 'INPUT', 'no separate site picker in the cards: the Site menu at the top is the one home');
-  assert.equal(box.querySelectorAll('[data-action="hfx-read"]').length, 4);
+  assert.equal(box.querySelectorAll('[data-action="hfx-read"]').length, 5);
   SW.renderHosting(box, [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [] }], []); assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 0); assert.equal(box.querySelectorAll('[data-action="hfx-read"]').length, 0);
 });
 
@@ -1511,4 +1511,13 @@ test('PHP error log card: summary, none-found note, and the readable log is text
   assert.match(SW.renderHostUsage('errors', { read_at: 'x', data: { found: false, note: 'There is no PHP error log' } }).textContent, /no PHP error log/);
   const box = dom.window.document.createElement('div'); SW.renderHostLog(box, { total: 1, taken_at: 'x', level: 'Warning', q: '', rows: [{ time: '2026-12-02 10:00:00', level: 'Warning', file: '/h/a.php', line: 4, message: '<script>alert(1)</script>', detail: 'a\nb' }] });
   assert.equal(box.querySelectorAll('script').length, 0); assert.match(box.textContent, /\+ 2 more lines/); assert.equal(box.querySelector('#hfx-lv').value, 'Warning');
+});
+
+test('access log card: summary tables, missing pages, bots; the readable log shows text only', () => {
+  const { dom, SW } = load();
+  const a = SW.renderHostUsage('logs', { read_at: 'x', data: { found: true, month: '2026-12', requests: 5, first: '2026-12-02 10:00:00', last: '2026-12-03 12:00:00', cut: false, skipped_big: 0, kept_bytes: 2048, status: { '2xx': 1, '3xx': 1, '4xx': 2, '5xx': 1 }, ai_hits: 1, days: { '2026-12-02': 3 }, top_paths: [{ path: '<img src=x onerror=alert(1)>', count: 2 }], top_404: [{ path: '/missing', count: 2 }], bots: [{ name: 'GPTBot', count: 1 }] } });
+  assert.match(a.textContent, /5 requests/); assert.match(a.textContent, /404s worth redirecting/); assert.match(a.textContent, /GPTBot/); assert.equal(a.querySelectorAll('img').length, 0); assert.ok(a.querySelector('[data-action="hfx-log"]'));
+  assert.match(SW.renderHostUsage('logs', { read_at: 'x', data: { found: false, note: 'No access log archives' } }).textContent, /No access log archives/);
+  const box = dom.window.document.createElement('div'); SW.renderHostAccessLog(box, { total: 1, taken_at: 'x', status: '4', rows: [{ time: 't', ip: '1.2.3.4', method: 'GET', path: '<script>alert(1)</script>', status: 404, bytes: 2048, bot: 'GPTBot', ua: 'ua' }] });
+  assert.equal(box.querySelectorAll('script').length, 0); assert.match(box.textContent, /2\.0 KB/); assert.equal(box.querySelector('#hfx-st').value, '4');
 });

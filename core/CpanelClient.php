@@ -56,6 +56,16 @@ final class CpanelClient
         return $j;
     }
 
+    /** A file's raw bytes through the control panel's download address (needs a signed-in session, so a token account is refused). @throws CpanelException */
+    public function download(string $path, int $maxBytes): string
+    {
+        foreach ($this->auth as $h) { if (stripos($h, 'Authorization:') === 0) { throw new CpanelException('This host account uses an API token, which cPanel does not let download files (only a signed-in session can).'); } }
+        try { $res = SafeHttpClient::default()->withPorts([$this->port])->request('GET', $this->prefix . '/download?skipencode=1&file=' . rawurlencode($path), ['headers' => array_merge($this->auth, ['User-Agent: Sitewright/1 (hosting access)']), 'follow' => false, 'max_bytes' => $maxBytes, 'timeout' => 60]); }
+        catch (\Throwable $e) { throw new CpanelException('Could not reach the host: ' . self::mask($this->secret, mb_substr($e->getMessage(), 0, 140))); }
+        if ((int)$res['status'] !== 200) { throw new CpanelException('The host would not send that file (HTTP ' . (int)$res['status'] . ').'); }
+        return (string)$res['body'];
+    }
+
     /**
      * A call to cPanel's older API 2 (for what the newer UAPI of an older cPanel lacks, such as moving a file to the trash). Only through a session (/cpsessNNN/json-api/cpanel).
      * @param array<string,scalar> $params @return array<string,mixed> the "cpanelresult"
