@@ -608,7 +608,7 @@
         }
         try {
             const r = await apiRequest('POST', '/sites/' + encodeURIComponent(rdCtx.site) + '/cloudflare/redirects', Object.assign(f, { kind: k, action, preview, id: rdCtx.id || undefined, expect: old && !old.complex ? old : undefined }, extra || {}));
-            if (!preview) { showToast(r.message || 'Done'); loadCloudflareConsole(); return; }
+            if (!preview) { showToast(r.message || 'Done'); loadRedirectCf(); return; }
             setContent(o, el('p', { class: 'text-muted', text: action === 'delete' ? 'This would be deleted.' : action === 'toggle' ? 'This would be switched ' + (r.after.enabled ? 'on' : 'off') + '.' : 'The rule would be:' }), r.after && !r.after.complex ? el('pre', { class: 'rb-pre', text: rdLabel(r.after) }) : null, r.before && !r.before.complex ? muted('It was: ' + rdLabel(r.before)) : null, ...(r.warnings || []).map(w => el('div', { class: 'alert alert-warn', text: w })));
         } catch (e) { setContent(o, el('div', { class: 'alert alert-error', text: e.message })); }
     }
@@ -633,10 +633,6 @@
         const sec = dat('security') || {}, cat = d.settings_catalog || {}; ssCtx.site = site.id; ssCtx.cat = cat; ssCtx.vals = {};
         const dns = dat('dns'); if (dns) { dnsCtx.site = site.id; dnsCtx.recs = {}; dns.records.forEach(r => { dnsCtx.recs[r.id] = r; }); }
         if (dns) push(cfCard('DNS (' + dns.total + ' records)', A.dns, el('p', {}, smallButton('Add a record', 'cfdns-add', site.id, 'btn-primary')), el('div', { attrs: { id: 'cfd-editor' } }), cfTable(['Type', 'Name', 'Content', 'Proxied', 'TTL', ''], dns.records.map(r => [r.type, r.name, (r.type === 'MX' && r.priority !== null && r.priority !== undefined ? r.priority + ' ' : '') + r.content, r.proxied ? 'yes' : 'no', r.ttl === 1 ? 'auto' : r.ttl, DNS_TYPES.includes(r.type) ? el('span', {}, smallButton('Edit', 'cfdns-edit', r.id), ' ', smallButton('Delete', 'cfdns-delete', r.id)) : ''])), dns.truncated ? muted('Only the first ' + dns.records.length + ' are kept.') : null, muted('DNSSEC: ' + (dns.dnssec ? dns.dnssec.status : 'not read') + (dns.flatten_all_cnames ? '; all CNAMEs flattened' : ''))));
-        const rl = dat('rules'); if (rl) {
-            const rows = []; Object.entries(rl.phases || {}).forEach(([k, ph]) => (ph.rules || []).forEach(r => rows.push([k.replace(/_/g, ' '), r.description || '(no description)', r.action, r.enabled ? 'on' : 'off', r.expression])));
-            push(cfCard('Rules and cache', A.rules, el('div', { attrs: { id: 'cfr-box' } }), rows.length ? cfTable(['Kind', 'Description', 'Action', 'State', 'When'], rows) : muted('No rules in redirects, cache, firewall, transform, origin, rate limiting or error pages.'), (rl.page_rules || []).length ? cfTable(['Page rule', 'Status', 'Actions'], rl.page_rules.map(p => [(p.targets || []).join(', '), p.status, (p.actions || []).map(a => a.id).join(', ')])) : muted('No page rules.')));
-        }
         const st = dat('settings') || {}, pick = ['ssl', 'min_tls_version', 'tls_1_3', 'always_use_https', 'automatic_https_rewrites', 'security_level', 'browser_cache_ttl', 'security_header', 'brotli', 'http3', 'early_hints', 'rocket_loader', 'email_obfuscation', 'hotlink_protection', 'waf', 'challenge_ttl', 'development_mode', 'cache_level'];
         pick.forEach(k => { if (st[k]) ssCtx.vals[k] = st[k].value; });
         push(cfCard('SSL and security', A.security, el('div', { attrs: { id: 'cfs-box' } }), cfTable(['Setting', 'Value'], pick.filter(k => st[k]).map(k => [k, cat[k] && st[k].editable !== false ? el('span', {}, cfVal(st[k].value) + ' ', smallButton('Change', 'cfs-edit', k)) : st[k].value])), (sec.certificates || []).length ? cfTable(['Certificate', 'Hosts', 'Status', 'Valid days'], sec.certificates.map(c => [c.type, (c.hosts || []).join(', '), c.status, c.validity_days])) : null, muted('Health checks: ' + ((sec.healthchecks || []).length) + '. Managed headers and Page Shield are read too.')));
@@ -644,7 +640,6 @@
         push(el('details', { class: 'card cf-full' }, el('summary', { text: 'All ' + Object.keys(st).length + ' zone settings' }), cfTable(['Setting', 'Value', 'Changed'], Object.entries(st).map(([k, v]) => [k, v.value, v.modified_on]))));
         kids.push(el('div', { class: 'cf-grid' }, ...grid));
         setContent(box, ...kids);
-        if (dat('rules')) loadCfRedirects(site.id).catch(() => {});
     }
     function renderCloudflareOverview(box, rows) {
         const yn = v => v ? 'yes' : 'NO';
@@ -727,8 +722,9 @@
         try {
             const d = await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/cloudflare/console'), rl = d.areas && d.areas.rules && d.areas.rules.data, site = siteList.find(x => x.id === Number(siteId)) || { id: siteId };
             if (!rl) { setContent(box); return; }
-            const rows = []; ['redirect'].forEach(k => ((rl.phases[k] || {}).rules || []).forEach(r => rows.push([r.description || '(no description)', r.expression, r.enabled ? 'on' : 'off']))); (rl.page_rules || []).forEach(p => rows.push(['Page rule', (p.targets || []).join(', '), p.status]));
-            setContent(box, el('div', { class: 'card' }, el('h4', { text: 'Redirects already set at Cloudflare for this site' }), rows.length ? cfTable(['Rule', 'When', 'State'], rows) : muted('None. They would run before the rules below.'), muted('Read-only here; Cloudflare answers these before the site is asked. Saved copy from ' + (d.fetched_at || 'never') + ' UTC (Cloudflare page, Refresh now).')), cfFindings(site, d.review || {}, ['rules']));
+            const rows = []; Object.entries(rl.phases || {}).forEach(([k, ph]) => (ph.rules || []).forEach(r => rows.push([k.replace(/_/g, ' '), r.description || '(no description)', r.action, r.enabled ? 'on' : 'off', r.expression])));
+            setContent(box, el('div', { class: 'card' }, el('h4', { text: 'Rules at Cloudflare for this site' }), el('div', { attrs: { id: 'cfr-box' } }), rows.length ? cfTable(['Kind', 'Description', 'Action', 'State', 'When'], rows) : muted('No rules in redirects, cache, firewall, transform, origin, rate limiting or error pages.'), (rl.page_rules || []).length ? cfTable(['Page rule', 'Status', 'Actions'], rl.page_rules.map(p => [(p.targets || []).join(', '), p.status, (p.actions || []).map(a => a.id).join(', ')])) : muted('No page rules.'), muted('Rules Sitewright made can be changed here; the others are shown and never touched. Cloudflare answers these before the site is asked. Saved copy from ' + (d.fetched_at || 'never') + ' UTC (Cloudflare page, Refresh now).')), cfFindings(site, d.review || {}, ['rules']));
+            loadCfRedirects(site.id).catch(() => {});
         } catch (e) { setContent(box); }
     };
     const loadRobots = async () => {

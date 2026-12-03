@@ -1410,10 +1410,10 @@ test('Cloudflare page: DNS card has the editor container, Add, and Edit/Delete o
   assertInert(box, bad, 'dns card'); assert.match(box.textContent, /10 /);
 });
 
-test('Cloudflare page: the Rules card carries the container the Sitewright redirects load into', () => {
+test('Cloudflare page: the rules moved to the Redirect Rules page', () => {
   const { dom, SW, box } = load();
   const d = { configured: true, zone: { name: 'x.example' }, fetched_at: '2026-12-01 10:00:00', review: { findings: [], silenced: [] }, areas: { rules: { data: { phases: {}, page_rules: [] } } } };
-  SW.renderCloudflareConsole(box, { id: 3, name: 'X' }, d); assert.ok(dom.window.document.getElementById('cfr-box'), 'redirect container');
+  SW.renderCloudflareConsole(box, { id: 3, name: 'X' }, d); assert.equal(dom.window.document.getElementById('cfr-box'), null);
 });
 
 test('Cloudflare page: SSL card shows Change only for listed settings and not for HSTS', () => {
