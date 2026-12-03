@@ -1430,15 +1430,25 @@ test('Cloudflare page: AI card shows Change for the four editable bot settings o
   const d = { configured: true, zone: { name: 'x.example' }, fetched_at: '2026-12-01 10:00:00', review: { findings: [], silenced: [] }, settings_catalog: cat,
     areas: { security: { data: { certificates: [], healthchecks: [], bot: { is_robots_txt_managed: true, ai_bots_protection: 'disabled', ai_training: 'disabled', fight_mode: false, crawler_protection: 'enabled' } } } } };
   SW.renderCloudflareConsole(box, { id: 3, name: 'X' }, d);
-  assert.ok(dom.window.document.getElementById('cfa-box')); assert.equal(box.querySelectorAll('[data-action="cfs-edit"]').length, 4);
+  assert.equal(dom.window.document.getElementById('cfa-box'), null, 'the AI-crawler settings live on the Robots.txt page now');
+  box.replaceChildren(...SW.aiSettings({ id: 3, name: 'X' }, d)); assert.ok(dom.window.document.getElementById('cfa-box')); assert.equal(box.querySelectorAll('[data-action="cfs-edit"]').length, 4);
 });
 
-test('Hosting page: Site files card lists tied sites and opens llms.txt / security.txt; none tied, no card', () => {
+test('Hosting page: no Site files card (llms.txt and security.txt moved to Robots.txt); host facts only for a tied site', () => {
   const { dom, SW, box } = load(7);
   SW.renderHosting(box, [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [{ id: 7, name: 'Shop' }] }], [{ id: 7, name: 'Shop' }]);
-  assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 2); assert.equal(dom.window.document.getElementById('hf-site').value, '7'); assert.match(box.textContent, /Site: Shop/); assert.equal(dom.window.document.getElementById('hfx-site').tagName, 'INPUT', 'no separate site picker in the cards: the Site menu at the top is the one home');
+  assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 0); assert.equal(dom.window.document.getElementById('hfx-site').tagName, 'INPUT');
   assert.equal(box.querySelectorAll('[data-action="hfx-read"]').length, 5);
-  SW.renderHosting(box, [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [] }], []); assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 0); assert.equal(box.querySelectorAll('[data-action="hfx-read"]').length, 0);
+  SW.renderHosting(box, [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [] }], []); assert.equal(box.querySelectorAll('[data-action="hfx-read"]').length, 0);
+});
+
+test('Robots.txt page: llms.txt and security.txt buttons when the site can publish through hosting; Cloudflare AI settings when read', () => {
+  const { dom, SW, box } = load(7); const site = { id: 7, name: 'Shop', base_url: 'https://shop.example' };
+  const robotsData = (over = {}) => ({ platform: 'wordpress', options: { mode: 'full', platform_rules: true, block_paths: ['/a/'], allow_paths: [], ai: 'block', ai_agents: ['GPTBot', 'CCBot'], block_agents: ['AhrefsBot'], crawl_delay: 5, sitemaps: ['https://s.example/m.xml'], auto_sitemaps: true, extra: '' }, platform_defaults: { block: ['/wp-admin/'], allow: [] }, sitemaps: ['https://s.example/m.xml'], result: 'User-agent: *\nDisallow: /a/\n', live: 'User-agent: *\nDisallow: /a/\n', live_status: 200, live_at: '2026-12-01 10:00:00', in_sync: true, can_apply: [], blocks_everything: false, ...over });
+  const cf = { configured: true, fetched_at: 'x', settings_catalog: { 'bot:fight_mode': { label: 'F', why: 'w', options: [[false, 'off']] } }, areas: { security: { data: { bot: { fight_mode: false } } } } };
+  SW.renderRobots(box, site, robotsData({ can_apply: ['hosting'] }), cf);
+  assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 2); assert.ok(dom.window.document.getElementById('hf-edit')); assert.equal(box.querySelectorAll('[data-action="cfs-edit"]').length, 1);
+  box.replaceChildren(); SW.renderRobots(box, site, robotsData({ can_apply: [] }), null); assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 0); assert.equal(dom.window.document.getElementById('cfa-box'), null);
 });
 
 test('Hosting page: certificate box offers a new certificate for a bad one, and shows the one Sitewright keeps', () => {
@@ -1490,7 +1500,7 @@ test('host usage: account disk, flags, bandwidth table, and a partial folder wal
 
 test('Hosting cards follow the top Site menu: none chosen or an untied one says so and offers no buttons', () => {
   const accts = [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [{ id: 7, name: 'Shop' }] }];
-  let c = load(); c.SW.renderHosting(c.box, accts, [{ id: 7, name: 'Shop' }]); assert.match(c.box.textContent, /Choose a site in the Site menu/); assert.equal(c.box.querySelectorAll('[data-action="hf-open"]').length, 0);
+  let c = load(); c.SW.renderHosting(c.box, accts, [{ id: 7, name: 'Shop' }]); assert.match(c.box.textContent, /Choose a site in the Site menu/);
   c = load(9); c.SW.renderHosting(c.box, accts, [{ id: 7, name: 'Shop' }]); assert.match(c.box.textContent, /not tied to a hosting account/); assert.equal(c.box.querySelectorAll('[data-action="hfx-read"]').length, 0);
 });
 
@@ -1498,7 +1508,7 @@ test('Hosting page: tabs split the site tools (two columns) from the account set
   const { dom, SW, box } = load(7); const accts = [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [{ id: 7, name: 'Shop' }] }];
   SW.renderHosting(box, accts, [{ id: 7, name: 'Shop' }]);
   assert.equal(box.querySelectorAll('.tabs [data-action="tab"]').length, 2); assert.equal(box.querySelector('[data-tabpanel="tools"]').classList.contains('hidden'), false); assert.equal(box.querySelector('[data-tabpanel="settings"]').classList.contains('hidden'), true);
-  assert.equal(box.querySelectorAll('.hst-tools > .card').length, 2, 'Site files and From your host side by side');
+  assert.equal(box.querySelectorAll('.hst-tools > .card').length, 1, 'only the host facts card');
   assert.equal(box.querySelector('[data-tabpanel="settings"] [data-action="hosting-add"]') !== null, true, 'adding accounts lives under Settings');
   assert.equal(box.querySelector('[data-tabpanel="tools"] [data-action="hosting-add"]'), null);
   SW.renderHosting(box, [], []); assert.equal(box.querySelector('[data-tabpanel="settings"]').classList.contains('hidden'), false, 'no accounts yet: start on Settings');

@@ -327,7 +327,7 @@
 
     // ------------------------------------------------------------------ Robots.txt manager (every site)
     /** d = RobotsManager::view. The choices on one side; the file Sitewright would write beside the site's live file on the other. */
-    function renderRobots(container, site, d) {
+    function renderRobots(container, site, d, cf) {
         const o = d.options || {}, lines = v => (v || []).join('\n');
         const ta = (id, rows, value, ph) => { const t = el('textarea', { attrs: { id, rows: String(rows), maxlength: '10000', spellcheck: 'false', placeholder: ph || '' } }); t.value = value; return t; };
         const radio = (name, value, label, on) => { const r = el('input', { attrs: { type: 'radio', name, value } }); if (on) r.checked = true; return el('label', { class: 'rb-opt' }, r, ' ' + label); };
@@ -351,7 +351,9 @@
         const preview = el('div', { class: 'card' }, el('h4', { text: 'The file Sitewright would write' }), d.blocks_everything ? el('div', { class: 'alert alert-error', text: 'This tells every crawler to stay away from the whole site, which removes it from search.' }) : null, gen,
             el('p', {}, smallButton('Copy', 'robots-copy', site.id), ' ', smallButton('Download robots.txt', 'robots-download', site.id), ' ', ...(d.can_apply || []).flatMap((m, i) => [profileButton(m === 'hosting' ? 'Publish through hosting' : 'Apply to the ' + (m === 'discourse' ? 'forum' : 'site'), 'robots-apply', site.id, m, i === 0 ? 'btn-primary' : 'btn-secondary'), ' ']), d.applied ? smallButton('Remove Sitewright\'s robots.txt', 'robots-revert', site.id) : null),
             (d.can_apply || []).includes('hosting') ? muted('Publishing through hosting writes robots.txt into the site\'s folder on its host (through the account on the Hosting page); the old file is kept in the log and "Remove" puts it back.') : (d.can_apply || []).length ? muted(d.can_apply[0] === 'discourse' ? 'Applying changes the forum through its admin API (needs a key that may write); it is logged and can be undone from the forum\'s settings panel on the Sites page.' : 'Applying sends the text to the site through the Sitewright plugin (the site owner ticked this in the plugin settings); it is logged, and "Remove" brings the site\'s own robots.txt back.') : muted(d.apply_hint || 'Sitewright cannot change this site\'s file yet: download it and put it in the site\'s root folder as robots.txt (or paste it where the site keeps it).'),
-            el('h4', { text: 'The site\'s live robots.txt' }), el('p', {}, state, ' ', d.live_at ? el('small', { class: 'text-muted', text: 'Read ' + d.live_at + ' UTC' }) : null), live, el('p', {}, smallButton('Read it now', 'robots-read', site.id)));
+            el('h4', { text: 'The site\'s live robots.txt' }), el('p', {}, state, ' ', d.live_at ? el('small', { class: 'text-muted', text: 'Read ' + d.live_at + ' UTC' }) : null), live, el('p', {}, smallButton('Read it now', 'robots-read', site.id)),
+            (d.can_apply || []).includes('hosting') ? el('p', {}, 'Other files in the site\'s folder on the host: ', smallButton('llms.txt (a short guide for AI assistants)', 'hf-open', 'llms'), ' ', smallButton('security.txt (who to contact about a security problem)', 'hf-open', 'security')) : null, el('div', { attrs: { id: 'hf-edit' } }),
+            ...(cf ? [el('h4', { text: 'AI crawlers at Cloudflare' }), ...aiSettings(site, cf)] : []));
         window.__rbCf = d.cloudflare || {}; const cfn = (d.cloudflare && d.cloudflare.notes) || [];
         setContent(container, el('div', {}, ...cfn.map(n => el('div', { class: 'alert alert-warn' }, n.text, ' ', n.fix ? smallButton(n.label, 'robots-cf', site.id, 'btn-primary') : null)), d.cloudflare && d.cloudflare.error ? muted('Cloudflare settings not read: ' + d.cloudflare.error) : null, el('div', { class: 'rb-grid' }, form, preview)));
     }
@@ -393,7 +395,7 @@
         const o = document.getElementById('cfs-out'), v = document.getElementById('cfs-value'); if (!o || !v) return;
         try {
             const r = await apiRequest('POST', '/sites/' + encodeURIComponent(ssCtx.site) + '/cloudflare/setting', { setting: ssCtx.id, value: v.value, preview, expect: ssCtx.vals[ssCtx.id] });
-            if (!preview) { showToast(r.message || 'Saved'); loadCloudflareConsole(); return; }
+            if (!preview) { showToast(r.message || 'Saved'); loadRobots(); return; }
             setContent(o, el('p', { class: 'text-muted', text: 'It would change from ' + cfVal(r.before) + ' to ' + cfVal(r.after) + '.' }), ...(r.warnings || []).map(w => el('div', { class: 'alert alert-warn', text: w })));
         } catch (e) { setContent(o, el('div', { class: 'alert alert-error', text: e.message })); }
     }
@@ -428,7 +430,7 @@
                 (a.sites || []).length ? el('ul', { class: 'hst-sites' }, ...a.sites.map(s => el('li', {}, el('span', {}, el('strong', { text: s.name }), s.url ? el('small', { class: 'text-muted', text: ' ' + s.url }) : null, s.docroot ? el('div', { class: 'text-muted hst-root' }, 'Folder on the host: ', el('code', { text: s.docroot }), ' ', el('small', { text: '(read ' + s.docroot_at + ' UTC)' })) : null), el('span', {}, (a.kind === 'mcp' ? '' : smallButton('Where is it?', 'hosting-where', s.id)), ' ', smallButton('Untie', 'hosting-untie', s.id)), el('span', { attrs: { id: 'hst-where-' + s.id }, class: 'text-muted hst-where' })))) : muted('No site is tied to this account yet.'),
                 el('p', {}, tie, ' ', smallButton('Tie', 'hosting-tie', a.id)));
         });
-        const tools = [hostFilesCard(accounts), hostFactsCard(accounts)].filter(Boolean), tab = hostCtx.tab || (accounts.length ? 'tools' : 'settings');
+        const tools = [hostFactsCard(accounts)].filter(Boolean), tab = hostCtx.tab || (accounts.length ? 'tools' : 'settings');
         const tb = (id, label) => el('button', { class: 'tab' + (tab === id ? ' tab-on' : ''), attrs: { type: 'button', role: 'tab', 'aria-selected': tab === id ? 'true' : 'false' }, data: { action: 'tab', group: 'hosting', tab: id }, text: label });
         const panel = (id, ...kids) => el('div', { class: tab === id ? '' : 'hidden', data: { tabgroup: 'hosting', tabpanel: id } }, ...kids);
         setContent(box, el('div', { class: 'tabs', attrs: { role: 'tablist', 'aria-label': 'Hosting sections' } }, tb('tools', 'Site tools'), tb('settings', 'Settings: hosting accounts')),
@@ -561,13 +563,6 @@
             const r = await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/hosting/facts'), f = (r.facts || {}).ssl; setContent(out, hfxLine('ssl', f)); hfxCtx.ssl = f ? f.data : null; await hfxCert();
         } catch (e) { setContent(box, muted(e.message)); }
     }
-    function hostFilesCard(accounts) {
-        const tied = accounts.filter(a => a.kind !== 'mcp').flatMap(a => a.sites || []); if (!tied.length) return null;
-        const pick = hostSitePick(tied, 'hf-site'), sel = pick.field;
-        if (!pick.site) return el('div', { class: 'card' }, el('h4', { text: 'Site files' }), pick.msg);
-        return el('div', { class: 'card' }, el('h4', { text: 'Site files' }), el('p', { class: 'text-muted', text: 'Publish llms.txt (a short guide for AI assistants) or security.txt (who to contact about a security problem) into the site\'s folder on its host. You see the file first; the old one is kept and you can undo.' }),
-            el('p', {}, 'Site: ', pick.label, sel, ' ', smallButton('Open llms.txt', 'hf-open', 'llms'), ' ', smallButton('Open security.txt', 'hf-open', 'security')), el('div', { attrs: { id: 'hf-edit' } }));
-    }
     function renderHostFile(box, d) {
         hfCtx.name = d.name; hfCtx.expect = d.exists ? d.content : null;
         setContent(box, el('h4', { text: d.file }), muted(d.exists ? 'On the host now: ' + d.path : 'Not on the host yet (' + d.path + '). Starting text below: edit it, then publish.'),
@@ -617,6 +612,14 @@
             setContent(o, el('p', { class: 'text-muted', text: action === 'delete' ? 'This would be deleted.' : action === 'toggle' ? 'This would be switched ' + (r.after.enabled ? 'on' : 'off') + '.' : 'The rule would be:' }), r.after && !r.after.complex ? el('pre', { class: 'rb-pre', text: rdLabel(r.after) }) : null, r.before && !r.before.complex ? muted('It was: ' + rdLabel(r.before)) : null, ...(r.warnings || []).map(w => el('div', { class: 'alert alert-warn', text: w })));
         } catch (e) { setContent(o, el('div', { class: 'alert alert-error', text: e.message })); }
     }
+    /** The Cloudflare bot and AI-crawler settings of one site (d = the Cloudflare console data); shown on the Robots.txt page. */
+    function aiSettings(site, d) {
+        const A = d.areas || {}, dat = k => (A[k] && A[k].data) || null, sec = dat('security') || {}, bot = sec.bot, ai = dat('ai');
+        ssCtx.site = site.id; ssCtx.cat = d.settings_catalog || {}; ssCtx.vals = {};
+        const cb = (k, v) => { ssCtx.vals['bot:' + k] = v; return (ssCtx.cat['bot:' + k] && v !== null && v !== undefined) ? el('span', {}, cfVal(typeof v === 'boolean' ? (v ? 'on' : 'off') : v) + ' ', smallButton('Change', 'cfs-edit', 'bot:' + k, undefined)) : (typeof v === 'boolean' ? (v ? 'on' : 'off') : v); };
+        return [el('div', { attrs: { id: 'cfa-box' } }), bot ? cfTable(['Cloudflare setting', 'Value'], [['Cloudflare\'s managed robots.txt', cb('is_robots_txt_managed', bot.is_robots_txt_managed)], ['Block AI bots', cb('ai_bots_protection', bot.ai_bots_protection)], ['AI training', bot.ai_training], ['AI search', bot.ai_search], ['AI user agents', bot.ai_user], ['AI agents', bot.ai_agents], ['Content bots', bot.content_bots_protection], ['Bot fight mode', cb('fight_mode', bot.fight_mode)], ['Crawler protection', cb('crawler_protection', bot.crawler_protection)]]) : muted('Cloudflare\'s bot settings were not read' + (sec.errors && sec.errors.bot ? ': ' + sec.errors.bot : '.')),
+            ai && ai.robots ? muted('What Cloudflare sees in the live robots.txt: ' + Object.keys(ai.robots.user_agents || {}).length + ' crowd(s) of crawlers, ' + (ai.robots.sitemaps || []).length + ' sitemap(s)' + (ai.robots.content_signals ? ', content signals ' + JSON.stringify(ai.robots.content_signals) : '') + '.') : null];
+    }
     function renderCloudflareConsole(box, site, d) {
         const A = d.areas || {}, dat = k => (A[k] && A[k].data) || null, kids = [];
         const when = d.fetched_at ? 'Read ' + d.fetched_at + ' UTC' : 'Not read yet';
@@ -627,11 +630,7 @@
         const fnd = cfFindings(site, d.review || {}); if (fnd) kids.push(fnd); const hid = ((d.review || {}).silenced || []); if (hid.length) kids.push(el('div', { class: 'card' }, el('p', { class: 'text-muted', text: hid.length + ' hidden: ' }, ...hid.map(h => el('span', {}, h.rule + (h.reason ? ' (' + h.reason + ') ' : ' '), el('button', { class: 'btn btn-sm btn-secondary', text: 'Show again', attrs: { type: 'button' }, data: { action: 'cloudflare-unhide', id: site.id, rule: h.rule } }), ' ')))));
         const grid = [], push = c => grid.push(c);
         const z = dat('zone'); if (z) push(cfCard('Zone', A.zone, cfTable(['Name', 'Status', 'Plan', 'Name servers'], [[z.name, z.status + (z.paused ? ' (paused)' : ''), z.plan, (z.name_servers || []).join(', ')]])));
-        const sec = dat('security') || {}, bot = sec.bot, ai = dat('ai');
-        const cat = d.settings_catalog || {}; ssCtx.site = site.id; ssCtx.cat = cat; ssCtx.vals = {};
-        const cb = (k, v) => { ssCtx.vals['bot:' + k] = v; return (ssCtx.cat['bot:' + k] && v !== null && v !== undefined) ? el('span', {}, cfVal(typeof v === 'boolean' ? (v ? 'on' : 'off') : v) + ' ', smallButton('Change', 'cfs-edit', 'bot:' + k, undefined)) : (typeof v === 'boolean' ? (v ? 'on' : 'off') : v); };
-        push(cfCard('AI and crawlers', A.ai, el('div', { attrs: { id: 'cfa-box' } }), bot ? cfTable(['Setting', 'Value'], [['Cloudflare\'s managed robots.txt', cb('is_robots_txt_managed', bot.is_robots_txt_managed)], ['Block AI bots', cb('ai_bots_protection', bot.ai_bots_protection)], ['AI training', bot.ai_training], ['AI search', bot.ai_search], ['AI user agents', bot.ai_user], ['AI agents', bot.ai_agents], ['Content bots', bot.content_bots_protection], ['Bot fight mode', cb('fight_mode', bot.fight_mode)], ['Crawler protection', cb('crawler_protection', bot.crawler_protection)]]) : muted('Cloudflare\'s bot settings were not read' + (sec.errors && sec.errors.bot ? ': ' + sec.errors.bot : '.')),
-            ai && ai.robots ? muted('What Cloudflare sees in the live robots.txt: ' + Object.keys(ai.robots.user_agents || {}).length + ' crowd(s) of crawlers, ' + (ai.robots.sitemaps || []).length + ' sitemap(s)' + (ai.robots.content_signals ? ', content signals ' + JSON.stringify(ai.robots.content_signals) : '') + '.') : null));
+        const sec = dat('security') || {}, cat = d.settings_catalog || {}; ssCtx.site = site.id; ssCtx.cat = cat; ssCtx.vals = {};
         const dns = dat('dns'); if (dns) { dnsCtx.site = site.id; dnsCtx.recs = {}; dns.records.forEach(r => { dnsCtx.recs[r.id] = r; }); }
         if (dns) push(cfCard('DNS (' + dns.total + ' records)', A.dns, el('p', {}, smallButton('Add a record', 'cfdns-add', site.id, 'btn-primary')), el('div', { attrs: { id: 'cfd-editor' } }), cfTable(['Type', 'Name', 'Content', 'Proxied', 'TTL', ''], dns.records.map(r => [r.type, r.name, (r.type === 'MX' && r.priority !== null && r.priority !== undefined ? r.priority + ' ' : '') + r.content, r.proxied ? 'yes' : 'no', r.ttl === 1 ? 'auto' : r.ttl, DNS_TYPES.includes(r.type) ? el('span', {}, smallButton('Edit', 'cfdns-edit', r.id), ' ', smallButton('Delete', 'cfdns-delete', r.id)) : ''])), dns.truncated ? muted('Only the first ' + dns.records.length + ' are kept.') : null, muted('DNSSEC: ' + (dns.dnssec ? dns.dnssec.status : 'not read') + (dns.flatten_all_cnames ? '; all CNAMEs flattened' : ''))));
         const rl = dat('rules'); if (rl) {
@@ -737,7 +736,7 @@
         if (!siteId || !isAdmin()) { setContent(box, muted(isAdmin() ? 'Choose a site in the header.' : 'Only administrators can manage robots.txt.')); return; }
         setContent(box, muted('Loading… (reading the site\'s live robots.txt and, if it uses Cloudflare, its settings)'));
         const site = siteList.find(x => x.id === Number(siteId)); if (!site) return;   // the site list is still loading: loadSiteOptions calls this again when it arrives
-        try { renderRobots(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/robots')); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
+        try { const d = await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/robots'); let cf = null; try { cf = await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/cloudflare/console'); if (!cf.configured || !cf.fetched_at) cf = null; } catch (e) { cf = null; } renderRobots(box, site, d, cf); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
     };
     const robotsForm = () => ({
         mode: (document.querySelector('input[name="rb-mode"]:checked') || {}).value || 'full', platform_rules: document.getElementById('rb-platform').checked, block_paths: document.getElementById('rb-block').value, allow_paths: document.getElementById('rb-allow').value,
@@ -1952,7 +1951,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderHosting, renderHostTraffic, renderHostCert, renderHostUsage, renderHostLog, renderHostAccessLog, renderHostForm, renderCloudflareConsole, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderHosting, renderHostTraffic, renderHostCert, renderHostUsage, renderHostLog, renderHostAccessLog, renderHostForm, renderCloudflareConsole, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, aiSettings, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -2912,7 +2911,7 @@
             t.disabled = false;
         },
         'hfc-push': async t => { t.disabled = true; try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(String(siteId)) + '/hosting/certificate/push', {}); showToast(r.message, 'success'); } catch (e) { showToast(e.message, 'error'); } await hfxCert(); },
-        'hf-open': async t => { const box = document.getElementById('hf-edit'); hfCtx.site = document.getElementById('hf-site').value; setContent(box, muted('Reading the file on the host…')); try { renderHostFile(box, await apiRequest('GET', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id))); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); } },
+        'hf-open': async t => { const box = document.getElementById('hf-edit'); hfCtx.site = siteId; setContent(box, muted('Reading the file on the host…')); try { renderHostFile(box, await apiRequest('GET', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id))); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); } },
         'hf-save': async t => { if (!confirm('Write this file to the site\'s folder on its host now? The old file is kept and you can undo.')) return; const box = document.getElementById('hf-edit'); try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id), { content: document.getElementById('hf-text').value, expect: hfCtx.expect }); showToast(r.message, 'success'); renderHostFile(box, await apiRequest('GET', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id))); } catch (e) { showToast(e.message, 'error'); } },
         'hf-undo': async t => { if (!confirm('Put the earlier file back on the host?')) return; const box = document.getElementById('hf-edit'); try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id) + '/undo', {}); showToast(r.message, 'success'); renderHostFile(box, await apiRequest('GET', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id))); } catch (e) { showToast(e.message, 'error'); } },
         'hosting-edit': t => renderHostForm(document.getElementById('hst-form'), hostCtx.accounts.find(a => String(a.id) === t.dataset.id)),
