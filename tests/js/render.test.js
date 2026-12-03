@@ -1493,3 +1493,13 @@ test('Hosting cards follow the top Site menu: none chosen or an untied one says 
   let c = load(); c.SW.renderHosting(c.box, accts, [{ id: 7, name: 'Shop' }]); assert.match(c.box.textContent, /Choose a site in the Site menu/); assert.equal(c.box.querySelectorAll('[data-action="hf-open"]').length, 0);
   c = load(9); c.SW.renderHosting(c.box, accts, [{ id: 7, name: 'Shop' }]); assert.match(c.box.textContent, /not tied to a hosting account/); assert.equal(c.box.querySelectorAll('[data-action="hfx-read"]').length, 0);
 });
+
+test('Hosting page: tabs split the site tools (two columns) from the account settings', () => {
+  const { dom, SW, box } = load(7); const accts = [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [{ id: 7, name: 'Shop' }] }];
+  SW.renderHosting(box, accts, [{ id: 7, name: 'Shop' }]);
+  assert.equal(box.querySelectorAll('.tabs [data-action="tab"]').length, 2); assert.equal(box.querySelector('[data-tabpanel="tools"]').classList.contains('hidden'), false); assert.equal(box.querySelector('[data-tabpanel="settings"]').classList.contains('hidden'), true);
+  assert.equal(box.querySelectorAll('.hst-tools > .card').length, 2, 'Site files and From your host side by side');
+  assert.equal(box.querySelector('[data-tabpanel="settings"] [data-action="hosting-add"]') !== null, true, 'adding accounts lives under Settings');
+  assert.equal(box.querySelector('[data-tabpanel="tools"] [data-action="hosting-add"]'), null);
+  SW.renderHosting(box, [], []); assert.equal(box.querySelector('[data-tabpanel="settings"]').classList.contains('hidden'), false, 'no accounts yet: start on Settings');
+});

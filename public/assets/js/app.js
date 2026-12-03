@@ -398,7 +398,7 @@
         } catch (e) { setContent(o, el('div', { class: 'alert alert-error', text: e.message })); }
     }
     // ------------------------------------------------------------------ hosting accounts
-    const hostCtx = { accounts: [], sites: [] };
+    const hostCtx = { accounts: [], sites: [], tab: '' };
     const hostLabel = (text, input) => el('label', { class: 'cfd-wide' }, el('span', { text }), input);
     function renderHostForm(box, a, kind) {
         kind = a ? a.kind : (kind || 'cpanel'); const mcp = kind === 'mcp', sp = kind === 'spaceship';
@@ -428,7 +428,12 @@
                 (a.sites || []).length ? el('ul', { class: 'hst-sites' }, ...a.sites.map(s => el('li', {}, el('span', {}, el('strong', { text: s.name }), s.url ? el('small', { class: 'text-muted', text: ' ' + s.url }) : null, s.docroot ? el('div', { class: 'text-muted hst-root' }, 'Folder on the host: ', el('code', { text: s.docroot }), ' ', el('small', { text: '(read ' + s.docroot_at + ' UTC)' })) : null), el('span', {}, (a.kind === 'mcp' ? '' : smallButton('Where is it?', 'hosting-where', s.id)), ' ', smallButton('Untie', 'hosting-untie', s.id)), el('span', { attrs: { id: 'hst-where-' + s.id }, class: 'text-muted hst-where' })))) : muted('No site is tied to this account yet.'),
                 el('p', {}, tie, ' ', smallButton('Tie', 'hosting-tie', a.id)));
         });
-        setContent(box, el('div', { attrs: { id: 'hst-form' } }), el('p', {}, smallButton('Add a cPanel account', 'hosting-add', 'cpanel', 'btn-primary'), ' ', smallButton('Add a Spaceship account (access token)', 'hosting-add', 'spaceship')), accounts.length ? el('div', { class: 'hst-grid' }, ...cards) : muted('No hosting accounts yet. Several sites can share one account: add it once, then tie each site to it.'), hostFilesCard(accounts), hostFactsCard(accounts));
+        const tools = [hostFilesCard(accounts), hostFactsCard(accounts)].filter(Boolean), tab = hostCtx.tab || (accounts.length ? 'tools' : 'settings');
+        const tb = (id, label) => el('button', { class: 'tab' + (tab === id ? ' tab-on' : ''), attrs: { type: 'button', role: 'tab', 'aria-selected': tab === id ? 'true' : 'false' }, data: { action: 'tab', group: 'hosting', tab: id }, text: label });
+        const panel = (id, ...kids) => el('div', { class: tab === id ? '' : 'hidden', data: { tabgroup: 'hosting', tabpanel: id } }, ...kids);
+        setContent(box, el('div', { class: 'tabs', attrs: { role: 'tablist', 'aria-label': 'Hosting sections' } }, tb('tools', 'Site tools'), tb('settings', 'Settings: hosting accounts')),
+            panel('tools', tools.length ? el('div', { class: 'hst-tools' }, ...tools) : muted('Tie a site to a hosting account under Settings, then choose that site in the Site menu at the top right to use these tools.')),
+            panel('settings', el('div', { attrs: { id: 'hst-form' } }), el('p', {}, smallButton('Add a cPanel account', 'hosting-add', 'cpanel', 'btn-primary'), ' ', smallButton('Add a Spaceship account (access token)', 'hosting-add', 'spaceship')), accounts.length ? el('div', { class: 'hst-grid' }, ...cards) : muted('No hosting accounts yet. Several sites can share one account: add it once, then tie each site to it.')));
     }
     const hfxCtx = { box: null, ssl: null, timer: null };
     const hfxCert = async () => {
@@ -480,7 +485,7 @@
             return el('div', {}, ...(d.flags || []).map(t => el('div', { class: 'alert alert-warning', text: t })),
                 muted('Disk used: ' + fmtSize(k.used) + (k.limit ? ' of ' + fmtSize(k.limit) + ' (' + k.percent + '%)' : ' (no limit set)') + (k.files != null ? '; ' + k.files + ' files' + (k.files_limit ? ' of ' + k.files_limit : '') : '')),
                 el('h4', { text: 'Bandwidth this month' + (b.month ? ' (' + b.month + ')' : '') + ': ' + fmtSize(b.total) }),
-                (b.rows || []).length ? useTable(['Domain', 'Site', 'Web', 'Mail', 'Total', 'Share'], b.rows.map(r => [r.domain, r.site || '-', fmtSize(r.web), fmtSize(r.mail), fmtSize(r.total), r.share + '%'])) : muted('The host reports no bandwidth this month.'), muted('Read' + when));
+                (b.rows || []).length ? useTable(['Domain', 'Site', 'Web', 'Mail', 'Total', 'Share of total'], b.rows.map(r => [r.domain, r.site || '-', fmtSize(r.web), fmtSize(r.mail), fmtSize(r.total), r.share + '%'])) : muted('The host reports no bandwidth this month.'), muted('Read' + when));
         }
         return el('div', {}, el('h4', { text: 'Where the disk space is used in this site\'s folder: ' + fmtSize(d.total) + ' counted' }),
             d.partial ? el('div', { class: 'alert alert-warning', text: 'Partial: the walk stopped after ' + d.calls + ' requests with ' + d.not_walked + ' folders not looked at, so real sizes are larger.' }) : null,
@@ -2663,7 +2668,7 @@
     };
     const clickActions = {
         'tab': t => {
-            const g = t.dataset.group;
+            const g = t.dataset.group; if (g === 'hosting') hostCtx.tab = t.dataset.tab;
             document.querySelectorAll('[data-action="tab"][data-group="' + g + '"]').forEach(b => { const on = b === t; b.classList.toggle('tab-on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });
             document.querySelectorAll('[data-tabgroup="' + g + '"]').forEach(p => p.classList.toggle('hidden', p.dataset.tabpanel !== t.dataset.tab));
         },

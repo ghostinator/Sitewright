@@ -34,7 +34,7 @@ test('account totals and this month\'s bandwidth by domain, matched to sites, wi
     $r = $d['bandwidth']['rows']; eq([$r[0]['domain'], $r[0]['site'], $r[0]['web'], $r[0]['mail'], $r[0]['share']], ['shop.example', 'Shop', 700, 50, 75]); eq([$r[1]['domain'], $r[1]['site']], ['blog.example', 'Blog'], 'an internal host name is shown as the real one');
 });
 test('flags: an account over 85% full and one domain using over a third of the bandwidth', function () use ($setup) {
-    $s = $setup(); $f = HostingFacts::read($s, 'usage')['data']['flags']; eq(count($f), 2); ok(str_contains($f[0], '90%') && str_contains($f[1], 'Shop used 75%'));
+    $s = $setup(); $f = HostingFacts::read($s, 'usage')['data']['flags']; eq(count($f), 2); ok(str_contains($f[0], '90%') && str_contains($f[1], 'Shop makes up 75%'));
 });
 test('no size limit means no percent and no full flag', function () use ($setup, &$quota) {
     $s = $setup(); $quota['megabyte_limit'] = '0.00'; $d = HostingFacts::read($s, 'usage')['data']; eq($d['disk']['percent'], null); eq(count($d['flags']), 1);

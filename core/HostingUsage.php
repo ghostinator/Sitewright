@@ -40,7 +40,7 @@ final class HostingUsage
         }
         $flags = [];
         if ($disk['percent'] !== null && $disk['percent'] >= 85) { $flags[] = 'The account is ' . $disk['percent'] . '% full.'; }
-        if (count($by) > 1) { foreach ($out as $r) { if ($r['share'] >= 34) { $flags[] = ($r['site'] ?? $r['domain']) . ' used ' . $r['share'] . '% of this month\'s bandwidth.'; } } }
+        if (count($by) > 1) { foreach ($out as $r) { if ($r['share'] >= 34) { $flags[] = ($r['site'] ?? $r['domain']) . ' makes up ' . $r['share'] . '% of all the bandwidth used on this account so far this month (a share of the total, not of a limit).'; } } }
         return ['disk' => $disk, 'bandwidth' => ['month' => $month ? gmdate('Y-m', $month) : null, 'total' => $all, 'rows' => $out], 'flags' => $flags];
     }
 

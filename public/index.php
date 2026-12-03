@@ -463,7 +463,7 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
 
                 <div class="view" id="view-hosting"><div class="card">
                     <h3>Hosting</h3>
-                    <p class="text-muted">The server behind your sites. Add a cPanel account once, then tie every site that lives on it, so Sitewright knows which account each site belongs to. This version only reads from the host (it tests the connection and finds each site's document root); publishing files, reading logs and certificates come in later steps.</p>
+                    <p class="text-muted">The server behind your sites. <em>Site tools</em> work on the site chosen in the Site menu at the top right: publish files, read certificates, disk and bandwidth. <em>Settings</em> is where you add a cPanel or Spaceship account once and tie every site that lives on it.</p>
                 </div>
                 <div id="hosting-area" class="list-area"></div></div>
 
