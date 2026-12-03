@@ -353,7 +353,7 @@
             (d.can_apply || []).includes('hosting') ? muted('Publishing through hosting writes robots.txt into the site\'s folder on its host (through the account on the Hosting page); the old file is kept in the log and "Remove" puts it back.') : (d.can_apply || []).length ? muted(d.can_apply[0] === 'discourse' ? 'Applying changes the forum through its admin API (needs a key that may write); it is logged and can be undone from the forum\'s settings panel on the Sites page.' : 'Applying sends the text to the site through the Sitewright plugin (the site owner ticked this in the plugin settings); it is logged, and "Remove" brings the site\'s own robots.txt back.') : muted(d.apply_hint || 'Sitewright cannot change this site\'s file yet: download it and put it in the site\'s root folder as robots.txt (or paste it where the site keeps it).'),
             el('h4', { text: 'The site\'s live robots.txt' }), el('p', {}, state, ' ', d.live_at ? el('small', { class: 'text-muted', text: 'Read ' + d.live_at + ' UTC' }) : null), live, el('p', {}, smallButton('Read it now', 'robots-read', site.id)),
             (d.can_apply || []).includes('hosting') ? el('p', {}, 'Other files in the site\'s folder on the host: ', smallButton('llms.txt (a short guide for AI assistants)', 'hf-open', 'llms'), ' ', smallButton('security.txt (who to contact about a security problem)', 'hf-open', 'security')) : null, el('div', { attrs: { id: 'hf-edit' } }),
-            ...(cf ? [el('h4', { text: 'AI crawlers at Cloudflare' }), ...aiSettings(site, cf)] : []));
+            ...(cf ? [el('h4', { text: 'AI crawlers at Cloudflare' }), ...(cf.fetched_at ? aiSettings(site, cf) : [muted('Nothing has been read from Cloudflare for this site yet.'), el('p', {}, smallButton('Read Cloudflare now', 'cloudflare-refresh', site.id, 'btn-primary'))])] : []));
         window.__rbCf = d.cloudflare || {}; const cfn = (d.cloudflare && d.cloudflare.notes) || [];
         setContent(container, el('div', {}, ...cfn.map(n => el('div', { class: 'alert alert-warn' }, n.text, ' ', n.fix ? smallButton(n.label, 'robots-cf', site.id, 'btn-primary') : null)), d.cloudflare && d.cloudflare.error ? muted('Cloudflare settings not read: ' + d.cloudflare.error) : null, el('div', { class: 'rb-grid' }, form, preview)));
     }
@@ -721,7 +721,8 @@
         if (!siteId || !isAdmin()) { setContent(box); return; }
         try {
             const d = await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/cloudflare/console'), rl = d.areas && d.areas.rules && d.areas.rules.data, site = siteList.find(x => x.id === Number(siteId)) || { id: siteId };
-            if (!rl) { setContent(box); return; }
+            if (!d.configured) { setContent(box); return; }
+            if (!rl) { setContent(box, el('div', { class: 'card' }, el('h4', { text: 'Rules at Cloudflare for this site' }), muted(d.fetched_at ? 'Cloudflare\'s rules were not read for this site' + (d.areas && d.areas.rules && d.areas.rules.error ? ': ' + d.areas.rules.error : '.') : 'Nothing has been read from Cloudflare for this site yet.'), el('p', {}, smallButton('Read Cloudflare now', 'cloudflare-refresh', siteId, 'btn-primary')))); return; }
             const rows = []; Object.entries(rl.phases || {}).forEach(([k, ph]) => (ph.rules || []).forEach(r => rows.push([k.replace(/_/g, ' '), r.description || '(no description)', r.action, r.enabled ? 'on' : 'off', r.expression])));
             setContent(box, el('div', { class: 'card' }, el('h4', { text: 'Rules at Cloudflare for this site' }), el('div', { attrs: { id: 'cfr-box' } }), rows.length ? cfTable(['Kind', 'Description', 'Action', 'State', 'When'], rows) : muted('No rules in redirects, cache, firewall, transform, origin, rate limiting or error pages.'), (rl.page_rules || []).length ? cfTable(['Page rule', 'Status', 'Actions'], rl.page_rules.map(p => [(p.targets || []).join(', '), p.status, (p.actions || []).map(a => a.id).join(', ')])) : muted('No page rules.'), muted('Rules Sitewright made can be changed here; the others are shown and never touched. Cloudflare answers these before the site is asked. Saved copy from ' + (d.fetched_at || 'never') + ' UTC (Cloudflare page, Refresh now).')), cfFindings(site, d.review || {}, ['rules']));
             loadCfRedirects(site.id).catch(() => {});
@@ -732,7 +733,7 @@
         if (!siteId || !isAdmin()) { setContent(box, muted(isAdmin() ? 'Choose a site in the header.' : 'Only administrators can manage robots.txt.')); return; }
         setContent(box, muted('Loading… (reading the site\'s live robots.txt and, if it uses Cloudflare, its settings)'));
         const site = siteList.find(x => x.id === Number(siteId)); if (!site) return;   // the site list is still loading: loadSiteOptions calls this again when it arrives
-        try { const d = await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/robots'); let cf = null; try { cf = await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/cloudflare/console'); if (!cf.configured || !cf.fetched_at) cf = null; } catch (e) { cf = null; } renderRobots(box, site, d, cf); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
+        try { const d = await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/robots'); let cf = null; try { cf = await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/cloudflare/console'); if (!cf.configured) cf = null; } catch (e) { cf = null; } renderRobots(box, site, d, cf); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
     };
     const robotsForm = () => ({
         mode: (document.querySelector('input[name="rb-mode"]:checked') || {}).value || 'full', platform_rules: document.getElementById('rb-platform').checked, block_paths: document.getElementById('rb-block').value, allow_paths: document.getElementById('rb-allow').value,
@@ -2939,7 +2940,7 @@
         },
         'email-preview': async t => emailSend(t, true),
         'email-save': async t => emailSend(t, false),
-        'cloudflare-refresh-all': async t => { try { const r = await apiRequest('POST', '/cloudflare/refresh-all', {}); showToast(r.message); } catch (e) { showToast(e.message); } },
+        'cloudflare-refresh-all': async t => { try { const r = await apiRequest('POST', '/cloudflare/refresh-all', {}); showToast(r.queued + ' site' + (r.queued === 1 ? '' : 's') + ' queued to be read; the pages fill in over the next few minutes.'); } catch (e) { showToast(e.message); } },
         'cloudflare-open-site': t => setSite(Number(t.dataset.id), true),
         'cloudflare-refresh': async t => { t.disabled = true; t.textContent = 'Reading Cloudflare…'; try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/cloudflare/refresh', {}); showToast(r.message || 'Refreshed'); } catch (e) { showToast(e.message); } loadCloudflareConsole(); loadRedirectCf(); },
         'robots-sm': t => { const b = document.getElementById('rb-sitemaps'), u = t.dataset.url; const ls = b.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean).filter(x => x !== u); if (t.dataset.op === 'add') ls.push(u); b.value = ls.join('\n'); showToast('Press "Save the choices" to keep it'); },

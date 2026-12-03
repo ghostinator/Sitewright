@@ -826,6 +826,6 @@ details.how-to ol { margin: 6px 0 0; padding-left: 20px; } details.how-to li { m
 .hfc-busy .hfc-steps { margin: 6px 0; font-size: .9em; white-space: pre-wrap; }
 
 /* Hosting: the site tools sit side by side (Site files one third, From your host two thirds) inside the page area, one column on narrow windows */
-.hst-tools { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 24px; align-items: start; }
+.hst-tools { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
 .hst-tools > .card { margin-bottom: 0; min-width: 0; overflow-x: auto; }
 @media (max-width: 1000px) { .hst-tools { grid-template-columns: minmax(0, 1fr); } }
