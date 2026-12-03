@@ -46,6 +46,9 @@
         container.replaceChildren(...nodes.filter(n => n !== null && n !== undefined && n !== false));
     }
 
+    // The Site menu (top right) scopes the whole app to one connected site; 0 = everything / not tied to a site. Declared here because the hosting cards read it.
+    let siteId = 0;
+    try { siteId = Number(window.localStorage.getItem('sw-site')) || 0; } catch (e) { /* storage blocked: start on All sites */ }
     const muted = text => el('p', { class: 'text-muted', text });
     /** A check result labelled in words ("Pass" / "Fix"), so it never relies on colour or emoji alone. */
     const checkTag = ok => el('span', { class: 'check ' + (ok ? 'check-ok' : 'check-warn'), text: ok ? 'Pass' : 'Fix' });
@@ -483,21 +486,29 @@
             d.partial ? el('div', { class: 'alert alert-warning', text: 'Partial: the walk stopped after ' + d.calls + ' requests with ' + d.not_walked + ' folders not looked at, so real sizes are larger.' }) : null,
             (d.rows || []).length ? useTable(['Folder', 'Size'], d.rows.map(r => [r.folder, fmtSize(r.bytes)])) : muted('Nothing found.'), muted('Read' + when));
     }
+    /** The hosting cards follow the Site menu at the top right (one home for the choice): the chosen site, if it is tied to a host, else a line saying what to do. */
+    function hostSitePick(tied, id) {
+        const s = tied.find(x => x.id === siteId);
+        if (s) return { site: s, field: el('input', { attrs: { type: 'hidden', id, value: String(s.id) } }), label: el('strong', { text: s.name }) };
+        return { site: null, msg: muted(siteId > 0 ? 'The site chosen in the Site menu (top right) is not tied to a hosting account. Tie it with the account cards above.' : 'Choose a site in the Site menu at the top right to use this.') };
+    }
     function hostFactsCard(accounts) {
         const tied = accounts.filter(a => a.kind !== 'mcp').flatMap(a => a.sites || []); if (!tied.length) return null;
-        const sel = el('select', { attrs: { id: 'hfx-site' } }, ...tied.map(s => el('option', { text: s.name, attrs: { value: String(s.id) } })));
+        const pick = hostSitePick(tied, 'hfx-site'), sel = pick.field; hfxCtx.ssl = null; hfxCtx.box = null;
+        if (!pick.site) return el('div', { class: 'card' }, el('h4', { text: 'From your host' }), pick.msg);
         const out = el('div', { attrs: { id: 'hfx-out' } });
         const certBox = el('div', { attrs: { id: 'hfx-cert' } }); hfxCtx.box = certBox; const useBox = el('div', { attrs: { id: 'hfx-use' } });
         const show = async () => { try { const r = await apiRequest('GET', '/sites/' + encodeURIComponent(sel.value) + '/hosting/facts'); const f = (r.facts || {}).ssl; setContent(useBox, ...['usage', 'folders'].filter(k => (r.facts || {})[k]).map(k => renderHostUsage(k, r.facts[k]))); setContent(out, hfxLine('ssl', f)); hfxCtx.ssl = f ? f.data : null; await hfxCert(); } catch (e) { setContent(out, muted(e.message)); } };
-        sel.addEventListener('change', show); show();
-        return el('div', { class: 'card' }, el('h4', { text: 'From your host' }), el('p', { class: 'text-muted', text: 'What the host says about a site. Sitewright keeps a copy of everything it reads, with the time, and never changes anything here.' }), el('p', {}, sel, ' ', smallButton('Read certificate', 'hfx-read', 'ssl'), ' ', smallButton('Read disk and bandwidth', 'hfx-read', 'usage'), ' ', smallButton('Measure folders (up to 300 requests)', 'hfx-read', 'folders')), out, certBox, useBox);
+        show();
+        return el('div', { class: 'card' }, el('h4', { text: 'From your host' }), el('p', { class: 'text-muted', text: 'What the host says about a site. Sitewright keeps a copy of everything it reads, with the time, and never changes anything here.' }), el('p', {}, 'Site: ', pick.label, sel, ' ', smallButton('Read certificate', 'hfx-read', 'ssl'), ' ', smallButton('Read disk and bandwidth', 'hfx-read', 'usage'), ' ', smallButton('Measure folders (up to 300 requests)', 'hfx-read', 'folders')), out, certBox, useBox);
     }
     const hfCtx = { site: '', name: '', expect: null };
     function hostFilesCard(accounts) {
         const tied = accounts.filter(a => a.kind !== 'mcp').flatMap(a => a.sites || []); if (!tied.length) return null;
-        const sel = el('select', { attrs: { id: 'hf-site' } }, ...tied.map(s => el('option', { text: s.name, attrs: { value: String(s.id) } })));
+        const pick = hostSitePick(tied, 'hf-site'), sel = pick.field;
+        if (!pick.site) return el('div', { class: 'card' }, el('h4', { text: 'Site files' }), pick.msg);
         return el('div', { class: 'card' }, el('h4', { text: 'Site files' }), el('p', { class: 'text-muted', text: 'Publish llms.txt (a short guide for AI assistants) or security.txt (who to contact about a security problem) into the site\'s folder on its host. You see the file first; the old one is kept and you can undo.' }),
-            el('p', {}, sel, ' ', smallButton('Open llms.txt', 'hf-open', 'llms'), ' ', smallButton('Open security.txt', 'hf-open', 'security')), el('div', { attrs: { id: 'hf-edit' } }));
+            el('p', {}, 'Site: ', pick.label, sel, ' ', smallButton('Open llms.txt', 'hf-open', 'llms'), ' ', smallButton('Open security.txt', 'hf-open', 'security')), el('div', { attrs: { id: 'hf-edit' } }));
     }
     function renderHostFile(box, d) {
         hfCtx.name = d.name; hfCtx.expect = d.exists ? d.content : null;
@@ -2042,8 +2053,6 @@
     }
     const loadAnalytics = () => loadInto('analytics-dashboard', '/analytics/dashboard' + siteQuery('?'), (b, d) => { renderAnalytics(b, d); groupSections(b, 'H4'); }, 'analytics');
     // The site selector (404 log and redirect rules) scopes data to one connected site; 0 = everything / not tied to a site.
-    let siteId = 0;
-    try { siteId = Number(window.localStorage.getItem('sw-site')) || 0; } catch (e) { /* storage blocked: start on All sites */ }
     let siteList = [];
     async function loadSiteOptions() {
         try { siteList = await apiRequest('GET', '/sites/options'); } catch (e) { siteList = []; }

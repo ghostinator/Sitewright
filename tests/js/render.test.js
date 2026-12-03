@@ -11,8 +11,9 @@ const PAYLOADS = [
   '<a href="javascript:alert(1)">x</a>', '"><iframe src=javascript:alert(1)>', "'+alert(1)+'", '<style>*{display:none}</style>', '${alert(1)}', '`${1+1}`',
 ];
 
-function load() {
+function load(site) {
   const dom = new JSDOM('<!doctype html><body><div id="c"></div></body>', { runScripts: 'outside-only', url: 'http://localhost/' });
+  if (site) dom.window.localStorage.setItem('sw-site', String(site));
   dom.window.eval(SRC);
   return { dom, SW: dom.window.SW, box: dom.window.document.getElementById('c') };
 }
@@ -1433,9 +1434,9 @@ test('Cloudflare page: AI card shows Change for the four editable bot settings o
 });
 
 test('Hosting page: Site files card lists tied sites and opens llms.txt / security.txt; none tied, no card', () => {
-  const { dom, SW, box } = load();
+  const { dom, SW, box } = load(7);
   SW.renderHosting(box, [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [{ id: 7, name: 'Shop' }] }], [{ id: 7, name: 'Shop' }]);
-  assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 2); assert.deepEqual([...dom.window.document.getElementById('hf-site').options].map(o => o.text), ['Shop']);
+  assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 2); assert.equal(dom.window.document.getElementById('hf-site').value, '7'); assert.match(box.textContent, /Site: Shop/); assert.equal(dom.window.document.getElementById('hfx-site').tagName, 'INPUT', 'no separate site picker in the cards: the Site menu at the top is the one home');
   assert.equal(box.querySelectorAll('[data-action="hfx-read"]').length, 3);
   SW.renderHosting(box, [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [] }], []); assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 0); assert.equal(box.querySelectorAll('[data-action="hfx-read"]').length, 0);
 });
@@ -1485,4 +1486,10 @@ test('host usage: account disk, flags, bandwidth table, and a partial folder wal
   const f = SW.renderHostUsage('folders', { read_at: 'x', data: { total: 5000, partial: true, calls: 300, not_walked: 12, rows: [{ folder: 'uploads', bytes: 4096 }] } });
   assert.match(f.textContent, /Partial/); assert.match(f.textContent, /uploads/); assert.match(f.textContent, /4\.0 KB/);
   assert.match(SW.renderHostUsage('usage', null).textContent, /Nothing read yet/);
+});
+
+test('Hosting cards follow the top Site menu: none chosen or an untied one says so and offers no buttons', () => {
+  const accts = [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [{ id: 7, name: 'Shop' }] }];
+  let c = load(); c.SW.renderHosting(c.box, accts, [{ id: 7, name: 'Shop' }]); assert.match(c.box.textContent, /Choose a site in the Site menu/); assert.equal(c.box.querySelectorAll('[data-action="hf-open"]').length, 0);
+  c = load(9); c.SW.renderHosting(c.box, accts, [{ id: 7, name: 'Shop' }]); assert.match(c.box.textContent, /not tied to a hosting account/); assert.equal(c.box.querySelectorAll('[data-action="hfx-read"]').length, 0);
 });
