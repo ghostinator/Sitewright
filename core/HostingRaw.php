@@ -19,7 +19,8 @@ final class HostingRaw
     /** Keeps this copy in place of the older one for the site and kind. */
     public static function store(int $siteId, string $kind, string $text): void
     {
-        $text = self::redact(substr($text, -self::MAX_BYTES)); $db = Database::getInstance();
+        if (strlen($text) > self::MAX_BYTES) { $text = substr($text, -self::MAX_BYTES); $nl = strpos($text, "\n"); $text = $nl === false ? $text : substr($text, $nl + 1); }   // the newest part, from a whole line
+        $text = self::redact($text); $db = Database::getInstance();
         $db->query('INSERT INTO `' . $db->t('site_hosting_raw') . '` (site_id, kind, body_gz, bytes, taken_at) VALUES (:s, :k, :b, :n, :a) ON DUPLICATE KEY UPDATE body_gz = VALUES(body_gz), bytes = VALUES(bytes), taken_at = VALUES(taken_at)',
             ['s' => $siteId, 'k' => $kind, 'b' => gzencode($text, 6), 'n' => strlen($text), 'a' => gmdate('Y-m-d H:i:s')]);
     }

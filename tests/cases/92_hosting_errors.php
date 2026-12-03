@@ -15,7 +15,8 @@ $setup = function () use ($db, $ed, $TOK, $B, $ok, &$listing, &$content, $LOG) {
     $acct = HostingAccounts::save(['name' => 'Main', 'host' => 'server.example', 'username' => 'bob', 'token' => $TOK], null, $ed)['id'];
     $s = (int)$db->insert('sites', ['name' => 'Shop', 'base_url' => 'https://shop.example', 'secret_enc' => '', 'sync_enabled' => 0]); HostingAccounts::link($s, $acct, $ed);
     fakeWeb(["$B/DomainInfo/domains_data" => $ok(['main_domain' => ['domain' => 'shop.example', 'documentroot' => '/h/a']]), "$B/Fileman/list_files?dir=%2Fh%2Fa&include_mime=0" => function () use ($ok, &$listing) { return $ok($listing); },
-        "$B/Fileman/get_file_content?dir=%2Fh%2Fa&file=error_log" => function () use ($ok, &$content) { return $ok(['content' => $content]); }]);
+        "$B/Fileman/get_file_content?dir=%2Fh%2Fa&file=error_log" => function () use ($ok, &$content) { return $ok(['content' => $content]); },
+        'https://server.example:2083/json-api/cpanel?' . http_build_query(['cpanel_jsonapi_apiversion' => 2, 'cpanel_jsonapi_module' => 'Fileman', 'cpanel_jsonapi_func' => 'viewfile', 'dir' => '/h/a', 'file' => 'error_log']) => function () use (&$content) { return [200, [], json_encode(['cpanelresult' => ['data' => [['contents' => $content]]]])]; }]);
     return $s;
 };
 
@@ -33,9 +34,9 @@ test('the readable view is newest first and filters by level and text', function
     $v = HostingErrors::view($t); eq([$v['total'], $v['rows'][0]['level']], [4, 'Other']);
     eq(HostingErrors::view($t, 'warning')['total'], 2); eq(HostingErrors::view($t, '', 'boom')['total'], 1); eq(HostingErrors::view($t, '', 'nothing like this')['total'], 0);
 });
-test('no error_log means none found, and a log over 5 MB is not read and says so', function () use ($setup, &$listing) {
+test('no error_log means none found, and a log over 25 MB is not read and says so', function () use ($setup, &$listing) {
     $s = $setup(); $listing = [['file' => 'index.php', 'type' => 'file', 'size' => '5']]; $d = HostingFacts::read($s, 'errors')['data']; eq($d['found'], false); eq(HostingRaw::get($s, 'errors'), null);
-    $listing = [['file' => 'error_log', 'type' => 'file', 'size' => (string)(6 * 1048576)]]; $d = HostingFacts::read($s, 'errors')['data']; eq([$d['found'], $d['too_big']], [true, true]); eq(HostingRaw::get($s, 'errors'), null);
+    $listing = [['file' => 'error_log', 'type' => 'file', 'size' => (string)(30 * 1048576)]]; $d = HostingFacts::read($s, 'errors')['data']; eq([$d['found'], $d['too_big']], [true, true]); eq(HostingRaw::get($s, 'errors'), null);
 });
 test('raw copies older than the retention setting are deleted, newer ones stay', function () use ($setup, $db) {
     $s = $setup(); HostingFacts::read($s, 'errors'); Config::set('hosting.raw_days', 30);
@@ -47,4 +48,11 @@ test('the view and the download refuse when nothing has been read, and the downl
     HostingFacts::read($s, 'errors'); $r = call(HostingController::class, 'rawDownload', [], ['id' => (string)$s, 'kind' => 'errors']); eq($r['status'], 200); ok(str_contains($r['body'], 'Undefined variable'));
     eq((int)$db->fetchOne("SELECT COUNT(*) c FROM sw_audit_log WHERE action = 'hosting_raw_download'")['c'], 1);
     $r = call(HostingController::class, 'rawDownload', [], ['id' => (string)$s, 'kind' => 'logs']); eq($r['status'], 404);
+});
+
+test('a log over 5 MB is summarised whole and its raw copy keeps the newest part from a whole line', function () use ($setup, &$content, &$listing) {
+    $s = $setup(); $line = "[02-Dec-2026 10:00:01 UTC] PHP Warning:  Undefined variable \$x in /h/a/p.php on line 12\n"; $content = str_repeat($line, (int)(6 * 1048576 / strlen($line)));
+    $listing = [['file' => 'error_log', 'type' => 'file', 'size' => (string)strlen($content)]]; $d = HostingFacts::read($s, 'errors')['data'];
+    ok($d['found'] && empty($d['too_big'])); eq($d['entries'], (int)(6 * 1048576 / strlen($line))); eq($d['kept_bytes'], \Sitewright\Core\HostingRaw::MAX_BYTES);
+    $r = HostingRaw::get($s, 'errors'); ok($r['bytes'] <= \Sitewright\Core\HostingRaw::MAX_BYTES && str_starts_with($r['text'], '[02-Dec-2026'));
 });

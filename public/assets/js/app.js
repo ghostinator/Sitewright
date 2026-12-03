@@ -490,7 +490,7 @@
         if (kind === 'errors') {
             if (!d.found || d.too_big) return el('div', {}, muted(d.note || 'No PHP error log found.'), muted('Read' + when));
             const sid = document.getElementById('hfx-site'), lv = Object.entries(d.levels || {}).map(([k, n]) => k + ' ' + n).join(', ');
-            return el('div', {}, el('h4', { text: 'PHP errors: ' + d.entries + ' in the log' + (d.first ? ' (' + d.first + ' to ' + d.last + ' UTC)' : '') }), muted(lv || 'No entries.'),
+            return el('div', {}, el('h4', { text: 'PHP errors: ' + d.entries + ' in the log' + (d.first ? ' (' + d.first + ' to ' + d.last + ' UTC)' : '') }), muted(lv || 'No entries.'), d.kept_bytes && d.bytes > d.kept_bytes ? muted('The log is ' + fmtSize(d.bytes) + ': the summary covers all of it, the raw copy keeps the newest ' + fmtSize(d.kept_bytes) + '.') : null,
                 (d.top || []).length ? useTable(['Level', 'Message', 'Where', 'Times', 'Last'], d.top.map(r => [r.level, r.message, r.file ? r.file + (r.line ? ':' + r.line : '') : '-', r.count, r.last || '-'])) : null,
                 el('p', {}, smallButton('Show the log', 'hfx-log', ''), ' ', sid ? el('a', { class: 'btn btn-secondary btn-sm', text: 'Download raw', attrs: { href: BASE + '/api/sites/' + encodeURIComponent(sid.value) + '/hosting/raw/errors/download' } }) : null),
                 el('div', { attrs: { id: 'hfx-logview' } }), muted('Read' + when + '. A raw copy is kept for administrators with email addresses removed, then deleted after the retention period (Settings).'));

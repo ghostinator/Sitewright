@@ -10,6 +10,8 @@ namespace Sitewright\Core;
 final class HostingErrors
 {
     private const TOP = 10;
+    /** the most the host is asked to send (the whole file comes in one answer); the raw copy keeps the newest HostingRaw::MAX_BYTES of it */
+    private const READ_MAX = 26214400;
 
     /** Reads the log, keeps a raw copy and returns the summary. @return array<string,mixed> @throws JobFailedException */
     public static function read(CpanelClient $c, string $docroot, int $siteId, ?int $now = null): array
@@ -18,11 +20,13 @@ final class HostingErrors
         try {
             foreach ((array)($c->call('Fileman', 'list_files', ['dir' => $docroot, 'include_mime' => 0])['data'] ?? []) as $f) { if (($f['file'] ?? '') === 'error_log' && ($f['type'] ?? '') !== 'dir') { $size = (int)($f['size'] ?? 0); } }
             if ($size === null) { return ['found' => false, 'note' => 'There is no PHP error log (error_log) in this site\'s folder. That usually means no PHP errors were recorded.']; }
-            if ($size > HostingRaw::MAX_BYTES) { return ['found' => true, 'too_big' => true, 'bytes' => $size, 'note' => 'The error log is ' . round($size / 1048576, 1) . ' MB, over the 5 MB Sitewright reads. Empty or rotate it on the host (or ask it to be read in parts later).']; }
-            $text = (string)($c->call('Fileman', 'get_file_content', ['dir' => $docroot, 'file' => 'error_log'])['data']['content'] ?? '');
+            if ($size > self::READ_MAX) { return ['found' => true, 'too_big' => true, 'bytes' => $size, 'note' => 'The error log is ' . round($size / 1048576, 1) . ' MB, over the 25 MB Sitewright reads. Empty or rotate it on the host.']; }
+            // get_file_content refuses over 1 MB; API 2 viewfile sends bigger files (the answer is JSON text, so allow for its escaping)
+            $text = $size <= 1000000 ? (string)($c->call('Fileman', 'get_file_content', ['dir' => $docroot, 'file' => 'error_log'])['data']['content'] ?? '')
+                : (string)($c->api2('Fileman', 'viewfile', ['dir' => $docroot, 'file' => 'error_log'], (int)($size * 1.6) + 65536)['data'][0]['contents'] ?? '');
         } catch (CpanelException $e) { throw new JobFailedException($e->getMessage(), 502); }
         $text = HostingRaw::redact($text); HostingRaw::store($siteId, 'errors', $text);
-        return ['found' => true, 'bytes' => strlen($text)] + self::summary(self::parse($text), $docroot);
+        return ['found' => true, 'bytes' => strlen($text), 'kept_bytes' => min(strlen($text), HostingRaw::MAX_BYTES)] + self::summary(self::parse($text), $docroot);
     }
 
     /** @return list<array{time:?string,at:string,level:string,file:?string,line:?int,message:string,detail:string}> oldest first */
