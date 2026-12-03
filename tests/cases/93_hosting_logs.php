@@ -39,9 +39,9 @@ test('requests from the addresses in Settings (Sitewright itself) are left out o
 });
 test('scanner probes are kept out of the 404 list and reported by kind; a probe that answered 200 is flagged', function () {
     $mk = fn ($p, $st) => ['path' => $p, 'status' => $st, 'time' => null, 'bot' => null];
-    $d = HostingLogs::summary([$mk('/.env', 404), $mk('/.git-credentials', 404), $mk('/wp-login.php', 200), $mk('/actuator/env', 404), $mk('/old-page', 404), $mk('/db.sql', 404), $mk('/ok', 200)]);
-    eq(array_column($d['top_404'], 'path'), ['/old-page']); eq(array_column($d['probe_answered'], 'path'), ['/wp-login.php']);
-    $k = array_column($d['probes'], 'count', 'kind'); eq([$k['Secrets and settings files'], $k['Admin and login panels'], $k['Backups and database dumps']], [2, 1, 1]); ok(HostingLogs::probe('/about') === null);
+    $d = HostingLogs::summary([$mk('/.env', 404), $mk('/.git-credentials', 404), $mk('/wp-login.php', 200), $mk('/actuator/env', 404), $mk('/old-page', 404), $mk('/db.sql', 404), $mk('/ok', 200), $mk('/.gitmodules', 200), $mk('/wp-admin/admin-ajax.php', 200), $mk('/author/admin-x/', 200)]);
+    eq(array_column($d['top_404'], 'path'), ['/old-page']); eq(array_column($d['probe_answered'], 'path'), ['/.gitmodules']);
+    $k = array_column($d['probes'], 'count', 'kind'); eq([$k['Secrets and settings files'], $k['Admin and login panels'], $k['Backups and database dumps']], [3, 1, 1]); ok(HostingLogs::probe('/about') === null && HostingLogs::probe('/wp-admin/admin-ajax.php') === null && HostingLogs::probe('/author/admin-x/') === null && HostingLogs::probe('/wp-login.php') === 'Admin and login panels');
 });
 test('the raw copy keeps the lines (with addresses) but not email addresses, and the readable view filters', function () use ($web, $session) {
     $web(); HostingLogs::read($session(), '/home/bob/site', 'shop.example', 1); $t = HostingRaw::get(1, 'logs')['text'];

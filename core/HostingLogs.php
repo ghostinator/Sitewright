@@ -112,7 +112,7 @@ final class HostingLogs
     /** What a scanner looks for, by kind (a path matching one is a probe, not a missing page). */
     private const PROBES = ['Secrets and settings files' => '#(^|/)\.(env|git|svn|aws|ssh|htpasswd|docker|npmrc)|wp-config|config\.(json|ya?ml|php\.bak)|credentials|id_rsa|secrets?\.#i',
         'Backups and database dumps' => '#\.(sql|bak|old|orig|zip|tar|tgz|gz|7z|rar)$|(^|/)(backup|dump|db)[^/]*\.#i',
-        'Admin and login panels' => '#phpmyadmin|(^|/)(wp-login|wp-admin|xmlrpc|administrator|admin|manager|console|adminer|cpanel|webmail)\b#i',
+        'Admin and login panels' => '#phpmyadmin|^/(wp-login\\.php|wp-admin/(?!admin-ajax)|xmlrpc\\.php|administrator|admin|manager|console|adminer|cpanel|webmail)(/|$|\\.)#i',
         'Frameworks and cloud endpoints' => '#actuator|vendor/phpunit|eval-stdin|cgi-bin|(^|/)(server-status|\.well-known/security\.txt\.bak|solr|jenkins|boaform|HNAP1|owa|ecp)\b|/api/(v\d/)?(env|config|debug)#i',
         'Web shells and exploits' => '#(^|/)(shell|c99|r57|wso|cmd|alfa|b374k|up|uploader|wp-content/uploads/[^/]+)\.php$|\.(asp|aspx|jsp|cgi)$#i'];
 
@@ -128,7 +128,7 @@ final class HostingLogs
             $p = (string)strtok($r['path'], '?'); $k = intdiv($r['status'], 100) . 'xx'; if (isset($cls[$k])) { $cls[$k]++; }
             if ($r['time'] !== null) { $d = substr($r['time'], 0, 10); $days[$d] = ($days[$d] ?? 0) + 1; $times[] = $r['time']; }
             $paths[$p] = ($paths[$p] ?? 0) + 1; $pk = self::probe($p);
-            if ($pk !== null) { $pr[$pk]['count'] = ($pr[$pk]['count'] ?? 0) + 1; $pr[$pk]['paths'][$p] = true; if ($r['status'] >= 200 && $r['status'] < 300) { $prHit[$p] = ($prHit[$p] ?? 0) + 1; } }
+            if ($pk !== null) { $pr[$pk]['count'] = ($pr[$pk]['count'] ?? 0) + 1; $pr[$pk]['paths'][$p] = true; if ($r['status'] >= 200 && $r['status'] < 300 && $pk !== 'Admin and login panels') { $prHit[$p] = ($prHit[$p] ?? 0) + 1; } }
             elseif ($r['status'] === 404) { $nf[$p] = ($nf[$p] ?? 0) + 1; }
             if ($r['bot'] !== null) { $bots[$r['bot']] = ($bots[$r['bot']] ?? 0) + 1; if (in_array(strtolower($r['bot']), $ais, true)) { $ai++; } }
         }
