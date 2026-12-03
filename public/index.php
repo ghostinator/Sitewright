@@ -234,9 +234,10 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                     <div id="ga-view" class="list-area"></div>
                 </div>
                 <div class="card" id="visits-card">
-                    <h3>Page views counted on the site</h3>
-                    <p class="text-muted">Counted by the WordPress plugin on the site itself, with no tag from anyone else and no cookie. Only the owner of each site turns it on, in the plugin's settings.</p>
+                    <h3>Counted on the site itself</h3>
+                    <p class="text-muted">Page views counted by the WordPress plugin (with no tag from anyone else and no cookie; only the owner of each site turns it on, in the plugin's settings), and for administrators the requests the site's own web server logged, read from the host. The host log counts everything, bots included, and works for sites without a plugin.</p>
                     <div id="visits-view" class="list-area"></div>
+                    <div id="host-traffic" class="list-area"></div>
                 </div>
                 <?php if ($user && $user['role'] === 'admin'): ?>
                 <div class="card" id="traffic-sources-card">

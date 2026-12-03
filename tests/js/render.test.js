@@ -1513,6 +1513,12 @@ test('PHP error log card: summary, none-found note, and the readable log is text
   assert.equal(box.querySelectorAll('script').length, 0); assert.match(box.textContent, /\+ 2 more lines/); assert.equal(box.querySelector('#hfx-lv').value, 'Warning');
 });
 
+test('Traffic: the host access log shows requests per day, busiest pages and crawlers as text; not read yet and no log say so; the update button only for those who can read', () => {
+  const { SW } = load(7); const box = SW.el('div'); const f = { read_at: 'x', data: { found: true, month: '2026-12', requests: 50, ai_hits: 2, days: { '2026-12-01': 20, '2026-12-02': 30 }, top_paths: [{ path: '<img src=x onerror=alert(1)>', count: 9 }], bots: [{ name: 'GPTBot', count: 2 }] } };
+  SW.renderHostTraffic(box, f, true); assert.match(box.textContent, /50 requests[\s\S]*GPTBot 2/); assert.equal(box.querySelectorAll('img').length, 0); assert.equal(box.querySelectorAll('[data-action="htr-read"]').length, 1);
+  SW.renderHostTraffic(box, null, false); assert.match(box.textContent, /Not read from the host yet/); assert.equal(box.querySelectorAll('[data-action="htr-read"]').length, 0);
+  SW.renderHostTraffic(box, { read_at: 'x', data: { found: false, note: 'No access log archives' } }, true); assert.match(box.textContent, /No access log archives/);
+});
 test('access log card: summary tables, missing pages, bots; the readable log shows text only', () => {
   const { dom, SW } = load();
   const a = SW.renderHostUsage('logs', { read_at: 'x', data: { found: true, month: '2026-12', requests: 5, first: '2026-12-02 10:00:00', last: '2026-12-03 12:00:00', cut: false, skipped_big: 0, kept_bytes: 2048, status: { '2xx': 1, '3xx': 1, '4xx': 2, '5xx': 1 }, ai_hits: 1, days: { '2026-12-02': 3 }, top_paths: [{ path: '<img src=x onerror=alert(1)>', count: 2 }], top_404: [{ path: '/missing', count: 2 }], bots: [{ name: 'GPTBot', count: 1 }] } });

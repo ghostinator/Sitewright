@@ -30,6 +30,13 @@ test('real missing pages go into the 404 log page (path and count only), never p
     $r = $db->fetchAll('SELECT project_id, uri, hits, referer, ip_address, user_agent FROM sw_404_monitor'); eq($r, [['project_id' => 7, 'uri' => '/missing', 'hits' => 2, 'referer' => null, 'ip_address' => null, 'user_agent' => null]]);
     eq(HostingLogs::feed404(7, [['path' => '/missing', 'status' => 404, 'time' => null], ['path' => '/.env', 'status' => 404, 'time' => null]]), 1); eq((int)$db->fetchOne('SELECT hits FROM sw_404_monitor')['hits'], 2);
 });
+test('requests from the addresses in Settings (Sitewright itself) are left out of the summary, the 404 log feed and the readable view, but the raw copy keeps them', function () use ($web, $session, $db) {
+    Config::set('traffic.exclude_ips', ['203.0.113.0/24']); $db->query('TRUNCATE sw_404_monitor'); $web(); $d = HostingLogs::read($session(), '/home/bob/site', 'shop.example', 7);
+    eq([$d['requests'], $d['excluded']], [3, 2]); eq($db->fetchAll('SELECT hits FROM sw_404_monitor'), [['hits' => 1]]);
+    $t = HostingRaw::get(7, 'logs')['text']; ok(str_contains($t, '203.0.113.9')); eq(HostingLogs::view($t)['total'], 3);
+    Config::set('traffic.exclude_ips', []); eq(HostingLogs::withoutOwn([['ip' => '203.0.113.9']])[1], 0); Config::set('traffic.exclude_ips', ['203.0.113.9', 'not an ip']); eq(HostingLogs::withoutOwn([['ip' => '203.0.113.9'], ['ip' => '198.51.100.1']])[1], 1);
+    Config::set('traffic.exclude_ips', []);
+});
 test('scanner probes are kept out of the 404 list and reported by kind; a probe that answered 200 is flagged', function () {
     $mk = fn ($p, $st) => ['path' => $p, 'status' => $st, 'time' => null, 'bot' => null];
     $d = HostingLogs::summary([$mk('/.env', 404), $mk('/.git-credentials', 404), $mk('/wp-login.php', 200), $mk('/actuator/env', 404), $mk('/old-page', 404), $mk('/db.sql', 404), $mk('/ok', 200)]);

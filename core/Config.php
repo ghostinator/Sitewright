@@ -37,7 +37,7 @@ final class Config
             'watch' => ['max_items' => 100, 'max_per_tick' => 5, 'score_drop' => 10, 'down_after' => 2, 'retry_minutes' => 15, 'retention_days' => 365],
             'pagespeed' => ['enabled' => false, 'api_key' => '', 'strategy' => 'mobile', 'watch_days' => 7],
             'search' => ['min_impressions' => 100, 'striking_from' => 8, 'striking_to' => 20],
-            'traffic' => ['sync_minutes' => 60, 'keep_days' => 400, 'drop_percent' => 50, 'drop_min_requests' => 700, 'error_percent' => 2],
+            'traffic' => ['sync_minutes' => 60, 'keep_days' => 400, 'drop_percent' => 50, 'drop_min_requests' => 700, 'error_percent' => 2, 'exclude_ips' => []],
             'crawl' => ['skip_action_links' => true, 'skip_checkout_links' => true, 'exclude_patterns' => []],
             'updates' => ['ignore_plugins' => []],
             'audit' => ['max_concurrent' => 5, 'max_pages' => 200, 'max_seconds' => 600, 'thin_words' => 200, 'external_links_max' => 50, 'sitemap_urls_max' => 2000, 'repeat_days' => 0, 'keep' => 10, 'html_max_kb' => 500, 'lazy_min_images' => 6, 'image_max_kb' => 300, 'image_checks_max' => 60, 'psi_pages' => 3],

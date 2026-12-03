@@ -492,7 +492,7 @@
             const sid = siteId > 0 ? { value: String(siteId) } : null, st = d.status || {}, days = Object.entries(d.days || {});
             return el('div', {}, el('h4', { text: 'Access log ' + d.month + ': ' + d.requests + ' requests' + (d.first ? ' (' + d.first + ' to ' + d.last + ' UTC)' : '') }),
                 d.cut ? el('div', { class: 'alert alert-warning', text: 'The log is bigger than Sitewright reads (25 MB): the summary covers the part it read.' }) : null, d.skipped_big ? muted(d.skipped_big + ' archive(s) over 12 MB were skipped.') : null,
-                muted('Answers: ' + ['2xx', '3xx', '4xx', '5xx'].map(k => k + ' ' + (st[k] || 0)).join(', ') + '. AI crawler requests: ' + d.ai_hits + '.' + ((d.bots || []).length ? ' Crawlers and bots: ' + d.bots.map(r => r.name + ' ' + r.count).join(', ') + '.' : '')),
+                muted('Answers: ' + ['2xx', '3xx', '4xx', '5xx'].map(k => k + ' ' + (st[k] || 0)).join(', ') + '. AI crawler requests: ' + d.ai_hits + '.' + (d.excluded ? ' ' + d.excluded + ' requests from your own addresses (Settings) are left out.' : '') + ((d.bots || []).length ? ' Crawlers and bots: ' + d.bots.map(r => r.name + ' ' + r.count).join(', ') + '.' : '')),
                 days.length ? useTable(['Day', 'Requests'], days.slice(-10).map(([k, n]) => [k, n])) : null,
                 el('h4', { text: 'Most requested pages' }), (d.top_paths || []).length ? useTable(['Page', 'Requests'], d.top_paths.slice(0, 10).map(r => [r.path, r.count])) : muted('None.'),
                 el('h4', { text: '404s' }),
@@ -1410,6 +1410,19 @@
         nodes.push(el('small', { class: 'text-muted', text: 'Read ' + (d.fetched_at || 'never') + ' UTC. Counted by the plugin on the site: signed-in users, bots and visitors who send Do Not Track are left out.' }));
         setContent(container, ...nodes);
     }
+    /** The host's own access log for the chosen site, in the Traffic card for what the site itself counts: requests per day, busiest pages and crawlers. f = a saved read {data, read_at} or null. */
+    function renderHostTraffic(container, f, canRead) {
+        const d = (f && f.data) || {}, nodes = [el('h5', { text: 'Requests the web server saw (host access log)' })], days = Object.entries(d.days || {});
+        if (!f || !d.found) nodes.push(muted(f && d.note ? d.note : 'Not read from the host yet.'));
+        else {
+            nodes.push(muted(d.month + ': ' + d.requests + ' requests, including bots and crawlers; AI crawler requests ' + (d.ai_hits || 0) + (d.excluded ? '; ' + d.excluded + ' from your own addresses (Settings) left out' : '') + '. Read ' + f.read_at + ' UTC.'));
+            if (days.length > 1) nodes.push(el('div', {}, trendSvg(days.map(x => x[1]), 'Requests per day'), el('br'), el('small', { class: 'text-muted', text: 'Requests per day, ' + days[0][0] + ' to ' + days[days.length - 1][0] })));
+            if ((d.top_paths || []).length) nodes.push(el('div', { class: 'scroll-box' }, tableOf(['Page', 'Requests'], d.top_paths.slice(0, 10).map(r => el('tr', {}, el('td', { class: 'break-all', text: r.path }), el('td', { text: fmtInt(r.count) }))))));
+            if ((d.bots || []).length) nodes.push(muted('Crawlers and bots: ' + d.bots.map(r => r.name + ' ' + r.count).join(', ') + '.'));
+        }
+        if (canRead) nodes.push(el('p', {}, smallButton('Update from the host', 'htr-read')));
+        setContent(container, ...nodes);
+    }
     /** Which Google Analytics property each site reads: state = {accounts:[{id,label,email,error,properties:[{id,name,account}]}], missing:[{id,label}], links:[{site_id,account_id,property_id,last_status,last_sync_at,last_error}]}. */
     function renderGaLinks(container, state, sites) {
         const accounts = state.accounts || [], missing = state.missing || [], links = state.links || [], nodes = [];
@@ -1939,7 +1952,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderHosting, renderHostCert, renderHostUsage, renderHostLog, renderHostAccessLog, renderHostForm, renderCloudflareConsole, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderHosting, renderHostTraffic, renderHostCert, renderHostUsage, renderHostLog, renderHostAccessLog, renderHostForm, renderCloudflareConsole, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -2206,8 +2219,13 @@
         const lk = document.getElementById('ga-links'); if (!lk || !isAdmin()) return;
         try { renderGaLinks(lk, await apiRequest('GET', '/ga/accounts'), siteList); } catch (e) { showError(lk, 'Could not load Google Analytics accounts: ' + e.message); }
     };
+    const loadHostTraffic = async () => {
+        const box = document.getElementById('host-traffic'); if (!box) return;
+        if (siteId <= 0 || !isAdmin()) { setContent(box); return; }
+        try { const r = await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/hosting/facts'); renderHostTraffic(box, (r.facts || {}).logs || null, true); } catch (e) { setContent(box); }
+    };
     const loadVisits = async () => {
-        const box = document.getElementById('visits-view'); if (!box) return;
+        const box = document.getElementById('visits-view'); if (!box) return; loadHostTraffic();
         if (siteId <= 0) return renderVisits(box, {}, 0);
         try { renderVisits(box, await apiRequest('GET', '/visits?site_id=' + siteId), siteId); groupSections(box); } catch (e) { showError(box, 'Could not load the page views: ' + e.message); }
     };
@@ -2882,6 +2900,7 @@
                 const lv = document.getElementById('hfx-lv'), q = document.getElementById('hfx-q'), level = lv ? lv.value : '', text = q ? q.value : ''; const d = await apiRequest('GET', '/sites/' + encodeURIComponent(site) + '/hosting/raw/errors?level=' + encodeURIComponent(level) + '&q=' + encodeURIComponent(text) + '&limit=100'); renderHostLog(box, { ...d, level, q: text });
             } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
         },
+        'htr-read': async t => { const box = document.getElementById('host-traffic'); t.disabled = true; try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(siteId) + '/hosting/facts/logs', {}); renderHostTraffic(box, r, true); showToast(r.data && r.data.found ? 'Read the host\'s access log (missing pages went to the 404 Log).' : (r.data && r.data.note) || 'The host has no access log for this site.', 'success'); } catch (e) { showToast(e.message, 'error'); t.disabled = false; } },
         'hfx-read': async t => { if (t.dataset.id !== 'ssl') { const box = document.getElementById('hfx-k-' + t.dataset.id) || document.getElementById('hfx-use'); setContent(box, muted(t.dataset.id === 'folders' ? 'Walking the site\'s folder… this can take up to a minute.' : 'Asking the host…')); try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(String(siteId)) + '/hosting/facts/' + encodeURIComponent(t.dataset.id), {}); setContent(box, renderHostUsage(r.kind, r)); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); } return; } const out = document.getElementById('hfx-out'); setContent(out, muted('Asking the host…')); try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(String(siteId)) + '/hosting/facts/' + encodeURIComponent(t.dataset.id), {}); setContent(out, hfxLine(r.kind, r)); hfxCtx.ssl = r.data; await hfxCert(); } catch (e) { setContent(out, el('div', { class: 'alert alert-error', text: e.message })); } },
         'hfc-import': async t => { const sel = document.getElementById('hfc-prov'), site = String(siteId); if (!sel || !confirm('Set up a Let\'s Encrypt certificate for this site and install it on its host now and after every renewal? Sitewright replaces the host\'s certificate for this site with its own.')) return; t.disabled = true; try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(site) + '/hosting/certificate', { dns_provider_id: Number(sel.value) }); showToast(r.message, 'success'); await hfxCert(); } catch (e) { showToast(e.message, 'error'); t.disabled = false; } },
         'hfc-strict': async t => {
