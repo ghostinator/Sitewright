@@ -492,14 +492,14 @@
             const sid = document.getElementById('hfx-site'), st = d.status || {}, days = Object.entries(d.days || {});
             return el('div', {}, el('h4', { text: 'Access log ' + d.month + ': ' + d.requests + ' requests' + (d.first ? ' (' + d.first + ' to ' + d.last + ' UTC)' : '') }),
                 d.cut ? el('div', { class: 'alert alert-warning', text: 'The log is bigger than Sitewright reads (25 MB): the summary covers the part it read.' }) : null, d.skipped_big ? muted(d.skipped_big + ' archive(s) over 12 MB were skipped.') : null,
-                muted('Answers: ' + ['2xx', '3xx', '4xx', '5xx'].map(k => k + ' ' + (st[k] || 0)).join(', ') + '. AI crawler requests: ' + d.ai_hits + '.'),
+                muted('Answers: ' + ['2xx', '3xx', '4xx', '5xx'].map(k => k + ' ' + (st[k] || 0)).join(', ') + '. AI crawler requests: ' + d.ai_hits + '.' + ((d.bots || []).length ? ' Crawlers and bots: ' + d.bots.map(r => r.name + ' ' + r.count).join(', ') + '.' : '')),
                 days.length ? useTable(['Day', 'Requests'], days.slice(-10).map(([k, n]) => [k, n])) : null,
                 el('h4', { text: 'Most requested pages' }), (d.top_paths || []).length ? useTable(['Page', 'Requests'], d.top_paths.slice(0, 10).map(r => [r.path, r.count])) : muted('None.'),
                 el('h4', { text: '404s' }),
                 (d.probe_answered || []).length ? el('div', { class: 'alert alert-danger', text: 'Files that scanners asked for answered with a success code, so check that they are not exposing anything: ' + d.probe_answered.map(r => r.path).join(', ') }) : null,
                 (d.top_404 || []).length || (d.probes || []).length ? useTable(['What was asked for', 'Requests', 'What it is'], (d.top_404 || []).map(r => [r.path, r.count, 'Missing page: worth a redirect']).concat((d.probes || []).map(r => [(r.examples || []).join(', '), r.count, 'Scanner looking for: ' + r.kind.toLowerCase()]))) : muted('No 404s.'),
                 (d.top_404 || []).length ? muted('Add a redirect for the missing pages that matter under Redirect rules. Scanner rows are not broken links.') : null,
-                (d.bots || []).length ? el('div', {}, el('h4', { text: 'Crawlers and bots' }), useTable(['Name', 'Requests'], d.bots.map(r => [r.name, r.count]))) : null,
+                null,
                 el('p', {}, smallButton('Show the log', 'hfx-log', 'logs'), ' ', sid ? el('a', { class: 'btn btn-secondary btn-sm', text: 'Download raw', attrs: { href: BASE + '/api/sites/' + encodeURIComponent(sid.value) + '/hosting/raw/logs/download' } }) : null),
                 el('div', { attrs: { id: 'hfx-logview-logs' } }), muted('Read' + when + '. A raw copy (newest ' + fmtSize(d.kept_bytes) + ') is kept for administrators with email addresses removed, then deleted after the retention period (Settings). The summary keeps no visitor addresses.'));
         }
@@ -511,7 +511,7 @@
                 el('p', {}, smallButton('Show the log', 'hfx-log', 'errors'), ' ', sid ? el('a', { class: 'btn btn-secondary btn-sm', text: 'Download raw', attrs: { href: BASE + '/api/sites/' + encodeURIComponent(sid.value) + '/hosting/raw/errors/download' } }) : null),
                 el('div', { attrs: { id: 'hfx-logview-errors' } }), muted('Read' + when + '. A raw copy is kept for administrators with email addresses removed, then deleted after the retention period (Settings).'));
         }
-        return el('div', {}, el('h4', { text: 'Where the disk space is used in this site\'s folder: ' + fmtSize(d.total) + ' counted' }),
+        return el('div', {}, muted('Where the disk space is used in this site\'s folder: ' + fmtSize(d.total) + ' counted'),
             d.partial ? el('div', { class: 'alert alert-warning', text: 'Partial: the walk stopped after ' + d.calls + ' requests with ' + d.not_walked + ' folders not looked at, so real sizes are larger.' }) : null,
             (d.rows || []).length ? useTable(['Folder', 'Size'], d.rows.map(r => [r.folder, fmtSize(r.bytes)])) : muted('Nothing found.'), muted('Read' + when));
     }
