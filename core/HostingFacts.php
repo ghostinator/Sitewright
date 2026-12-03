@@ -9,7 +9,7 @@ namespace Sitewright\Core;
  */
 final class HostingFacts
 {
-    public const KINDS = ['ssl'];
+    public const KINDS = ['ssl', 'usage', 'folders'];
 
     /** Reads one kind from the host now and keeps it. @return array{kind:string,data:array<string,mixed>,read_at:string} @throws JobFailedException */
     public static function read(int $siteId, string $kind): array
@@ -17,7 +17,7 @@ final class HostingFacts
         if (!in_array($kind, self::KINDS, true)) { throw new JobFailedException('Unknown kind of host information.', 404); }
         $t = HostingFiles::target($siteId); $db = Database::getInstance();
         $host = strtolower((string)parse_url((string)($db->fetchOne('SELECT base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId])['base_url'] ?? ''), PHP_URL_HOST));
-        $data = match ($kind) { 'ssl' => self::ssl($t['client'], $host, null, $siteId) };
+        $data = match ($kind) { 'ssl' => self::ssl($t['client'], $host, null, $siteId), 'usage' => HostingUsage::usage($t['client'], (int)$t['account']['id']), 'folders' => HostingUsage::folders($t['client'], (string)$t['docroot'], $siteId) };
         $at = gmdate('Y-m-d H:i:s');
         $db->query('INSERT INTO `' . $db->t('site_hosting_facts') . '` (site_id, kind, data_json, read_at) VALUES (:s, :k, :d, :a) ON DUPLICATE KEY UPDATE data_json = VALUES(data_json), read_at = VALUES(read_at)', ['s' => $siteId, 'k' => $kind, 'd' => json_encode($data, JSON_UNESCAPED_SLASHES), 'a' => $at]);
         return ['kind' => $kind, 'data' => $data, 'read_at' => $at];

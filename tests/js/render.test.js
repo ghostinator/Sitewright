@@ -1436,7 +1436,7 @@ test('Hosting page: Site files card lists tied sites and opens llms.txt / securi
   const { dom, SW, box } = load();
   SW.renderHosting(box, [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [{ id: 7, name: 'Shop' }] }], [{ id: 7, name: 'Shop' }]);
   assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 2); assert.deepEqual([...dom.window.document.getElementById('hf-site').options].map(o => o.text), ['Shop']);
-  assert.equal(box.querySelectorAll('[data-action="hfx-read"]').length, 1);
+  assert.equal(box.querySelectorAll('[data-action="hfx-read"]').length, 3);
   SW.renderHosting(box, [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [] }], []); assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 0); assert.equal(box.querySelectorAll('[data-action="hfx-read"]').length, 0);
 });
 
@@ -1476,4 +1476,13 @@ test('Hosting page: a Spaceship (MCP) account lists the tools the host offers, h
 test('Hosting form: the token field accepts a long signed token (about 800 characters) without cutting it', () => {
   const { dom, SW, box } = load(); SW.renderHostForm(box, null, 'spaceship');
   const t = dom.window.document.getElementById('hst-token'); assert.ok(t && Number(t.getAttribute('maxlength')) >= 2000, 'maxlength ' + (t && t.getAttribute('maxlength')));
+});
+
+test('host usage: account disk, flags, bandwidth table, and a partial folder walk is called partial', () => {
+  const { SW } = load();
+  const u = SW.renderHostUsage('usage', { read_at: 'x', data: { disk: { used: 1073741824, limit: 2147483648, percent: 50, files: 10, files_limit: 100 }, flags: ['Shop used 75% of this month\'s bandwidth.'], bandwidth: { month: '2026-12', total: 1000, rows: [{ domain: '<b>x</b>', site: 'Shop', web: 700, mail: 50, total: 750, share: 75 }] } } });
+  assert.match(u.textContent, /1\.0 GB of 2\.0 GB \(50%\)/); assert.match(u.textContent, /used 75%/); assert.match(u.querySelector('td').textContent, /<b>x<\/b>/); assert.equal(u.querySelectorAll('b').length, 0, 'a domain is text, not markup');
+  const f = SW.renderHostUsage('folders', { read_at: 'x', data: { total: 5000, partial: true, calls: 300, not_walked: 12, rows: [{ folder: 'uploads', bytes: 4096 }] } });
+  assert.match(f.textContent, /Partial/); assert.match(f.textContent, /uploads/); assert.match(f.textContent, /4\.0 KB/);
+  assert.match(SW.renderHostUsage('usage', null).textContent, /Nothing read yet/);
 });
