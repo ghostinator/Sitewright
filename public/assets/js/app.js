@@ -462,6 +462,10 @@
                 kids.push(muted('Sitewright gets a Let\'s Encrypt certificate for ' + (st.names || []).join(' and ') + ' (proved through DNS), installs it on the host, and renews and installs it again before it ends.'), el('p', {}, sel, ' ', smallButton('Set up certificate and keep it renewed', 'hfc-import', '', 'btn-primary')));
             } else { kids.push(muted('No DNS account Sitewright knows can prove ' + (st.names || []).join(' and ') + '. Add one on the Certificates page (for example the Cloudflare account that holds the DNS).')); }
         }
+        const cf = ssl && ssl.cloudflare;
+        if (cf && cf.mode === 'full' && cf.proxied === true && ssl.has_cert && !ssl.self_signed && ssl.days_left >= 21 && ssl.serves !== 'no') {
+            kids.push(el('h4', { text: 'Make Cloudflare check the host certificate' }), muted('The host has a valid certificate (' + ssl.days_left + ' days left), but Cloudflare is in Full mode and does not check it. Full (strict) does, so a bad certificate can no longer go unnoticed. If the host\'s certificate ever expires while it is on, visitors get an error until it is renewed.'), el('p', {}, smallButton('Switch Cloudflare to Full (strict)', 'hfc-strict', '', 'btn-primary')));
+        }
         setContent(box, ...kids);
     }
     function hostFactsCard(accounts) {
@@ -2791,6 +2795,14 @@
         'hosting-add': t => renderHostForm(document.getElementById('hst-form'), null, t.dataset.id), 'hosting-cancel': () => setContent(document.getElementById('hst-form')),
         'hfx-read': async t => { const out = document.getElementById('hfx-out'); setContent(out, muted('Asking the host…')); try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(document.getElementById('hfx-site').value) + '/hosting/facts/' + encodeURIComponent(t.dataset.id), {}); setContent(out, hfxLine(r.kind, r)); hfxCtx.ssl = r.data; await hfxCert(); } catch (e) { setContent(out, el('div', { class: 'alert alert-error', text: e.message })); } },
         'hfc-import': async t => { const sel = document.getElementById('hfc-prov'), site = document.getElementById('hfx-site').value; if (!sel || !confirm('Set up a Let\'s Encrypt certificate for this site and install it on its host now and after every renewal? Sitewright replaces the host\'s certificate for this site with its own.')) return; t.disabled = true; try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(site) + '/hosting/certificate', { dns_provider_id: Number(sel.value) }); showToast(r.message, 'success'); await hfxCert(); } catch (e) { showToast(e.message, 'error'); t.disabled = false; } },
+        'hfc-strict': async t => {
+            const site = document.getElementById('hfx-site').value, url = '/sites/' + encodeURIComponent(site) + '/cloudflare/setting', body = { setting: 'ssl', value: 'strict', expect: 'full' }; t.disabled = true;
+            try {
+                const p = await apiRequest('POST', url, { ...body, preview: true });
+                if (confirm('Change this site\'s Cloudflare encryption mode from Full to Full (strict)?' + ((p.warnings || []).length ? '\n\n' + p.warnings.join('\n') : '') + '\n\nThis changes the live Cloudflare zone. You can undo it from the Sites page.')) { const r = await apiRequest('POST', url, { ...body, preview: false }); showToast(r.message, 'success'); const f = await apiRequest('POST', '/sites/' + encodeURIComponent(site) + '/hosting/facts/ssl', {}); hfxCtx.ssl = f.data; await hfxCert(); return; }
+            } catch (e) { showToast(e.message, 'error'); }
+            t.disabled = false;
+        },
         'hfc-push': async t => { t.disabled = true; try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(document.getElementById('hfx-site').value) + '/hosting/certificate/push', {}); showToast(r.message, 'success'); } catch (e) { showToast(e.message, 'error'); } await hfxCert(); },
         'hf-open': async t => { const box = document.getElementById('hf-edit'); hfCtx.site = document.getElementById('hf-site').value; setContent(box, muted('Reading the file on the host…')); try { renderHostFile(box, await apiRequest('GET', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id))); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); } },
         'hf-save': async t => { if (!confirm('Write this file to the site\'s folder on its host now? The old file is kept and you can undo.')) return; const box = document.getElementById('hf-edit'); try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id), { content: document.getElementById('hf-text').value, expect: hfCtx.expect }); showToast(r.message, 'success'); renderHostFile(box, await apiRequest('GET', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id))); } catch (e) { showToast(e.message, 'error'); } },

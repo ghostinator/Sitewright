@@ -1449,6 +1449,10 @@ test('Hosting page: certificate box offers a new certificate for a bad one, and 
   SW.renderHostCert(box, { names: [], certificate: { name: 'a.example', state: 'issued', not_after: '2027-03-01 00:00:00', auto: true, on_host: false, host_error: '<img src=x onerror=alert(1)>' }, providers: [] }, ssl);
   assert.equal(box.querySelectorAll('[data-action="hfc-push"]').length, 1); assert.equal(box.querySelectorAll('img').length, 0, 'error text stays inert');
   SW.renderHostCert(box, { names: [], certificate: { name: 'a.example', state: 'issuing', auto: true, on_host: false }, providers: [] }, ssl); assert.ok(box.querySelector('.hfc-busy'), 'a prominent banner while it is being issued'); assert.match(box.querySelector('.hfc-busy').textContent, /Getting the certificate now/); assert.equal(box.querySelectorAll('[data-action="hfc-push"]').length, 0);
+  const good = { serves: 'yes', has_cert: true, self_signed: false, days_left: 60, verdict: { level: 'warn' }, cloudflare: { mode: 'full', proxied: true } };
+  SW.renderHostCert(box, { names: [], certificate: null, providers: [] }, good); assert.equal(box.querySelectorAll('[data-action="hfc-strict"]').length, 1, 'strict offered when full and the host cert is good');
+  SW.renderHostCert(box, { names: [], certificate: null, providers: [] }, { ...good, days_left: 5 }); assert.equal(box.querySelectorAll('[data-action="hfc-strict"]').length, 0);
+  SW.renderHostCert(box, { names: [], certificate: null, providers: [] }, { ...good, cloudflare: { mode: 'strict', proxied: true } }); assert.equal(box.querySelectorAll('[data-action="hfc-strict"]').length, 0);
   SW.renderHostCert(box, { names: [], certificate: { name: 'a.example', state: 'issued', not_after: '2027-03-01 00:00:00', auto: true, on_host: true }, providers: [] }, ssl); assert.equal(box.querySelectorAll('.hfc-busy').length, 0, 'banner gone when done');
 });
 
