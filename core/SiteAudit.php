@@ -67,6 +67,12 @@ final class SiteAudit
         'hdr_referrer'          => ['low',    'Referrer-Policy header missing', 'Send a Referrer-Policy header (for example strict-origin-when-cross-origin) to control what visitors\' browsers tell other sites.'],
         'cert_expiring'         => ['high',   'HTTPS certificate expires soon', 'Renew the certificate before it ends, or visitors see a security warning.'],
         'cert_invalid'          => ['high',   'HTTPS certificate is not trusted', 'Install a valid certificate that covers this domain name, with its full chain.'],
+        'host_php_fatal'        => ['high',   'PHP is crashing on the host', 'The host\'s PHP error log has fatal or parse errors: part of the site may be failing. See Hosting, From your host, Read PHP errors.'],
+        'host_probe_open'       => ['high',   'A file scanners look for is answering', 'A path that attackers probe (such as a settings file, backup or login page) answered with a success code. Check it is not exposing anything and remove or block it. See the 404s table on Hosting, From your host, Read access logs.'],
+        'host_backup_old'       => ['medium', 'No recent backup on the host', 'No full backup is listed by the host and no recent backup file was found in the home folder. Set up regular backups and keep one off the server.'],
+        'host_disk_full'        => ['medium', 'Hosting disk almost full', 'When the disk is full, uploads, mail and updates fail. Delete what you do not need or ask the host for more space. See Hosting, From your host, Measure folders.'],
+        'cf_ssl_weak'           => ['high',   'Cloudflare does not encrypt to the host', 'Cloudflare is in Off or Flexible mode, so the last stretch to the server is plain text. Install a certificate on the host and switch Cloudflare to Full (strict).'],
+        'cf_ssl_not_strict'     => ['low',    'Cloudflare does not check the host certificate', 'Full (strict) makes Cloudflare reject a bad host certificate instead of ignoring it. Switch it on the Certificates page once the host certificate renews by itself.'],
         'image_too_large'       => ['medium', 'Image file is very large', 'Compress the image or save it at the size it is shown, ideally as WebP, so pages load faster.'],
         'og_image_broken'       => ['medium', 'Social sharing image does not load', 'The og:image address returns an error, so shared links show no picture. Point it at an image that exists.'],
         'cwv_lcp'               => ['medium', 'Main content loads slowly (LCP)', 'The largest element takes too long to appear: shrink the top image, speed up the server and remove render-blocking files.'],
@@ -89,6 +95,7 @@ final class SiteAudit
         'images' => ['image_too_large', 'og_image_broken'],
         'psi' => ['cwv_lcp', 'cwv_cls', 'cwv_inp'],
         'cert' => ['cert_expiring', 'cert_invalid'],
+        'host' => ['host_php_fatal', 'host_probe_open', 'host_backup_old', 'host_disk_full', 'cf_ssl_weak', 'cf_ssl_not_strict'],
         'headers' => ['hdr_hsts', 'hdr_nosniff', 'hdr_frame', 'hdr_referrer'],
     ];
     private const MAX_ISSUES = 5000;
@@ -317,6 +324,8 @@ final class SiteAudit
                 foreach (AuditChecks::ogImages($client, array_values(array_unique(array_merge($startOg, $og))), 10, $imgDeadline) as [$c, $img, $d]) { $issues[] = [$c, $ogFrom[$img] ?? $startUrl, $d]; }
                 if ($imgMax > 0 && microtime(true) <= $imgDeadline) { $checks[] = 'images'; }
             } catch (\Throwable $e) { Logger::error('audit_images_failed', ['audit' => $id, 'error' => $e->getMessage()]); }
+            try { if ($project > 0 && ($hf = HostingFacts::saved($project))) { foreach (AuditChecks::hostFindings($hf) as [$c, $d, $sv]) { $issues[] = [$c, $startUrl, $d, $sv]; } $checks[] = 'host'; } }
+            catch (\Throwable $e) { Logger::error('audit_host_failed', ['audit' => $id, 'error' => $e->getMessage()]); }
             try {
                 $psiMax = (int)Config::get('audit.psi_pages');
                 if ($psiMax > 0 && PageSpeed::enabled()) {
@@ -415,7 +424,7 @@ final class SiteAudit
     /** Key used to compare two audits. Figures that change every run (days left, measured ms/CLS) are left out for those codes only. */
     private static function issueKey(string $code, string $url, string $detail): string
     {
-        if (in_array($code, ['cert_expiring', 'cwv_lcp', 'cwv_cls', 'cwv_inp'], true)) { $detail = (string)preg_replace('/\d+(\.\d+)?/', '#', $detail); }
+        if (in_array($code, ['cert_expiring', 'host_php_fatal', 'host_probe_open', 'host_backup_old', 'host_disk_full', 'cf_ssl_weak', 'cwv_lcp', 'cwv_cls', 'cwv_inp'], true)) { $detail = (string)preg_replace('/\d+(\.\d+)?/', '#', $detail); }
         return $code . '|' . $url . '|' . $detail;
     }
 

@@ -219,6 +219,24 @@ final class AuditChecks
     }
 
     /**
+     * Findings from what Sitewright last read from the site's host and Cloudflare (no call is made here; facts older than 90 days are ignored).
+     * @param array<string,array{data:array<string,mixed>,read_at:string}> $facts HostingFacts::saved() @return list<array{0:string,1:string,2:string}> [code, detail, severity]
+     */
+    public static function hostFindings(array $facts, ?int $now = null): array
+    {
+        $now ??= time(); $out = []; $d = static function (string $k) use ($facts, $now): ?array { $f = $facts[$k] ?? null; return $f !== null && ($t = strtotime($f['read_at'] . ' UTC')) !== false && $now - $t <= 90 * 86400 ? $f['data'] : null; };
+        if (($e = $d('errors')) !== null && !empty($e['found'])) { $n = (int)($e['levels']['Fatal error'] ?? 0) + (int)($e['levels']['Parse error'] ?? 0); if ($n > 0) { $out[] = ['host_php_fatal', $n . ' fatal or parse error' . ($n === 1 ? '' : 's') . ' in the PHP error log' . (!empty($e['last']) ? ', last ' . substr((string)$e['last'], 0, 10) : ''), 'high']; } }
+        if (($l = $d('logs')) !== null && !empty($l['probe_answered'])) { $out[] = ['host_probe_open', 'Scanners asked for ' . implode(', ', array_slice(array_column((array)$l['probe_answered'], 'path'), 0, 5)) . ' and got a success answer', 'high']; }
+        if (($a = $d('account')) !== null) { $days = array_filter(array_column((array)($a['backups']['folders'] ?? []), 'newest_days'), static fn ($x) => $x !== null); $age = $days ? min($days) : null;
+            if (empty($a['backups']['full']) && ($age === null || $age > 30)) { $out[] = ['host_backup_old', $age === null ? 'No backup was found on the host' : 'The newest backup found on the host is ' . $age . ' days old', $age === null || $age > 60 ? 'high' : 'medium']; } }
+        if (($u = $d('usage')) !== null && (float)($u['disk']['percent'] ?? 0) >= 85) { $out[] = ['host_disk_full', 'The hosting disk is ' . (int)$u['disk']['percent'] . '% full', (float)$u['disk']['percent'] >= 95 ? 'high' : 'medium']; }
+        if (($s = $d('ssl')) !== null && is_array($s['cloudflare'] ?? null)) { $m = (string)($s['cloudflare']['mode'] ?? '');
+            if (in_array($m, ['off', 'flexible'], true) && ($s['cloudflare']['proxied'] ?? null) === true) { $out[] = ['cf_ssl_weak', 'Cloudflare is in ' . ucfirst($m) . ' mode, so traffic between Cloudflare and the host is not encrypted', 'high']; }
+            elseif ($m === 'full' && ($s['cloudflare']['proxied'] ?? null) === true && !empty($s['has_cert']) && empty($s['self_signed']) && (int)($s['days_left'] ?? 0) >= 21) { $out[] = ['cf_ssl_not_strict', 'Cloudflare is in Full mode and does not check the host certificate', 'low']; } }
+        return $out;
+    }
+
+    /**
      * Core Web Vitals problems of one PageSpeed result row. INP only from field data.
      * @param array<string,mixed> $r PageSpeed::run() row @return list<array{0:string,1:string,2:string}> [code, detail, severity]
      */

@@ -274,6 +274,24 @@ final class Remedies
         'cert_invalid' => ['steps' => [
             'generic' => ['Open the site in a browser and click the padlock or warning next to the address to see the reason (expired, wrong name, or incomplete).', 'In your hosting control panel (SSL/TLS or Let\'s Encrypt) issue a new free certificate that includes both yoursite.com and www.yoursite.com.', 'If it says the chain is incomplete, install the "full chain" or "bundle" file your certificate provider gives you, not only the single certificate.', 'If the site is behind Cloudflare, set SSL/TLS mode to Full (strict) only after the origin server has a valid certificate.'],
         ], 'fix' => null],
+        'host_php_fatal' => ['steps' => [
+            'generic' => ['Open Hosting, From your host, and press Read PHP errors to see which file and line crash.', 'Fatal errors after an update are usually a plugin or theme: rename that plugin\'s folder in the file manager to switch it off, or restore the last backup.', 'Ask the host to raise the PHP memory limit if the message says memory was exhausted.'],
+        ], 'fix' => null],
+        'host_probe_open' => ['steps' => [
+            'generic' => ['Open the address named in the Detail column in a browser. If it shows a real file (settings, backup, database dump or login), delete it or block it in .htaccess or Cloudflare.', 'Move backups and settings out of the website\'s public folder.', 'If it is a normal login page, protect it with a strong password and two-step sign-in.'],
+        ], 'fix' => null],
+        'host_backup_old' => ['steps' => [
+            'generic' => ['Turn on the host\'s automatic backups (cPanel: Backup or JetBackup), or a backup plugin that saves to another place.', 'Keep at least one copy somewhere other than this server, and test a restore once.'],
+        ], 'fix' => null],
+        'host_disk_full' => ['steps' => [
+            'generic' => ['In Hosting, From your host, press Measure folders to see what takes the space.', 'Delete old backups, unused plugins and themes, cache folders and big log files such as error_log.', 'Or ask the host for a larger plan.'],
+        ], 'fix' => null],
+        'cf_ssl_weak' => ['steps' => [
+            'generic' => ['First make sure the host has a valid certificate (Certificates page, Certificate on the host).', 'Then in Cloudflare, SSL/TLS, set the encryption mode to Full (strict).'],
+        ], 'fix' => null],
+        'cf_ssl_not_strict' => ['steps' => [
+            'generic' => ['Check on the Certificates page that the host certificate renews by itself.', 'Then press Switch Cloudflare to Full (strict) in the same block (you can undo it).'],
+        ], 'fix' => null],
         'image_too_large' => ['steps' => [
             'generic' => ['Open the image in any editor (for example the free squoosh.app website) and save it at the size it is shown on the page, not larger.', 'Save photos as WebP or high-quality JPEG; the file is often 70 percent smaller.', 'Upload the smaller file in place of the old one.'],
             'wordpress' => ['Go to Media, Library, click the image, press Edit Image, and use Scale Image to shrink it (for example to 1600 pixels wide). Click Scale, then Save.', 'Or use an image plugin that compresses uploads and converts them to WebP, such as ShortPixel, Imagify or EWWW Image Optimizer. Set it to optimise existing images too.', 'Also check the picture is not inserted at "Full size" when a smaller size would do.'],
