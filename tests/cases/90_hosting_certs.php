@@ -82,3 +82,10 @@ test('autoPush does nothing for a certificate that is not kept on a host, and ne
     [$site, $prov] = $setup(); HostingCerts::import($site, $prov, $ed); [$c] = $issue($site); $db->query('UPDATE sw_certificates SET hosting_install = 0'); HostingCerts::autoPush($c); eq(count($posts), 0);
     $db->query('UPDATE sw_certificates SET hosting_install = 1'); $db->query("UPDATE sw_certificates SET chain_pem = NULL"); HostingCerts::autoPush($c); eq(count($posts), 0); ok(true);
 });
+
+test('renewal date: configured days before the end, never more than a third of the life', function () {
+    Config::set('acme.renew_days', '30');
+    eq(HostingCerts::renewFrom(['not_before' => '2026-12-02 22:27:53', 'not_after' => '2027-03-02 22:27:53']), '2027-01-31');
+    eq(HostingCerts::renewFrom(['not_before' => null, 'not_after' => null]), null);
+    eq(HostingCerts::renewFrom(['not_before' => '2026-12-01 00:00:00', 'not_after' => '2026-12-13 00:00:00']), '2026-12-09', 'short-lived: a third of 12 days is 4 days before');
+});

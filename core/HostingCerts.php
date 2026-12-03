@@ -31,11 +31,19 @@ final class HostingCerts
     public static function status(int $siteId): array
     {
         $db = Database::getInstance(); $host = self::host($siteId); $names = self::names($host);
-        $c = $db->fetchOne('SELECT id, name, state, not_after, hosting_install, host_installed_at, host_error, fingerprint, host_fp FROM `' . $db->t('certificates') . '` WHERE site_id = :s ORDER BY id DESC LIMIT 1', ['s' => $siteId]);
+        $c = $db->fetchOne('SELECT id, name, state, not_before, not_after, hosting_install, host_installed_at, host_error, fingerprint, host_fp FROM `' . $db->t('certificates') . '` WHERE site_id = :s ORDER BY id DESC LIMIT 1', ['s' => $siteId]);
         $prov = [];
         if ($c === null) { foreach ($db->fetchAll('SELECT id, name, type FROM `' . $db->t('dns_providers') . '` ORDER BY name') as $p) { if (DnsProvider::editsDns((string)$p['type']) && !Certificates::coverage($names, (int)$p['id'])) { $prov[] = ['id' => (int)$p['id'], 'name' => (string)$p['name'], 'type' => (string)$p['type']]; } } }
-        return ['names' => $names, 'certificate' => $c === null ? null : ['id' => (int)$c['id'], 'name' => $c['name'], 'state' => $c['state'], 'not_after' => $c['not_after'], 'auto' => (int)$c['hosting_install'] === 1, 'host_installed_at' => $c['host_installed_at'], 'host_error' => $c['host_error'],
+        return ['names' => $names, 'certificate' => $c === null ? null : ['id' => (int)$c['id'], 'name' => $c['name'], 'state' => $c['state'], 'not_after' => $c['not_after'], 'renew_from' => self::renewFrom($c), 'auto' => (int)$c['hosting_install'] === 1, 'host_installed_at' => $c['host_installed_at'], 'host_error' => $c['host_error'],
             'on_host' => $c['fingerprint'] !== null && $c['fingerprint'] === $c['host_fp']], 'providers' => $prov];
+    }
+
+    /** The date from which the scheduler renews this certificate (the configured days before the end, at most a third of its life), or null. @param array<string,mixed> $c */
+    public static function renewFrom(array $c): ?string
+    {
+        if (empty($c['not_after']) || empty($c['not_before'])) { return null; }
+        $end = strtotime($c['not_after'] . ' UTC'); $life = $end - strtotime($c['not_before'] . ' UTC');
+        return gmdate('Y-m-d', $end - min(max(7, (int)Config::get('acme.renew_days')) * 86400, intdiv($life, 3)));
     }
 
     /** Sets up a certificate for the site, kept installed on its host: issued now, renewed and pushed again by itself. @return array{id:int,message:string} */
