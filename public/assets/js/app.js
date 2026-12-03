@@ -503,6 +503,13 @@
                 el('p', {}, smallButton('Show the log', 'hfx-log', 'logs'), ' ', sid ? el('a', { class: 'btn btn-secondary btn-sm', text: 'Download raw', attrs: { href: BASE + '/api/sites/' + encodeURIComponent(sid.value) + '/hosting/raw/logs/download' } }) : null),
                 el('div', { attrs: { id: 'hfx-logview-logs' } }), muted('Read' + when + '. A raw copy (newest ' + fmtSize(d.kept_bytes) + ') is kept for administrators with email addresses removed, then deleted after the retention period (Settings). The summary keeps no visitor addresses.'));
         }
+        if (kind === 'account') {
+            const bk = d.backups || {}, cr = d.cron || {}, em = d.email || {}, fl = bk.folders || [];
+            return el('div', {}, el('h4', { text: 'Backups, scheduled jobs and mailboxes' }),
+                muted('Backups: ' + (bk.full === null ? 'the host does not list its own backups' : bk.full + ' full backup(s) listed by the host') + (fl.length ? '; ' + fl.map(x => x.name + ' (' + x.files + ' files, ' + fmtSize(x.bytes) + (x.newest_days != null ? ', newest ' + x.newest_days + ' days old' : '') + ')').join(', ') : '; no backup folders found in the home folder') + '.'),
+                muted('Mailboxes: ' + (em.offered === false ? 'not offered by this host' : em.total + (em.total ? ' (' + Object.entries(em.domains || {}).map(([k, n]) => k + ' ' + n).join(', ') + ')' : '')) + '. Addresses are not kept.'),
+                cr.offered === false ? muted('Scheduled jobs: not offered by this host.') : ((cr.jobs || []).length ? useTable(['Schedule (minute hour day month weekday)', 'Runs'], cr.jobs.map(j => [j.when, j.runs])) : muted('No scheduled jobs.')), muted('Read' + when));
+        }
         if (kind === 'errors') {
             if (!d.found || d.too_big) return el('div', {}, muted(d.note || 'No PHP error log found.'), muted('Read' + when));
             const sid = document.getElementById('hfx-site'), lv = Object.entries(d.levels || {}).map(([k, n]) => k + ' ' + n).join(', ');
@@ -539,9 +546,9 @@
         if (!pick.site) return el('div', { class: 'card' }, el('h4', { text: 'From your host' }), pick.msg);
         const out = el('div', { attrs: { id: 'hfx-out' } });
         const certBox = el('div', { attrs: { id: 'hfx-cert' } }); hfxCtx.box = certBox; const useBox = el('div', { attrs: { id: 'hfx-use' } });
-        const show = async () => { try { const r = await apiRequest('GET', '/sites/' + encodeURIComponent(sel.value) + '/hosting/facts'); const f = (r.facts || {}).ssl; setContent(useBox, ...['usage', 'folders', 'errors', 'logs'].map(k => el('div', { attrs: { id: 'hfx-k-' + k } }, (r.facts || {})[k] ? renderHostUsage(k, r.facts[k]) : null))); setContent(out, hfxLine('ssl', f)); hfxCtx.ssl = f ? f.data : null; await hfxCert(); } catch (e) { setContent(out, muted(e.message)); } };
+        const show = async () => { try { const r = await apiRequest('GET', '/sites/' + encodeURIComponent(sel.value) + '/hosting/facts'); const f = (r.facts || {}).ssl; setContent(useBox, ...['usage', 'folders', 'errors', 'logs', 'account'].map(k => el('div', { attrs: { id: 'hfx-k-' + k } }, (r.facts || {})[k] ? renderHostUsage(k, r.facts[k]) : null))); setContent(out, hfxLine('ssl', f)); hfxCtx.ssl = f ? f.data : null; await hfxCert(); } catch (e) { setContent(out, muted(e.message)); } };
         show();
-        return el('div', { class: 'card' }, el('h4', { text: 'From your host' }), el('p', { class: 'text-muted', text: 'What the host says about a site. Sitewright keeps a copy of everything it reads, with the time, and never changes anything here.' }), el('p', {}, 'Site: ', pick.label, sel, ' ', smallButton('Read certificate', 'hfx-read', 'ssl'), ' ', smallButton('Read disk and bandwidth', 'hfx-read', 'usage'), ' ', smallButton('Measure folders (up to 300 requests)', 'hfx-read', 'folders'), ' ', smallButton('Read PHP errors', 'hfx-read', 'errors'), ' ', smallButton('Read access logs', 'hfx-read', 'logs')), out, certBox, useBox);
+        return el('div', { class: 'card' }, el('h4', { text: 'From your host' }), el('p', { class: 'text-muted', text: 'What the host says about a site. Sitewright keeps a copy of everything it reads, with the time, and never changes anything here.' }), el('p', {}, 'Site: ', pick.label, sel, ' ', smallButton('Read certificate', 'hfx-read', 'ssl'), ' ', smallButton('Read disk and bandwidth', 'hfx-read', 'usage'), ' ', smallButton('Measure folders (up to 300 requests)', 'hfx-read', 'folders'), ' ', smallButton('Read PHP errors', 'hfx-read', 'errors'), ' ', smallButton('Read access logs', 'hfx-read', 'logs'), ' ', smallButton('Read backups, jobs and mailboxes', 'hfx-read', 'account')), out, certBox, useBox);
     }
     const hfCtx = { site: '', name: '', expect: null };
     function hostFilesCard(accounts) {

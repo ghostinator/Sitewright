@@ -143,3 +143,9 @@ Depends on release 4. Uses `SSL::install_ssl` with the existing `Certificates` o
 - `Fileman::viewfile` and `get_file_content` cannot return a gzip file (they send JSON/HTML).
 - The control panel download address (`/download?skipencode=1&file=<full path>`) returns the gzip on Spaceship (session cookie). On a cPanel account that uses an API token it answers 403: no read-only route exists there. `Fileman::fileop` extract would write temp files on the host, so it is not used.
 - Archives can be several members joined; the reader decodes all of them with a cap.
+
+## Release 8 probe results (2026-12-03)
+
+- `Backup::list_backups` and API 2 `Backups::listfullbackups` answer empty on both hosts; real backups sit in home folders such as `softaculous_backups`, so those are listed instead.
+- UAPI `Cron` module fails to load on both hosts; API 2 `Cron::listcron` works (fields minute, hour, day, month, weekday, command).
+- `Email::list_pops` works (field `email`); `list_domains` does not exist. Built as one reader and one button, fact kind `account`, test `94_hosting_account_info.php` (no new sections, per the owner's rule).

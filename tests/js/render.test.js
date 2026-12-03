@@ -1437,7 +1437,7 @@ test('Hosting page: Site files card lists tied sites and opens llms.txt / securi
   const { dom, SW, box } = load(7);
   SW.renderHosting(box, [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [{ id: 7, name: 'Shop' }] }], [{ id: 7, name: 'Shop' }]);
   assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 2); assert.equal(dom.window.document.getElementById('hf-site').value, '7'); assert.match(box.textContent, /Site: Shop/); assert.equal(dom.window.document.getElementById('hfx-site').tagName, 'INPUT', 'no separate site picker in the cards: the Site menu at the top is the one home');
-  assert.equal(box.querySelectorAll('[data-action="hfx-read"]').length, 5);
+  assert.equal(box.querySelectorAll('[data-action="hfx-read"]').length, 6);
   SW.renderHosting(box, [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [] }], []); assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 0); assert.equal(box.querySelectorAll('[data-action="hfx-read"]').length, 0);
 });
 
@@ -1517,6 +1517,8 @@ test('access log card: summary tables, missing pages, bots; the readable log sho
   const { dom, SW } = load();
   const a = SW.renderHostUsage('logs', { read_at: 'x', data: { found: true, month: '2026-12', requests: 5, first: '2026-12-02 10:00:00', last: '2026-12-03 12:00:00', cut: false, skipped_big: 0, kept_bytes: 2048, status: { '2xx': 1, '3xx': 1, '4xx': 2, '5xx': 1 }, ai_hits: 1, days: { '2026-12-02': 3 }, top_paths: [{ path: '<img src=x onerror=alert(1)>', count: 2 }], top_404: [{ path: '/missing', count: 2 }], bots: [{ name: 'GPTBot', count: 1 }] } });
   assert.match(a.textContent, /5 requests/); assert.match(a.textContent, /404s/); assert.match(a.textContent, /GPTBot/); assert.equal(a.querySelectorAll('img').length, 0); assert.ok(a.querySelector('[data-action="hfx-log"]'));
+  const ac = SW.renderHostUsage('account', { read_at: 'x', data: { backups: { full: 0, folders: [{ name: 'softaculous_backups', files: 2, bytes: 2048, newest_days: 3 }] }, cron: { offered: true, jobs: [{ when: '*/5 * * * *', runs: '/usr/bin/php' }] }, email: { offered: true, total: 3, domains: { 'shop.example': 3 } } } });
+  assert.match(ac.textContent, /softaculous_backups[\s\S]*newest 3 days old[\s\S]*shop\.example 3[\s\S]*\/usr\/bin\/php/);
   const pr = SW.renderHostUsage('logs', { read_at: 'x', data: { found: true, month: '2026-12', requests: 3, kept_bytes: 10, status: {}, ai_hits: 0, days: {}, top_paths: [], top_404: [], bots: [], probes: [{ kind: 'Secrets and settings files', count: 2, examples: ['/.env'] }], probe_answered: [{ path: '/.env', count: 1 }] } });
   assert.match(pr.textContent, /success code[\s\S]*\/\.env[\s\S]*Scanner looking for: secrets and settings files/);
   assert.match(SW.renderHostUsage('logs', { read_at: 'x', data: { found: false, note: 'No access log archives' } }).textContent, /No access log archives/);
