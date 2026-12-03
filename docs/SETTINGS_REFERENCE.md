@@ -141,6 +141,7 @@ How long records are kept and how much is logged.
 
 | Setting | Key | Default | Allowed | Environment variable | Notes |
 |---|---|---|---|---|---|
+| Keep raw copies of host logs for | `hosting.raw_days` | 30 | 1 to 365 days |  | The last raw copy of a site's PHP error log (and later its access log) read from its host is kept so it can be shown and downloaded by administrators. Email addresses are removed first. Older copies are deleted automatically. |
 | Keep 404 entries | `retention_days_404` | 90 | 1 to 3650 days |  | Older entries are deleted automatically. |
 | Keep audit log entries | `retention_days_audit` | 365 | 1 to 3650 days |  | Older entries are deleted automatically. |
 | Keep finished jobs | `limits.job_retention_days` | 14 | 1 to 365 days |  | Finished and failed jobs older than this are deleted. |

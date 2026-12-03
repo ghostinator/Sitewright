@@ -137,6 +137,8 @@ return [
     ['POST',   '/api/sites/{id}/hosting/file/{name}', $C . 'HostingController@fileSave', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/hosting/file/{name}/undo', $C . 'HostingController@fileUndo', ['role' => 'admin']],
     ['GET',    '/api/sites/{id}/hosting/facts', $C . 'HostingController@facts', ['role' => 'admin']],
+    ['GET',    '/api/sites/{id}/hosting/raw/{kind}', $C . 'HostingController@rawView', ['role' => 'admin']],
+    ['GET',    '/api/sites/{id}/hosting/raw/{kind}/download', $C . 'HostingController@rawDownload', ['role' => 'admin']],
     ['GET',    '/api/sites/{id}/hosting/certificate', $C . 'HostingController@certStatus', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/hosting/certificate', $C . 'HostingController@certImport', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/hosting/certificate/push', $C . 'HostingController@certPush', ['role' => 'admin']],

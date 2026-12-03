@@ -168,6 +168,7 @@ final class Settings
         $add('acme.renew_days', 'certificates', 'Renew this many days before expiry', 'Let\'s Encrypt certificates last 90 days; 30 leaves time to retry if something goes wrong.', 'int', ['min' => 7, 'max' => 60, 'unit' => 'days']);
         $add('acme.dns_wait_seconds', 'certificates', 'Wait after adding the DNS record', 'How long to wait before asking the certificate service to look for the record. Cloudflare is usually ready within seconds.', 'int', ['min' => 0, 'max' => 300, 'unit' => 'seconds']);
         // ---- Data & logging
+        $add('hosting.raw_days', 'data', 'Keep raw copies of host logs for', 'The last raw copy of a site\'s PHP error log (and later its access log) read from its host is kept so it can be shown and downloaded by administrators. Email addresses are removed first. Older copies are deleted automatically.', 'int', ['min' => 1, 'max' => 365, 'unit' => 'days']);
         $add('retention_days_404', 'data', 'Keep 404 entries', 'Older entries are deleted automatically.', 'int', ['min' => 1, 'max' => 3650, 'unit' => 'days']);
         $add('retention_days_audit', 'data', 'Keep audit log entries', 'Older entries are deleted automatically.', 'int', ['min' => 1, 'max' => 3650, 'unit' => 'days']);
         $add('limits.job_retention_days', 'data', 'Keep finished jobs', 'Finished and failed jobs older than this are deleted.', 'int', ['min' => 1, 'max' => 365, 'unit' => 'days']);
