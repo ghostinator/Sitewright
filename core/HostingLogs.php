@@ -34,7 +34,7 @@ final class HostingLogs
             $plain = self::gunzip($raw, self::PLAIN_MAX - strlen($text), $trunc); $cut = $cut || $trunc; $text .= $plain;
         }
         $text = HostingRaw::redact($text); HostingRaw::store($siteId, 'logs', $text);
-        return ['found' => true, 'month' => gmdate('Y-m', (int)array_key_first($byMonth)), 'files' => count($files), 'skipped_big' => $skipped, 'cut' => $cut, 'bytes' => strlen($text), 'kept_bytes' => min(strlen($text), HostingRaw::MAX_BYTES)] + self::summary(self::parse($text));
+        return ['found' => true, 'month' => gmdate('Y-m', (int)array_key_first($byMonth)), 'files' => count($files), 'skipped_big' => $skipped, 'cut' => $cut, 'bytes' => strlen($text), 'kept_bytes' => min(strlen($text), HostingRaw::MAX_BYTES)] + self::summary($e = self::parse($text)) + ['to_404_log' => self::feed404($siteId, $e)];
     }
 
     /** Decompresses one or several joined gzip members, never producing more than $max bytes. */
@@ -70,6 +70,29 @@ final class HostingLogs
     {
         foreach (RobotsManager::AI_AGENTS as $a) { if (stripos($ua, $a) !== false) { return $a; } }
         return preg_match('/(Googlebot|bingbot|Baiduspider|YandexBot|DuckDuckBot|Slurp|AhrefsBot|SemrushBot|MJ12bot|facebookexternalhit|[A-Za-z]*bot|crawler|spider)/i', $ua, $m) ? $m[1] : null;
+    }
+
+    /**
+     * Puts the real missing pages (not scanner probes, not the ignored patterns) into the 404 log page, so sites without a plugin show up there too.
+     * Only the path and a count go in (no address, referrer or agent). The count is the month's total for that page; a later read never lowers it.
+     * @param list<array<string,mixed>> $e @return int rows written
+     */
+    public static function feed404(int $siteId, array $e, int $max = 200): int
+    {
+        if ($siteId <= 0) { return 0; }
+        $n = []; $last = [];
+        foreach ($e as $r) {
+            if ($r['status'] !== 404) { continue; } $p = (string)strtok($r['path'], '?');
+            if ($p === '' || $p[0] !== '/' || strlen($p) > 1000 || self::probe($p) !== null || \Sitewright\Modules\Monitor\MonitorController::ignored($p)) { continue; }
+            $n[$p] = ($n[$p] ?? 0) + 1; if ($r['time'] !== null && $r['time'] > ($last[$p] ?? '')) { $last[$p] = $r['time']; }
+        }
+        arsort($n); $db = Database::getInstance(); $t = $db->t('404_monitor'); $w = 0;
+        foreach (array_slice($n, 0, $max, true) as $p => $c) {
+            $db->query("INSERT INTO `$t` (project_id, uri, hits, last_accessed) VALUES (:p, :u, :h, :l) ON DUPLICATE KEY UPDATE hits = GREATEST(hits, VALUES(hits)), last_accessed = GREATEST(last_accessed, VALUES(last_accessed))",
+                ['p' => $siteId, 'u' => $p, 'h' => $c, 'l' => gmdate('Y-m-d H:i:s', strtotime(($last[$p] ?? '') ?: 'now') ?: time())]);
+            $w++;
+        }
+        return $w;
     }
 
     /** What a scanner looks for, by kind (a path matching one is a probe, not a missing page). */

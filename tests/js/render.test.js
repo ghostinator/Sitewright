@@ -1437,7 +1437,7 @@ test('Hosting page: Site files card lists tied sites and opens llms.txt / securi
   const { dom, SW, box } = load(7);
   SW.renderHosting(box, [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [{ id: 7, name: 'Shop' }] }], [{ id: 7, name: 'Shop' }]);
   assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 2); assert.equal(dom.window.document.getElementById('hf-site').value, '7'); assert.match(box.textContent, /Site: Shop/); assert.equal(dom.window.document.getElementById('hfx-site').tagName, 'INPUT', 'no separate site picker in the cards: the Site menu at the top is the one home');
-  assert.equal(box.querySelectorAll('[data-action="hfx-read"]').length, 6);
+  assert.equal(box.querySelectorAll('[data-action="hfx-read"]').length, 5);
   SW.renderHosting(box, [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [] }], []); assert.equal(box.querySelectorAll('[data-action="hf-open"]').length, 0); assert.equal(box.querySelectorAll('[data-action="hfx-read"]').length, 0);
 });
 

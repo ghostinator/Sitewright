@@ -355,7 +355,7 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
 
                 <div class="view cols" id="view-404-monitor"><div class="card">
                     <h3>404 Log</h3>
-                    <p class="text-muted">This app does not detect 404s on your site. Add entries here or import them from your server logs.</p>
+                    <p class="text-muted">Missing pages come from the site plugin (WordPress, Piwigo), from the host's access log (administrators: choose a site tied to a hosting account and press Refresh), or from entries you add here.</p><p class="text-muted" id="404-host-note"></p>
                     <?php if ($user && $user['role'] === 'admin'): ?><p class="text-muted settings-link-note"><small><?= count((array)Config::get('monitor.ignore_patterns')) ?> ignore pattern(s) active. <a href="<?= $h($base) ?>/settings#site">Change in Settings</a></small></p><?php endif; ?>
                     <button type="button" class="btn btn-secondary" data-action="refresh-404">Refresh</button>
                     <a class="btn btn-secondary" id="export-404" href="<?= $h($base) ?>/api/404-monitor/export">Export CSV</a>
@@ -457,13 +457,14 @@ $navLink = function (string $slugName, string $title) use ($h, $base): string {
                 <div class="view" id="view-certificates"><div class="card">
                     <h3>Certificates</h3>
                     <p class="text-muted">Sitewright gets and renews free certificates from Let's Encrypt for names in your own DNS, proving ownership with a short-lived DNS record (so nothing has to be reachable from the internet). It keeps the private keys encrypted and never logs in to your servers: each server runs a small script that fetches its certificate with its own token, installs it, reloads the web server and reports back. Sites that sit behind Cloudflare or a tunnel need no certificate of their own.</p>
+                    <div id="cert-host"></div>
                     <div id="cert-secret" class="hidden"></div>
                     <div id="cert-area" class="list-area"></div>
                 </div></div>
 
                 <div class="view" id="view-hosting"><div class="card">
                     <h3>Hosting</h3>
-                    <p class="text-muted">The server behind your sites. <em>Site tools</em> work on the site chosen in the Site menu at the top right: publish files, read certificates, disk and bandwidth. <em>Settings</em> is where you add a cPanel or Spaceship account once and tie every site that lives on it.</p>
+                    <p class="text-muted">The server behind your sites. <em>Site tools</em> work on the site chosen in the Site menu at the top right: publish files, disk and bandwidth. <em>Settings</em> is where you add a cPanel or Spaceship account once and tie every site that lives on it.</p>
                 </div>
                 <div id="hosting-area" class="list-area"></div></div>
 

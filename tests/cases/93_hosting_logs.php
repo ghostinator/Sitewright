@@ -25,6 +25,11 @@ test('summary: newest month, status classes, 404 list without query strings, bot
     eq($d['top_404'][0], ['path' => '/missing', 'count' => 2]); ok(in_array('/a', array_column($d['top_paths'], 'path'), true)); eq($d['ai_hits'], 1); ok(in_array('Googlebot', array_column($d['bots'], 'name'), true));
     ok(!str_contains(json_encode($d), '203.0.113') && !str_contains(json_encode($d), 'SECRET'), 'the summary keeps no addresses or query strings');
 });
+test('real missing pages go into the 404 log page (path and count only), never probes, and a re-read does not lower the count', function () use ($web, $session, $db) {
+    $db->query('TRUNCATE sw_404_monitor'); $web(); $d = HostingLogs::read($session(), '/home/bob/site', 'shop.example', 7); eq($d['to_404_log'], 1);
+    $r = $db->fetchAll('SELECT project_id, uri, hits, referer, ip_address, user_agent FROM sw_404_monitor'); eq($r, [['project_id' => 7, 'uri' => '/missing', 'hits' => 2, 'referer' => null, 'ip_address' => null, 'user_agent' => null]]);
+    eq(HostingLogs::feed404(7, [['path' => '/missing', 'status' => 404, 'time' => null], ['path' => '/.env', 'status' => 404, 'time' => null]]), 1); eq((int)$db->fetchOne('SELECT hits FROM sw_404_monitor')['hits'], 2);
+});
 test('scanner probes are kept out of the 404 list and reported by kind; a probe that answered 200 is flagged', function () {
     $mk = fn ($p, $st) => ['path' => $p, 'status' => $st, 'time' => null, 'bot' => null];
     $d = HostingLogs::summary([$mk('/.env', 404), $mk('/.git-credentials', 404), $mk('/wp-login.php', 200), $mk('/actuator/env', 404), $mk('/old-page', 404), $mk('/db.sql', 404), $mk('/ok', 200)]);
