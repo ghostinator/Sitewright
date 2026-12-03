@@ -1,5 +1,5 @@
 <?php
-use Sitewright\Core\{CloudflareRules, CloudflareFixes, Config, Crypto, ResponseException};
+use Sitewright\Core\{CloudflareRules, CloudflareEdit, CloudflareFixes, Config, Crypto, ResponseException};
 
 // Sitewright's own redirects at Cloudflare: checked, previewed, applied on a press, switched, refused when changed since, never touching rules written by others, logged and undoable. Cloudflare is faked.
 if (!dbAvailable()) { test('database available', fn () => ok(false, 'MariaDB not reachable')); return; }
@@ -98,4 +98,16 @@ test('response header rules: add, a different header on the same scope is allowe
     $x = CloudflareRules::state($id, 'respheader')['rules']; eq(array_column($x, 'name'), ['X-Frame-Options', 'Referrer-Policy']);
     CloudflareRules::edit($id, 'respheader', 'delete', ['id' => $x[1]['id'], 'confirm' => 'Referrer-Policy'], false, $ed); eq(count($rules), 1);
     $c = $db->fetchOne('SELECT id FROM sw_cloudflare_changes ORDER BY id DESC LIMIT 1'); CloudflareFixes::undo($id, (int)$c['id'], $ed); eq(count($rules), 2);
+});
+
+test('everywhere: redirects of every zone on the account, domains that are not sites included; page-rule forwards too; zones without any say so', function () use ($db, $reset, $API) {
+    $reset(); $db->insert('cloudflare_snapshot', ['site_id' => (int)$db->fetchOne('SELECT id FROM sw_sites')['id'], 'area' => 'zone', 'zone_id' => str_repeat('a', 32), 'zone_name' => 'shop.example', 'data' => null, 'error' => null, 'fetched_at' => '2026-12-01 00:00:00']);
+    $A = str_repeat('a', 32); $B = str_repeat('b', 32); $C = str_repeat('c', 32); $ok = fn ($r) => [200, ['Content-Type' => 'application/json'], json_encode(['success' => true, 'errors' => [], 'result' => $r])];
+    $rule = ['description' => 'to art', 'expression' => '(http.host eq "old.example")', 'enabled' => true, 'action_parameters' => ['from_value' => ['target_url' => ['value' => 'https://art.example/']]]];
+    fakeWeb(["$API/zones?per_page=50&page=1" => $ok([['id' => $A, 'name' => 'shop.example'], ['id' => $B, 'name' => 'old.example'], ['id' => $C, 'name' => 'quiet.example']]),
+        "$API/zones/$A/rulesets/phases/http_request_dynamic_redirect/entrypoint" => $ok(['id' => 'r', 'rules' => []]), "$API/zones/$A/pagerules" => $ok([]),
+        "$API/zones/$B/rulesets/phases/http_request_dynamic_redirect/entrypoint" => $ok(['id' => 'r', 'rules' => [$rule]]), "$API/zones/$B/pagerules" => $ok([['status' => 'active', 'targets' => [['constraint' => ['value' => 'old.example/*']]], 'actions' => [['id' => 'forwarding_url', 'value' => ['url' => 'https://x.example/', 'status_code' => 301]]]]]),
+        "$API/zones/$C/rulesets/phases/http_request_dynamic_redirect/entrypoint" => [404, [], '{"success":false,"errors":[{"message":"none"}]}'], "$API/zones/$C/pagerules" => $ok([])]);
+    $rows = CloudflareRules::everywhere(CloudflareEdit::fromConfig());
+    eq(array_map(fn ($r) => [$r['zone'], $r['site'], $r['kind'], $r['to']], $rows), [['shop.example', 'Shop', 'none', ''], ['old.example', null, 'rule', 'https://art.example/'], ['old.example', null, 'page rule', 'https://x.example/'], ['quiet.example', null, 'none', '']]);
 });

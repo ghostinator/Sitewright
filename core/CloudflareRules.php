@@ -201,4 +201,33 @@ final class CloudflareRules
         if ($action === 'toggle') { $cf->patchRule($zone, $rs, $id, ['enabled' => (bool)$before['enabled']]); return; }
         $cf->patchRule($zone, $rs, $id, self::rule($kind, $before));
     }
+
+    /**
+     * Every redirect at Cloudflare across the whole account, read live (GET only): one row per redirect rule, redirect-type page rule or zone, so domains that are not
+     * sites in Sitewright show up too. `site` is the Sitewright site name when the zone is one of its sites.
+     * @return list<array{zone:string,site:?string,kind:string,what:string,when:string,to:string,enabled:bool}>
+     */
+    public static function everywhere(CloudflareEdit $cf): array
+    {
+        $db = Database::getInstance(); $mine = [];
+        foreach ($db->fetchAll('SELECT s.name, c.zone_name FROM `' . $db->t('cloudflare_snapshot') . '` c JOIN `' . $db->t('sites') . '` s ON s.id = c.site_id WHERE c.zone_name IS NOT NULL') as $r) { $mine[(string)$r['zone_name']] = (string)$r['name']; }
+        $zones = [];
+        for ($pg = 1; $pg <= 10; $pg++) { $chunk = (array)$cf->read('/zones?per_page=50&page=' . $pg); foreach ($chunk as $z) { if (is_array($z) && preg_match('/^[a-f0-9]{32}$/D', (string)($z['id'] ?? '')) === 1) { $zones[] = [(string)$z['id'], (string)($z['name'] ?? '')]; } } if (count($chunk) < 50) { break; } }
+        $out = [];
+        foreach ($zones as [$id, $name]) {
+            $site = $mine[$name] ?? null; $n0 = count($out);
+            try {
+                $ep = $cf->read('/zones/' . $id . '/rulesets/phases/http_request_dynamic_redirect/entrypoint');
+                foreach (is_array($ep['rules'] ?? null) ? $ep['rules'] : [] as $r) {
+                    $to = $r['action_parameters']['from_value']['target_url']['value'] ?? $r['action_parameters']['from_value']['target_url']['expression'] ?? '';
+                    $out[] = ['zone' => $name, 'site' => $site, 'kind' => 'rule', 'what' => mb_substr((string)($r['description'] ?? ''), 0, 200), 'when' => mb_substr((string)($r['expression'] ?? ''), 0, 300), 'to' => mb_substr((string)$to, 0, 300), 'enabled' => ($r['enabled'] ?? true) !== false];
+                }
+                foreach ((array)$cf->read('/zones/' . $id . '/pagerules') as $p) {
+                    foreach ((array)($p['actions'] ?? []) as $a) { if (in_array($a['id'] ?? '', ['forwarding_url', 'forward_url'], true)) { $out[] = ['zone' => $name, 'site' => $site, 'kind' => 'page rule', 'what' => 'Page rule', 'when' => (string)($p['targets'][0]['constraint']['value'] ?? ''), 'to' => (string)($a['value']['url'] ?? ''), 'enabled' => ($p['status'] ?? '') === 'active']; } }
+                }
+            } catch (CloudflareException $e) { $out[] = ['zone' => $name, 'site' => $site, 'kind' => 'error', 'what' => 'Not read: ' . mb_substr($e->getMessage(), 0, 200), 'when' => '', 'to' => '', 'enabled' => false]; continue; }
+            if (count($out) === $n0) { $out[] = ['zone' => $name, 'site' => $site, 'kind' => 'none', 'what' => '', 'when' => '', 'to' => '', 'enabled' => true]; }
+        }
+        return $out;
+    }
 }

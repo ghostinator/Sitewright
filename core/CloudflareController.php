@@ -22,6 +22,13 @@ final class CloudflareController
     /** One row per site: findings by severity and the email records, for the all-sites view. */
     public function overview(array $params): never { Response::success('Cloudflare', ['sites' => CloudflareReview::overview()]); }
 
+    /** Every redirect across the whole Cloudflare account, read live, including domains that are not sites here. */
+    public function redirectsEverywhere(array $params): never
+    {
+        $cf = CloudflareEdit::configured() ? CloudflareEdit::fromConfig() : null; if ($cf === null) { Response::error('Add the Cloudflare token for changes first (Settings, Integrations).', 400); }
+        try { Response::success('Redirects', ['rows' => CloudflareRules::everywhere($cf)]); } catch (CloudflareException $e) { Response::error($e->getMessage(), 502); }
+    }
+
     /** Queues a read of every site's zone (the worker does them a few at a time). */
     public function refreshAll(array $params): never { $n = CloudflareSnapshot::queueAll(Auth::user()['id'] ?? null); Response::success($n . ' site' . ($n === 1 ? '' : 's') . ' queued to be read; the page fills in over the next few minutes.', ['queued' => $n]); }
 

@@ -1541,3 +1541,9 @@ test('access log card: summary tables, missing pages, bots; the readable log sho
   const box = dom.window.document.createElement('div'); SW.renderHostAccessLog(box, { total: 1, taken_at: 'x', status: '4', rows: [{ time: 't', ip: '1.2.3.4', method: 'GET', path: '<script>alert(1)</script>', status: 404, bytes: 2048, bot: 'GPTBot', ua: 'ua' }] });
   assert.equal(box.querySelectorAll('script').length, 0); assert.match(box.textContent, /2\.0 KB/); assert.equal(box.querySelector('#hfx-st').value, '4');
 });
+
+test('Redirect Rules page: redirects on every Cloudflare domain, with the ones that are not sites here, as text', () => {
+  const { SW, box } = load();
+  SW.renderRedirectAll(box, { rows: [{ zone: 'old.example', site: null, kind: 'rule', what: 'to art', when: '(http.host eq "old.example")', to: 'https://art.example/', enabled: true }, { zone: 'x<img src=x>.example', site: 'Shop', kind: 'page rule', what: 'Page rule', when: 'a/*', to: 'https://b.example', enabled: false }, { zone: 'quiet.example', site: null, kind: 'none', what: '', when: '', to: '', enabled: true }, { zone: 'bad.example', site: null, kind: 'error', what: 'Not read: no access', when: '', to: '', enabled: false }] });
+  assert.equal(box.querySelectorAll('tbody tr').length, 2); assert.match(box.textContent, /not a site here/); assert.match(box.textContent, /No redirects on: quiet.example/); assert.match(box.textContent, /bad.example \(no access\)/); assert.equal(box.querySelector('img'), null);
+});
