@@ -160,16 +160,18 @@ final class SshHost
 
     public const CONTAINER = '/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/D';
 
-    /** Chooses which container on the site's server serves the site (null clears it). The name must be in the server's last container list. */
-    public static function setContainer(int $siteId, ?string $name, array $actor): void
+    /** The containers a site runs in (a stack), from the saved comma-separated list. @return list<string> */
+    public static function containersOf(?string $saved): array { return array_values(array_filter(explode(',', (string)$saved), static fn (string $n): bool => preg_match(self::CONTAINER, $n) === 1)); }
+
+    /** Chooses the containers on the site's server that make up the site (empty clears it). Every name must be in the server's last container list. @param list<string> $names */
+    public static function setContainers(int $siteId, array $names, array $actor): void
     {
-        $db = Database::getInstance(); $s = self::siteAccount($siteId);
-        if ($name !== null && $name !== '') {
-            $f = (array)json_decode((string)$s['ssh_facts'], true); $names = array_column((array)($f['containers'] ?? []), 'name');
-            if (preg_match(self::CONTAINER, $name) !== 1 || !in_array($name, $names, true)) { throw new JobFailedException('That container is not in the server\'s list. Press Read the server now first.', 400); }
-        } else { $name = null; }
-        $db->update('sites', ['ssh_container' => $name], ['id' => $siteId]);
-        Audit::log('hosting_edit', isset($actor['id']) ? (int)$actor['id'] : null, (string)($actor['username'] ?? ''), $s['site_name'] . ' runs in container ' . ($name ?? '(none)'));
+        $db = Database::getInstance(); $s = self::siteAccount($siteId); $names = array_values(array_unique(array_map('strval', $names)));
+        $have = array_column((array)((array)json_decode((string)$s['ssh_facts'], true))['containers'] ?? [], 'name');
+        if (count($names) > 20) { throw new JobFailedException('Choose up to 20 containers for one site.', 400); }
+        foreach ($names as $n) { if (preg_match(self::CONTAINER, $n) !== 1 || !in_array($n, $have, true)) { throw new JobFailedException('"' . mb_substr($n, 0, 40) . '" is not in the server\'s container list. Press Read the server now first.', 400); } }
+        $db->update('sites', ['ssh_container' => $names ? implode(',', $names) : null], ['id' => $siteId]);
+        Audit::log('hosting_edit', isset($actor['id']) ? (int)$actor['id'] : null, (string)($actor['username'] ?? ''), $s['site_name'] . ' runs in ' . ($names ? implode(', ', $names) : '(no containers)'));
     }
 
     /** @return array<string,mixed> */
@@ -180,12 +182,13 @@ final class SshHost
         return $s ?? throw new JobFailedException('This site is not on one of your own servers.', 404);
     }
 
-    /** The newest lines of the site's container log, read live and not stored. The container name comes from the saved choice, never from the request. @return array{container:string,text:string,lines:int} */
-    public static function logs(int $siteId): array
+    /** The newest lines of any container on the server, read live and not stored. The name must be in the server's own container list. @return array{container:string,text:string,lines:int} */
+    public static function logs(int $accountId, string $c): array
     {
-        $s = self::siteAccount($siteId); $c = (string)$s['ssh_container'];
-        if ($c === '' || preg_match(self::CONTAINER, $c) !== 1) { throw new JobFailedException('Choose which container serves this site first.', 409); }
-        try { $t = self::remote((int)$s['account_id'], 'logs ' . $c); }
+        $a = self::account($accountId); $db = Database::getInstance();
+        $f = (array)json_decode((string)($db->fetchOne('SELECT ssh_facts FROM `' . $db->t('hosting_accounts') . '` WHERE id = :i', ['i' => $accountId])['ssh_facts'] ?? ''), true);
+        if (preg_match(self::CONTAINER, $c) !== 1 || !in_array($c, array_column((array)($f['containers'] ?? []), 'name'), true)) { throw new JobFailedException('That container is not in the server\'s list. Press Read the server now first.', 400); }
+        try { $t = self::remote((int)$a['id'], 'logs ' . $c); }
         catch (JobFailedException $e) {
             if (str_contains($e->getMessage(), 'not allowed')) { throw new JobFailedException('This server\'s sitewright-ro is too old to send logs. Update it (see the commands on the card).', 409); }
             throw $e;

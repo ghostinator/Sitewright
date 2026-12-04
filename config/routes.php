@@ -135,7 +135,7 @@ return [
     ['POST',   '/api/hosting/{id}/ssh-scan', $C . 'HostingController@sshScan', ['role' => 'admin', 'limit' => 'media']],
     ['POST',   '/api/hosting/{id}/ssh-pin', $C . 'HostingController@sshPin', ['role' => 'admin', 'limit' => 'media']],
     ['POST',   '/api/sites/{id}/container', $C . 'HostingController@siteContainer', ['role' => 'admin']],
-    ['POST',   '/api/sites/{id}/container/logs', $C . 'HostingController@siteContainerLogs', ['role' => 'admin', 'limit' => 'media']],
+    ['POST',   '/api/hosting/{id}/ssh-logs', $C . 'HostingController@sshLogs', ['role' => 'admin', 'limit' => 'media']],
     ['POST',   '/api/hosting/{id}/ssh-renew', $C . 'HostingController@sshRenew', ['role' => 'admin', 'limit' => 'media']],
     ['POST',   '/api/hosting/{id}/test', $C . 'HostingController@test', ['role' => 'admin']],
     ['DELETE', '/api/hosting/{id}', $C . 'HostingController@delete', ['role' => 'admin']],

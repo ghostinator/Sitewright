@@ -70,17 +70,19 @@ test('a pasted ssh-keygen line pins when it matches; a changed host key and a re
     SshHost::$exec = $keep;
 });
 
-test('a site is tied to a container from the server list, its log is read live (e-mail addresses kept unless the setting is on), the name is never taken from the request, and an old wrapper is explained', function () use ($reset, $ed, $db, &$log) {
+test('a site is tied to several containers from the server list, any container\'s log is read live (e-mail addresses kept unless the setting is on), only listed names are asked for, and an old wrapper is explained', function () use ($reset, $ed, $db, &$log) {
     $reset(); $db->query('TRUNCATE sw_sites'); $id = SshHost::create('Mail', '100.64.1.2', 22, 'sitewright', $ed)['id']; SshHost::pin($id, 'x ' . 'SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP+', $ed);
     $site = (int)$db->insert('sites', ['name' => 'Forum', 'base_url' => 'https://f.example', 'secret_enc' => '', 'sync_enabled' => 0, 'hosting_account_id' => $id]);
-    SshHost::read($id); $db->query("UPDATE sw_hosting_accounts SET ssh_facts = '" . json_encode(['containers' => [['name' => 'forum1', 'state' => 'running']]]) . "'");
-    foreach (['nope', '../x', 'a;id', ''] as $bad) { if ($bad === '') { continue; } try { SshHost::setContainer($site, $bad, $ed); ok(false, $bad); } catch (JobFailedException $e) { eq($e->httpStatus, 400); } }
-    try { SshHost::logs($site); ok(false); } catch (JobFailedException $e) { eq($e->httpStatus, 409); }
-    SshHost::setContainer($site, 'forum1', $ed); $log = []; $r = SshHost::logs($site); ok(str_contains($r['text'], 'bob@example.com')); eq(end($log)[count(end($log)) - 1], 'logs forum1');
-    Config::set('ssh', ['logs_hide_emails' => true]); $r = SshHost::logs($site); ok(!str_contains($r['text'], 'bob@') && str_contains($r['text'], '[email]')); Config::set('ssh', ['logs_hide_emails' => false]);
+    SshHost::read($id); $db->query("UPDATE sw_hosting_accounts SET ssh_facts = '" . json_encode(['containers' => [['name' => 'forum1', 'state' => 'running'], ['name' => 'cloudflared-castaneda', 'state' => 'running']]]) . "'");
+    foreach ([['nope'], ['../x'], ['a;id'], ['forum1', 'nope']] as $bad) { try { SshHost::setContainers($site, $bad, $ed); ok(false, implode(',', $bad)); } catch (JobFailedException $e) { eq($e->httpStatus, 400); } }
+    SshHost::setContainers($site, ['forum1', 'cloudflared-castaneda', 'forum1'], $ed); eq($db->fetchOne('SELECT ssh_container FROM sw_sites')['ssh_container'], 'forum1,cloudflared-castaneda'); eq(SshHost::containersOf('forum1,cloudflared-castaneda'), ['forum1', 'cloudflared-castaneda']);
+    foreach (['../x', 'a;id', '-n', '.h', 'nope', ''] as $bad) { try { SshHost::logs($id, $bad); ok(false, $bad); } catch (JobFailedException $e) { eq($e->httpStatus, 400); } }
+    $log = []; $r = SshHost::logs($id, 'cloudflared-castaneda'); ok(str_contains($r['text'], 'bob@example.com')); eq(end($log)[count(end($log)) - 1], 'logs cloudflared-castaneda');
+    Config::set('ssh', ['logs_hide_emails' => true]); $r = SshHost::logs($id, 'forum1'); ok(!str_contains($r['text'], 'bob@') && str_contains($r['text'], '[email]')); Config::set('ssh', ['logs_hide_emails' => false]);
     $keep = SshHost::$exec; SshHost::$exec = function (array $a, ?string $i, int $t) use ($keep): array { return $a[0] === 'ssh' && str_starts_with(end($a), 'logs ') ? ['code' => 2, 'out' => '', 'err' => 'not allowed'] : $keep($a, $i, $t); };
-    try { SshHost::logs($site); ok(false); } catch (JobFailedException $e) { ok(str_contains($e->getMessage(), 'too old')); } SshHost::$exec = $keep;
-    HostingAccounts::link($site, null, $ed); eq($db->fetchOne('SELECT ssh_container FROM sw_sites')['ssh_container'], null);
+    try { SshHost::logs($id, 'forum1'); ok(false); } catch (JobFailedException $e) { ok(str_contains($e->getMessage(), 'too old')); } SshHost::$exec = $keep;
+    SshHost::setContainers($site, [], $ed); eq($db->fetchOne('SELECT ssh_container FROM sw_sites')['ssh_container'], null);
+    SshHost::setContainers($site, ['forum1'], $ed); HostingAccounts::link($site, null, $ed); eq($db->fetchOne('SELECT ssh_container FROM sw_sites')['ssh_container'], null);
 });
 test('the server read refreshes by itself, only pinned servers, not more often than every 30 minutes', function () use ($reset, $ed, $db) {
     $reset(); $id = SshHost::create('Mail', '100.64.1.2', 22, 'sitewright', $ed)['id']; eq(SshHost::refreshDue(), 0);

@@ -27,7 +27,7 @@ final class DashboardHealth
         $cf = array_column(CloudflareReview::overview(), null, 'site_id'); $upd = OverviewController::updates();
         $down = []; foreach ($db->fetchAll('SELECT project_id, COUNT(*) n FROM `' . $db->t('watch_items') . "` WHERE enabled = 1 AND last_status = 'down' AND project_id > 0 GROUP BY project_id") as $r) { $down[(int)$r['project_id']] = (int)$r['n']; }
         $old = static fn (?string $at): bool => $at === null || ($now - (int)strtotime($at . ' UTC')) > self::STALE_DAYS * 86400;
-        $mapped = []; foreach ($rows as $s) { if ((string)$s['ssh_container'] !== '') { $mapped[(int)$s['acct_id']][(string)$s['ssh_container']] = true; } }
+        $mapped = []; foreach ($rows as $s) { foreach (SshHost::containersOf((string)$s['ssh_container']) as $n) { $mapped[(int)$s['acct_id']][$n] = true; } }
         foreach ($rows as $s) {
             $id = (int)$s['id']; $n0 = count($items); $F = $facts[$id] ?? []; $C = $snap[$id] ?? [];
             if (($down[$id] ?? 0) > 0) { $add($s, 'bad', 'down', $down[$id] . ' watched page' . ($down[$id] === 1 ? ' is' : 's are') . ' down', 'watchlist'); }
@@ -41,11 +41,14 @@ final class DashboardHealth
             }
             $hi = (int)($cf[$id]['counts']['high'] ?? 0); if ($hi > 0) { $add($s, 'warn', 'cloudflare', $hi . ' high-priority Cloudflare finding' . ($hi === 1 ? '' : 's'), 'cloudflare'); }
             $u = $upd[$id] ?? []; if ($u) { $add($s, 'warn', 'updates', 'Updates waiting: ' . implode(', ', array_map('strval', $u)), 'sites'); }
-            $box = null;   // ponytail: one container per site; a tunnel container such as cloudflared is not covered, add a list if that matters
-            if ($s['acct_kind'] === 'ssh' && (string)$s['ssh_container'] !== '' && !$old((string)$s['ssh_facts_at'])) {
-                $cs = (array)(json_decode((string)$s['ssh_facts'], true)['containers'] ?? []); $c = null; foreach ($cs as $x) { if (($x['name'] ?? '') === $s['ssh_container']) { $c = $x; } }
-                if ($c === null) { $add($s, 'warn', 'container', 'Its container ' . $s['ssh_container'] . ' is not on the server any more', 'hosting'); }
-                else { $box = ['name' => (string)$c['name'], 'state' => (string)($c['state'] ?? ''), 'status' => (string)($c['status'] ?? '')]; if ($box['state'] !== 'running') { $add($s, 'bad', 'container', 'Its container ' . $box['name'] . ' is not running (' . $box['status'] . ')', 'hosting'); } }
+            $box = null;   // ponytail: a site's containers are chosen by hand; nothing guesses a stack
+            $want = SshHost::containersOf((string)$s['ssh_container']);
+            if ($s['acct_kind'] === 'ssh' && $want && !$old((string)$s['ssh_facts_at'])) {
+                $have = []; foreach ((array)(json_decode((string)$s['ssh_facts'], true)['containers'] ?? []) as $x) { $have[(string)($x['name'] ?? '')] = $x; }
+                $box = []; $down = []; $gone = [];
+                foreach ($want as $n) { if (!isset($have[$n])) { $gone[] = $n; continue; } $box[] = ['name' => $n, 'state' => (string)($have[$n]['state'] ?? ''), 'status' => (string)($have[$n]['status'] ?? '')]; if (($have[$n]['state'] ?? '') !== 'running') { $down[] = $n . ' (' . ($have[$n]['status'] ?? '?') . ')'; } }
+                if ($down) { $add($s, 'bad', 'container', 'Not running: ' . implode(', ', array_slice($down, 0, 4)) . (count($down) > 4 ? ' and ' . (count($down) - 4) . ' more' : ''), 'hosting'); }
+                if ($gone) { $add($s, 'warn', 'container', 'Not on the server any more: ' . implode(', ', array_slice($gone, 0, 4)), 'hosting'); }
             }
             $z = $C['zone']['d'] ?? null; $w = $C['workers']['d'] ?? null;
             $sites[$id] = ['host' => $s['host_account'], 'container' => $box, 'cf_plan' => is_array($z) ? ($z['plan'] ?? null) : null, 'on_cloudflare' => is_array($z),

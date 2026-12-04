@@ -1640,9 +1640,11 @@ test('Site tools: a site on an SSH server gets a Server card, and no cPanel tool
 test('Server card: each site picks its container, shows an old-wrapper notice, and log text stays text', async () => {
   const { SW, box } = load();
   const a = { id: 3, name: 'Mail', kind: 'ssh', host: '100.64.1.2', port: 22, username: 'sitewright', ssh_pinned: true, ssh_line: null, ssh_facts: { wrapper: 1, os: 'Debian', uptime_days: 3, load: [0.1], memory: null, disks: [], containers: [{ name: 'forum1', image: 'x', state: 'running', status: 'Up' }, { name: '<img src=x onerror=alert(1)>', image: 'y', state: 'exited', status: 'Exited' }], reboot: false }, ssh_facts_at: '2026-12-04 10:00:00', sites: [{ id: 1, name: 'Forum', ssh_container: 'forum1' }] };
+  a.ssh_facts.containers.push({ name: 'brandon-web-1', image: 'z', state: 'running', status: 'Up' }, { name: 'brandon-smtp-1', image: 'z', state: 'running', status: 'Up' });
   SW.renderHosting(box, [a], [{ id: 1, name: 'Forum' }]);
-  const sel = box.querySelector('#ssh-ctr-1'); assert.equal(sel.value, 'forum1'); assert.equal(sel.options.length, 3);
-  assert.ok(box.querySelector('[data-action="ssh-ctr-log"]') && box.querySelector('[data-action="ssh-ctr-save"]'));
+  const cbs = [...box.querySelectorAll('input[data-ctr-site="1"]')]; assert.equal(cbs.length, 4); assert.deepEqual(cbs.filter(c => c.checked).map(c => c.value), ['forum1']);
+  assert.ok(box.querySelector('#ssh-lg-3') && box.querySelector('[data-action="ssh-log"]') && box.querySelector('[data-action="ssh-ctr-save"]'));
+  const pre = box.querySelector('[data-action="ssh-ctr-prefix"]'); assert.ok(pre && pre.dataset.prefix === 'brandon');
   assert.ok(box.textContent.includes('Update this server for container logs'));
   assert.equal(box.querySelectorAll('img').length, 0);
   const upd = [...box.querySelectorAll('.copy-box textarea')].map(t => t.value).find(v => v.includes('mktemp'));

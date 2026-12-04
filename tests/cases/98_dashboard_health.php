@@ -26,9 +26,9 @@ test('an SSH server with a nearly full disk or stopped containers is listed agai
     $db->query("UPDATE sw_sites SET hosting_account_id = $aid WHERE id = $id"); $k = array_column(DashboardHealth::all($NOW)['items'], 'kind'); sort($k); eq($k, ['containers', 'disk']);
     $db->query("UPDATE sw_hosting_accounts SET ssh_facts_at = '2026-11-01 10:00:00'"); eq(DashboardHealth::all($NOW)['items'], []);
 });
-test('a site\'s chosen container that is not running is a problem for that site, and is not counted again for the server', function () use ($reset, $db, $NOW) {
-    $id = $reset(); $aid = (int)$db->insert('hosting_accounts', ['name' => 'Mail', 'kind' => 'ssh', 'host' => '100.64.1.2', 'port' => 22, 'username' => 'sitewright', 'secret_enc' => '', 'ssh_facts' => json_encode(['disks' => [], 'containers' => [['name' => 'forum2', 'state' => 'exited', 'status' => 'Exited (5) 6 weeks ago'], ['name' => 'web', 'state' => 'running', 'status' => 'Up']]]), 'ssh_facts_at' => '2026-12-04 11:00:00']);
-    $db->query("UPDATE sw_sites SET hosting_account_id = $aid, ssh_container = 'forum2' WHERE id = $id"); $r = DashboardHealth::all($NOW);
-    eq(array_column($r['items'], 'kind'), ['container']); eq($r['items'][0]['level'], 'bad'); eq($r['sites'][$id]['container']['name'], 'forum2');
-    $db->query("UPDATE sw_sites SET ssh_container = 'gone' WHERE id = $id"); $k = array_column(DashboardHealth::all($NOW)['items'], 'kind'); sort($k); eq($k, ['container', 'containers']);   // the missing one is named, and forum2 is now reported for the server
+test('a site\'s chosen containers (a stack) that are not running are one problem for that site, and are not counted again for the server', function () use ($reset, $db, $NOW) {
+    $id = $reset(); $aid = (int)$db->insert('hosting_accounts', ['name' => 'Mail', 'kind' => 'ssh', 'host' => '100.64.1.2', 'port' => 22, 'username' => 'sitewright', 'secret_enc' => '', 'ssh_facts' => json_encode(['disks' => [], 'containers' => [['name' => 'forum2', 'state' => 'exited', 'status' => 'Exited (5) 6 weeks ago'], ['name' => 'web', 'state' => 'running', 'status' => 'Up'], ['name' => 'tunnel', 'state' => 'running', 'status' => 'Up']]]), 'ssh_facts_at' => '2026-12-04 11:00:00']);
+    $db->query("UPDATE sw_sites SET hosting_account_id = $aid, ssh_container = 'forum2,tunnel' WHERE id = $id"); $r = DashboardHealth::all($NOW);
+    eq(array_column($r['items'], 'kind'), ['container']); eq($r['items'][0]['level'], 'bad'); ok(str_contains($r['items'][0]['text'], 'forum2')); eq(array_column($r['sites'][$id]['container'], 'name'), ['forum2', 'tunnel']);
+    $db->query("UPDATE sw_sites SET ssh_container = 'web,gone' WHERE id = $id"); $k = array_column(DashboardHealth::all($NOW)['items'], 'kind'); sort($k); eq($k, ['container', 'containers']);   // the missing one is named; forum2 is no longer tied to the site, so the server reports it
 });
