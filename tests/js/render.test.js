@@ -1482,7 +1482,7 @@ test('Hosting page: a Spaceship (MCP) account lists the tools the host offers, h
   const a = [{ id: 3, name: 'Space', kind: 'mcp', host: 'mcp.host.example', port: 443, username: 'x', endpoint: 'https://mcp.host.example/a', has_token: true, last_test_at: '2026-12-02 10:00:00', last_test_ok: 1, last_test_note: 'ok', tools: [{ name: 'file_read', description: '<b>Read</b>' }], sites: [{ id: 7, name: 'Shop' }] }];
   SW.renderHosting(box, a, [{ id: 7, name: 'Shop' }]);
   assert.equal(box.querySelectorAll('[data-action="hosting-where"]').length, 0); assert.match(box.textContent, /file_read/); assert.equal(box.querySelectorAll('b').length, 0, 'tool text stays inert');
-  assert.equal(box.querySelectorAll('[data-action="hosting-add"]').length, 2);
+  assert.equal(box.querySelectorAll('[data-action="hosting-add"]').length, 3);
 });
 
 test('Hosting form: the token field accepts a long signed token (about 800 characters) without cutting it', () => {
