@@ -9,7 +9,7 @@ foreach (['userChecked' => true, 'user' => ['id' => 5, 'username' => 'adm', 'rol
 
 test('every hosting route is administrators only', function () {
     $routes = require __DIR__ . '/../../config/routes.php'; $mine = array_values(array_filter($routes, fn ($r) => str_contains($r[1], '/hosting')));
-    eq(count($mine), 26); foreach ($mine as $r) { eq($r[3]['role'], 'admin'); }
+    eq(count($mine), 27); foreach ($mine as $r) { eq($r[3]['role'], 'admin'); }
 });
 test('add, list, test, tie, status and delete through the controller never show the token', function () use ($db, $TOK) {
     $add = call(HostingController::class, 'save', ['body' => ['name' => 'Main', 'host' => 'server.example', 'username' => 'bob', 'token' => $TOK]]); $id = $add['json']['data']['id']; ok($id > 0);

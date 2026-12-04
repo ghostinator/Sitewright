@@ -12,6 +12,8 @@ SshHost::$exec = function (array $argv, ?string $in, int $t) use (&$log, $KEY, $
     if ($c === 'ssh-keygen') { return ['code' => 0, 'out' => "256 SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP+ [100.64.1.2]:22 (ED25519)\n", 'err' => '']; }
     if ($c === 'ssh-keyscan') { return ['code' => 0, 'out' => "# 100.64.1.2:22 SSH-2.0-OpenSSH\n$HK\n", 'err' => '']; }
     if ($c === 'tailscale') { return ['code' => 0, 'out' => "100.100.0.9\n", 'err' => '']; }
+    if ($c === 'ssh' && end($argv) === 'discover web') { return ['code' => 0, 'out' => "== /etc/nginx/sites-enabled/a\n  server_name art.example.test www.art.example.test _;\n  listen 80;\n  root /var/www/art;\n== /etc/nginx/conf.d/b.conf\nserver_name app.example.test;\nproxy_pass http://127.0.0.1:3000;\n", 'err' => '']; }
+    if ($c === 'ssh' && end($argv) === 'discover ports') { return ['code' => 1, 'out' => '', 'err' => 'not allowed']; }
     if ($c === 'ssh' && str_starts_with((string)end($argv), 'logs ')) { return ['code' => 0, 'out' => "2026-12-04 error for bob@example.com\nline2\n", 'err' => '']; }
     if ($c === 'ssh') { $w = end($argv); return $w === 'facts' ? ['code' => 0, 'out' => "sitewright-ro 2\n== uptime\n864000.5 1\n== load\n0.10 0.20 0.30 1/200 99\n== os\nDebian GNU/Linux 12\n6.1.0\n== memory\n              total        used\nMem:           2000         500        100\n== disk\nFilesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 1000 900 100 90% /\n== reboot\nyes\n", 'err' => ''] : ['code' => 0, 'out' => "{\"Names\":\"web\",\"Image\":\"discourse\",\"State\":\"running\",\"Status\":\"Up 3 days\"}\n{\"Names\":\"db\",\"Image\":\"pg\",\"State\":\"exited\",\"Status\":\"Exited (1)\"}\n", 'err' => '']; }
     return ['code' => 1, 'out' => '', 'err' => 'unexpected'];
@@ -94,4 +96,25 @@ test('the real sitewright-ro answers its words and refuses hostile logs requests
         $o = []; $code = 0; exec('SSH_ORIGINAL_COMMAND=' . escapeshellarg($cmd) . ' sh ' . escapeshellarg($w) . ' 2>/dev/null', $o, $code); eq($code, 2, $cmd); eq($o, [], $cmd);
     }
     $o = []; exec('SSH_ORIGINAL_COMMAND=' . escapeshellarg('logs nothere') . ' sh ' . escapeshellarg($w) . ' 2>&1', $o, $code); eq($code, 0); eq($o, []);
+});
+test('the discovery scan: only ticked checks run, web names are matched to Sitewright sites, parsers keep only what they know, an old wrapper says so', function () use ($reset, $db, $ed) {
+    $reset(); $db->query('TRUNCATE sw_sites'); $id = SshHost::create('Web', '100.64.1.2', 22, 'sitewright', $ed)['id']; SshHost::pin($id, 'x ' . 'SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP+', $ed);
+    $db->insert('sites', ['name' => 'Art', 'base_url' => 'https://art.example.test', 'secret_enc' => '', 'sync_enabled' => 0]);
+    try { SshHost::discover($id, ['nope', '../x']); ok(false); } catch (JobFailedException $e) { eq($e->httpStatus, 400); }
+    $r = SshHost::discover($id, ['web', 'web']); eq(array_keys($r['checks']), ['web']); $w = $r['checks']['web'];
+    eq(count($w), 2); eq($w[0]['names'], ['art.example.test', 'www.art.example.test']); eq($w[0]['root'], '/var/www/art'); eq($w[0]['matches'][0]['site']['name'], 'Art'); eq($w[0]['matches'][1]['site']['name'], 'Art');
+    eq($w[1]['proxy'], 'http://127.0.0.1:3000'); eq($w[1]['matches'][0]['site'], null);
+    try { SshHost::discover($id, ['ports']); ok(false); } catch (JobFailedException $e) { eq($e->httpStatus, 409); ok(str_contains($e->getMessage(), 'too old')); }
+    eq(SshHost::parseDiscover('services', "nginx.service\nphp8.2-fpm.service\n"), ['nginx', 'php8.2-fpm']);
+    eq(SshHost::parseDiscover('sites', "wordpress /var/www/a\nbogus /etc\nunreadable /srv/x\n"), [['kind' => 'wordpress', 'dir' => '/var/www/a'], ['kind' => 'unreadable', 'dir' => '/srv/x']]);
+    eq(SshHost::parseDiscover('php', "/etc/php/8.2/fpm/pool.d/www.conf\nunit php8.2-fpm.service loaded active\n"), ['pools' => [['version' => '8.2', 'pool' => 'www']], 'units' => [['name' => 'php8.2-fpm', 'state' => 'active']]]);
+    eq(SshHost::parseDiscover('db', "service mariadb active\npackage mariadb-server 1:10.11\ngarbage\n"), [['name' => 'mariadb', 'state' => 'active', 'version' => ''], ['name' => 'mariadb-server', 'state' => 'installed', 'version' => '1:10.11']]);
+    eq(SshHost::parseDiscover('ports', "0.0.0.0:80\n127.0.0.1:3306\n"), ['0.0.0.0:80', '127.0.0.1:3306']);
+});
+test('the real sitewright-ro only runs the six fixed discover words', function () {
+    $w = __DIR__ . '/../../deploy/ssh-host/sitewright-ro';
+    foreach (['discover', 'discover ', 'discover all', 'discover web;id', 'discover $(id)', 'discover web web', 'discover ../web', 'discover Web'] as $cmd) {
+        $o = []; $code = 0; exec('SSH_ORIGINAL_COMMAND=' . escapeshellarg($cmd) . ' sh ' . escapeshellarg($w) . ' 2>/dev/null', $o, $code); eq($code, 2, $cmd); eq($o, [], $cmd);
+    }
+    foreach (SshHost::CHECKS as $c) { $o = []; exec('SSH_ORIGINAL_COMMAND=' . escapeshellarg('discover ' . $c) . ' sh ' . escapeshellarg($w) . ' 2>/dev/null', $o, $code); eq($code, 0, $c); }
 });

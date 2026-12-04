@@ -1645,8 +1645,19 @@ test('Server card: each site picks its container, shows an old-wrapper notice, a
   const cbs = [...box.querySelectorAll('input[data-ctr-site="1"]')]; assert.equal(cbs.length, 4); assert.deepEqual(cbs.filter(c => c.checked).map(c => c.value), ['forum1']);
   assert.ok(box.querySelector('#ssh-lg-3') && box.querySelector('[data-action="ssh-log"]') && box.querySelector('[data-action="ssh-ctr-save"]'));
   const pre = box.querySelector('[data-action="ssh-ctr-prefix"]'); assert.ok(pre && pre.dataset.prefix === 'brandon');
-  assert.ok(box.textContent.includes('Update this server for container logs'));
+  assert.ok(box.textContent.includes('Update this server (needed for the scan'));
   assert.equal(box.querySelectorAll('img').length, 0);
   const upd = [...box.querySelectorAll('.copy-box textarea')].map(t => t.value).find(v => v.includes('mktemp'));
   assert.ok(upd && !upd.includes('| sudo tee /usr/local/bin') && upd.includes('install -m 755') && upd.includes('#!/bin/sh'));
+});
+
+test('Server card: a scan panel with six checks, no container picker without containers, and results stay text', () => {
+  const { SW, box } = load();
+  const a = { id: 4, name: 'Web', kind: 'ssh', host: '100.64.1.3', port: 22, username: 'sitewright', ssh_pinned: true, ssh_line: null, ssh_facts: { wrapper: 3, os: 'Debian', uptime_days: 1, load: [0.1], memory: null, disks: [], containers: [] }, sites: [{ id: 7, name: 'Art', ssh_container: null }] };
+  SW.renderHosting(box, [a], []);
+  assert.equal(box.querySelectorAll('input[data-scan-server="4"]').length, 6); assert.ok(box.querySelector('[data-action="ssh-scan-run"]'));
+  assert.equal(box.querySelectorAll('input[data-ctr-site]').length, 0); assert.ok(!box.textContent.includes('Update this server (needed'));
+  const out = SW.el('div');
+  SW.renderScan(out, { checks: { web: [{ file: '/etc/nginx/sites-enabled/a', names: ['art.example.test'], listen: ['80'], root: '/var/www/art', proxy: '', matches: [{ name: 'art.example.test', site: null }] }], services: ['<img src=x onerror=1>', 'nginx'], ports: ['0.0.0.0:80'] } });
+  assert.ok(out.textContent.includes('art.example.test: not in Sitewright') && out.textContent.includes('nginx')); assert.equal(out.querySelectorAll('img').length, 0);
 });

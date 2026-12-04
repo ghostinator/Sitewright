@@ -12,6 +12,7 @@ namespace Sitewright\Core;
 final class SshHost
 {
     public const WORDS = ['facts', 'containers'];
+    public const CHECKS = ['services', 'web', 'sites', 'php', 'db', 'ports'];
     private const USER = '/^[a-z_][a-z0-9_-]{0,31}$/D';
     /** Replaces the process runner in tests: fn(array $argv, ?string $stdin, int $timeout): array{code:int,out:string,err:string} @var ?callable */
     public static $exec = null;
@@ -229,6 +230,58 @@ final class SshHost
         $mem = null; foreach ($sec['memory'] ?? [] as $l) { if (preg_match('/^Mem:\s+(\d+)\s+(\d+)/', $l, $m) === 1 && (int)$m[1] > 0) { $mem = ['total_mb' => (int)$m[1], 'used_percent' => (int)round((int)$m[2] / (int)$m[1] * 100)]; } }
         $disks = []; foreach (array_slice($sec['disk'] ?? [], 1) as $l) { if (preg_match('/^\S+\s+\d+\s+\d+\s+\d+\s+(\d+)%\s+(\S+)$/', $l, $m) === 1 && count($disks) < 12) { $disks[] = ['mount' => mb_substr($m[2], 0, 80), 'percent' => (int)$m[1]]; } }
         return ['wrapper' => (int)(preg_match('/^sitewright-ro (\d+)/', ltrim($t), $w) === 1 ? $w[1] : 1), 'uptime_days' => (int)floor($up / 86400), 'load' => $ld, 'os' => mb_substr(($sec['os'][0] ?? '') . (isset($sec['os'][1]) ? ' (kernel ' . $sec['os'][1] . ')' : ''), 0, 120), 'memory' => $mem, 'disks' => $disks, 'reboot' => ($sec['reboot'][0] ?? '') === 'yes'];
+    }
+
+    /** Runs the ticked discovery checks on the server (read live, stored nowhere) and matches web names against the sites Sitewright knows. @param list<string> $checks */
+    public static function discover(int $accountId, array $checks): array
+    {
+        self::account($accountId); $checks = array_values(array_unique(array_filter($checks, static fn ($c) => in_array($c, self::CHECKS, true))));
+        if (!$checks) { throw new JobFailedException('Tick at least one thing to look for.', 400); }
+        $out = [];
+        foreach ($checks as $c) {
+            try { $out[$c] = self::parseDiscover($c, self::remote($accountId, 'discover ' . $c)); }
+            catch (JobFailedException $e) {
+                if (str_contains($e->getMessage(), 'not allowed')) { throw new JobFailedException('This server\'s sitewright-ro is too old to scan (version 3 is needed). Update it (see the commands on the card).', 409); }
+                throw $e;
+            }
+        }
+        if (isset($out['web'])) { $out['web'] = self::matchSites($out['web']); }
+        return ['checks' => $out];
+    }
+
+    /** @return mixed structured result of one check (see sitewright-ro "discover") */
+    public static function parseDiscover(string $check, string $t): mixed
+    {
+        $lines = array_values(array_filter(array_map('rtrim', explode("\n", $t)), static fn ($l) => $l !== ''));
+        if ($check === 'services') { return array_slice(array_map(static fn ($l) => mb_substr((string)preg_replace('/\.service$/', '', $l), 0, 80), $lines), 0, 100); }
+        if ($check === 'ports') { return array_slice(array_map(static fn ($l) => mb_substr($l, 0, 60), $lines), 0, 100); }
+        if ($check === 'sites') { $o = []; foreach ($lines as $l) { if (preg_match('/^(wordpress|piwigo|php|static|other|unreadable) (\/\S{1,200})$/', $l, $m) === 1) { $o[] = ['kind' => $m[1], 'dir' => $m[2]]; } } return $o; }
+        if ($check === 'php') { $o = ['pools' => [], 'units' => []]; foreach ($lines as $l) { if (preg_match('#^/etc/php/([0-9.]+)/fpm/pool\.d/(\S+)\.conf$#', $l, $m) === 1) { $o['pools'][] = ['version' => $m[1], 'pool' => $m[2]]; } elseif (preg_match('/^unit (\S+) (\S+) (\S+)/', $l, $m) === 1) { $o['units'][] = ['name' => preg_replace('/\.service$/', '', $m[1]), 'state' => $m[3]]; } } return $o; }
+        if ($check === 'db') { $o = []; foreach ($lines as $l) { if (preg_match('/^service (\S+) (\S+)$/', $l, $m) === 1) { $o[] = ['name' => $m[1], 'state' => $m[2], 'version' => '']; } elseif (preg_match('/^package (\S+) (\S+)$/', $l, $m) === 1) { $o[] = ['name' => $m[1], 'state' => 'installed', 'version' => mb_substr($m[2], 0, 40)]; } } return $o; }
+        if ($check === 'web') {   // one block per config file: names, ports, folder, proxy target
+            $o = []; $cur = null;
+            foreach ($lines as $l) {
+                if (str_starts_with($l, '== ')) { if ($cur !== null) { $o[] = $cur; } $cur = ['file' => mb_substr(substr($l, 3), 0, 120), 'names' => [], 'listen' => [], 'root' => '', 'proxy' => '']; continue; }
+                if ($cur === null || preg_match('/^\s*(\w+)\s+(.+?)\s*;?\s*$/', $l, $m) !== 1) { continue; }
+                $k = strtolower($m[1]); $v = rtrim($m[2], "; \t");
+                if ($k === 'server_name' || $k === 'servername' || $k === 'serveralias') { foreach (preg_split('/\s+/', $v) ?: [] as $n) { $n = strtolower($n); if (preg_match('/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/', $n) === 1 && str_contains($n, '.') && !in_array($n, $cur['names'], true) && count($cur['names']) < 20) { $cur['names'][] = $n; } } }
+                elseif ($k === 'listen' && count($cur['listen']) < 6) { $cur['listen'][] = mb_substr($v, 0, 40); }
+                elseif (($k === 'root' || $k === 'documentroot') && $cur['root'] === '') { $cur['root'] = mb_substr($v, 0, 160); }
+                elseif (($k === 'proxy_pass' || $k === 'proxypass') && $cur['proxy'] === '') { $cur['proxy'] = mb_substr(preg_replace('/\s+/', ' ', $v) ?? '', 0, 120); }
+            }
+            if ($cur !== null) { $o[] = $cur; }
+            return array_slice($o, 0, 60);
+        }
+        return [];
+    }
+
+    /** Adds, to each web block, which Sitewright site each name belongs to (null: not in Sitewright). @param list<array<string,mixed>> $blocks @return list<array<string,mixed>> */
+    private static function matchSites(array $blocks): array
+    {
+        $db = Database::getInstance(); $by = [];
+        foreach ($db->fetchAll('SELECT id, name, base_url FROM `' . $db->t('sites') . '`') as $s) { $h = strtolower((string)parse_url((string)$s['base_url'], PHP_URL_HOST)); if ($h !== '') { $by[$h] = ['id' => (int)$s['id'], 'name' => (string)$s['name']]; } }
+        foreach ($blocks as &$b) { $b['matches'] = []; foreach ($b['names'] as $n) { $b['matches'][] = ['name' => $n, 'site' => $by[$n] ?? $by[preg_replace('/^www\./', '', $n)] ?? null]; } }
+        return $blocks;
     }
 
     /** @return list<array<string,string>> */

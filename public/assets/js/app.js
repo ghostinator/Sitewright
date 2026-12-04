@@ -625,13 +625,24 @@
         setContent(box, el('p', {}, st, ' ', q, ' ', el('label', {}, b, ' bots only'), ' ', smallButton('Filter', 'hfx-log', 'logs')), muted(d.total + ' requests match (newest first, copy taken ' + d.taken_at + ' UTC)'),
             (d.rows || []).length ? useTable(['Time (UTC)', 'Address', 'Request', 'Answer', 'Size', 'Bot', 'Agent'], d.rows.map(r => [r.time || '', r.ip, r.method + ' ' + r.path, r.status, fmtSize(r.bytes), r.bot || '', String(r.ua || '').slice(0, 60)])) : muted('Nothing matches.'));
     }
+    /** The result of "Look around this server": what each ticked check found (read live, never stored). */
+    function renderScan(box, d) {
+        const c = d.checks || {}, out = [muted('Read just now from the server, not stored.')], none = t => muted(t);
+        if (c.web) out.push(el('h5', { text: 'Web server sites' }), c.web.length ? useTable(['Config', 'Names', 'Serves', 'Sitewright'], c.web.map(b => [b.file.split('/').slice(-2).join('/'), b.names.join(', ') || '-', b.proxy ? 'proxy to ' + b.proxy : (b.root || '-'), (b.matches || []).map(m => m.name + ': ' + (m.site ? m.site.name : 'not in Sitewright')).join('; ') || '-'])) : none('No readable web server config found (nginx or apache).'));
+        if (c.services) out.push(el('h5', { text: 'Running services (' + c.services.length + ')' }), c.services.length ? el('p', { text: c.services.join(', ') }) : none('None listed.'));
+        if (c.sites) out.push(el('h5', { text: 'Site folders' }), c.sites.length ? useTable(['Folder', 'Looks like'], c.sites.map(x => [x.dir, x.kind])) : none('No folders under /var/www or /srv.'));
+        if (c.php) out.push(el('h5', { text: 'PHP' }), (c.php.pools.length || c.php.units.length) ? el('p', { text: c.php.units.map(u => u.name + ' (' + u.state + ')').join(', ') + (c.php.pools.length ? ' · pools: ' + c.php.pools.map(p => p.version + '/' + p.pool).join(', ') : '') }) : none('No php-fpm found.'));
+        if (c.db) out.push(el('h5', { text: 'Databases' }), c.db.length ? useTable(['Name', 'State', 'Version'], c.db.map(x => [x.name, x.state, x.version || '-'])) : none('None found.'));
+        if (c.ports) out.push(el('h5', { text: 'Listening ports' }), c.ports.length ? el('p', { text: c.ports.join('  ') }) : none('None listed.'));
+        setContent(box, ...out);
+    }
     /** Sites that run on a server of your own (SSH): what the server reports, with its sites. The cPanel tools do not apply to them. */
     function serverCards(accounts) {
         const base = 'https://raw.githubusercontent.com/ghostinator/Sitewright/main/deploy/ssh-host/';
         return accounts.filter(a => a.kind === 'ssh' && (a.sites || []).length).map(a => {
-            const names = ((a.ssh_facts || {}).containers || []).map(c => c.name), old = a.ssh_facts && (a.ssh_facts.wrapper || 1) < 2;
+            const names = ((a.ssh_facts || {}).containers || []).map(c => c.name), old = a.ssh_facts && (a.ssh_facts.wrapper || 1) < 3;
             const stacks = {}; names.forEach(n => { const k = n.split('-')[0]; if (k !== n) (stacks[k] = stacks[k] || []).push(n); });
-            const rows = a.sites.map(x => {
+            const rows = !names.length ? [] : a.sites.map(x => {
                 const on = (x.ssh_container || '').split(',').filter(Boolean), st = {}; ((a.ssh_facts || {}).containers || []).forEach(c => { st[c.name] = c.state; });
                 const boxes = names.map(n => { const cb = el('input', { attrs: { type: 'checkbox', value: n }, data: { ctrSite: x.id } }); cb.checked = on.includes(n); return el('label', { class: 'ctr-opt' }, cb, ' ', n, ' ', el('small', { class: 'text-muted', text: st[n] === 'running' ? '' : '(' + (st[n] || '?') + ')' })); });
                 const quick = Object.keys(stacks).filter(k => stacks[k].length > 1).map(k => [smallButton('Select all ' + k + '-… (' + stacks[k].length + ')', 'ssh-ctr-prefix', x.id, 'btn-secondary'), ' ']).flat();
@@ -640,10 +651,12 @@
             });
             const lsel = el('select', { attrs: { id: 'ssh-lg-' + a.id } }, ...names.map(n => el('option', { attrs: { value: n }, text: n })));
             const reader = el('div', { class: 'cfd-box' }, el('p', {}, el('strong', { text: 'Read a container\'s log: ' }), lsel, ' ', smallButton('Read log', 'ssh-log', a.id, 'btn-secondary')), el('div', { attrs: { id: 'ssh-log-' + a.id } }));
+            const things = [['services', 'Running services'], ['web', 'Web server sites'], ['sites', 'Site folders'], ['php', 'PHP'], ['db', 'Databases'], ['ports', 'Open ports']];
+            const scan = el('div', { class: 'cfd-box' }, el('p', {}, el('strong', { text: 'Look around this server (tick only what you want checked): ' })), el('div', { class: 'ctr-list' }, ...things.map(([k, t]) => { const cb = el('input', { attrs: { type: 'checkbox', value: k }, data: { scanServer: a.id } }); return el('label', { class: 'ctr-opt' }, cb, ' ', t); })), el('p', {}, smallButton('Scan', 'ssh-scan-run', a.id, 'btn-secondary')), el('div', { attrs: { id: 'ssh-sc-' + a.id } }));
             return el('div', { class: 'card' }, el('h4', { text: 'Server: ' + a.name }),
                 el('p', { class: 'text-muted', text: 'Sites here: ' + a.sites.map(x => x.name).join(', ') + '. Read only, over Tailscale, refreshed about every 30 minutes. The disk, error-log and mailbox tools of a hosting account do not apply to a server like this.' }),
-                sshCard(a), ...rows, reader, el('p', {}, smallButton('Read the server now', 'hosting-test', a.id, 'btn-primary')),
-                el('details', {}, el('summary', { text: old ? 'Update this server for container logs (needed)' : 'Commands to update this server\'s scripts' }),
+                sshCard(a), ...rows, reader, scan, el('p', {}, smallButton('Read the server now', 'hosting-test', a.id, 'btn-primary')),
+                el('details', {}, el('summary', { text: old ? 'Update this server (needed for the scan and container logs)' : 'Commands to update this server\'s scripts' }),
                     muted('Run on the server. They fetch the two scripts from the Sitewright repository on GitHub, then rebuild the log files (container logs can contain e-mail addresses, so only the sitewright user can read them).'),
                     copyBox('id -u sitewright >/dev/null 2>&1 || sudo adduser --disabled-password --gecos \'\' sitewright; d=$(mktemp -d) && for f in sitewright-ro sitewright-containers; do curl -fsSL -o "$d/$f" ' + base + '$f && head -n1 "$d/$f" | grep -q \'^#!/bin/sh\' && sudo install -m 755 -o root -g root "$d/$f" /usr/local/bin/$f || { echo "FAILED: $f was not changed"; break; }; done; rm -rf "$d"; ! command -v docker >/dev/null || sudo systemctl start sitewright-containers.service', 'Update commands')));
         });
@@ -2073,7 +2086,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderHosting, renderFoundSites, setSiteView, renderHostTraffic, renderHostCert, renderHostUsage, renderHostLog, renderHostAccessLog, renderHostForm, renderCloudflareConsole, workersInfo, sshCard, copyBox, renderAttention, renderSiteRuns, healthState, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, aiSettings, renderRedirectAll, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderScan, renderHosting, renderFoundSites, setSiteView, renderHostTraffic, renderHostCert, renderHostUsage, renderHostLog, renderHostAccessLog, renderHostForm, renderCloudflareConsole, workersInfo, sshCard, copyBox, renderAttention, renderSiteRuns, healthState, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, aiSettings, renderRedirectAll, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -3085,6 +3098,12 @@
         'ssh-log': async t => {
             const box = document.getElementById('ssh-log-' + t.dataset.id), name = document.getElementById('ssh-lg-' + t.dataset.id).value; t.disabled = true; const label = t.textContent; t.textContent = 'Reading…';
             try { const r = await apiRequest('POST', '/hosting/' + encodeURIComponent(t.dataset.id) + '/ssh-logs', { container: name }); setContent(box, muted('Newest lines of ' + r.container + ' (' + r.lines + ' lines, read just now, not stored). Anything in it is shown as it is.'), copyBox(r.text, 'Container log')); box.querySelector('textarea').rows = '16'; }
+            catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); } finally { t.disabled = false; t.textContent = label; }
+        },
+        'ssh-scan-run': async t => {
+            const box = document.getElementById('ssh-sc-' + t.dataset.id), checks = [...document.querySelectorAll('input[data-scan-server="' + t.dataset.id + '"]:checked')].map(c => c.value);
+            if (!checks.length) { showToast('Tick at least one thing to look for', 'error'); return; } t.disabled = true; const label = t.textContent; t.textContent = 'Scanning…';
+            try { renderScan(box, await apiRequest('POST', '/hosting/' + encodeURIComponent(t.dataset.id) + '/ssh-discover', { checks })); }
             catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); } finally { t.disabled = false; t.textContent = label; }
         },
         'ssh-pin-paste': async t => {

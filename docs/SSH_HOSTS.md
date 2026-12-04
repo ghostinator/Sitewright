@@ -1,6 +1,6 @@
 # Preparing a server for Sitewright's read-only SSH access
 
-Sitewright reads a few facts from your own servers over SSH, through Tailscale only. It gets no shell: its key can run two words, `facts` and `containers`, and nothing else.
+Sitewright reads a few facts from your own servers over SSH, through Tailscale only. It gets no shell: its key can run `facts`, `containers`, `logs <container>` and six fixed `discover` checks, and nothing else.
 
 Do this on each server (as root):
 
@@ -14,7 +14,8 @@ Do this on each server (as root):
 4. **The key line (later)**
    When you add the server under Hosting (kind: SSH), Sitewright creates its key and shows a ready-made command with a Copy button. Paste that command into the server's terminal; it appends this line to `/home/sitewright/.ssh/authorized_keys` (the line itself is not a command, so do not run it on its own):
    `restrict,from="<the Tailscale address of the Sitewright server>",command="/usr/local/bin/sitewright-ro" ssh-ed25519 AAAA… sitewright`
-5. **Keep sshd on Tailscale.** Sitewright refuses any address outside Tailscale's ranges.
+5. **Look around this server (optional).** *Scan* on a server's card runs only the checks you tick: `services` (running service names), `web` (only the `server_name`, `listen`, `root` and `proxy_pass` lines of nginx and apache config), `sites` (folders under `/var/www` and `/srv`, and whether marker files exist), `php`, `db` (service state and package versions, no logins) and `ports` (listening addresses). It runs as the `sitewright` user, so anything that user cannot read is simply missing. The wrapper never prints service unit files, start-up commands, `wp-config.php`, `.env` or tunnel credentials. Results are shown once and not stored; web names are matched to the sites Sitewright knows. Needs wrapper version 3 (the update command on the card).
+6. **Keep sshd on Tailscale.** Sitewright refuses any address outside Tailscale's ranges.
 
 The command Sitewright shows also prints the server's host key fingerprint (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`). Paste that line into the card: Sitewright compares it with the key the server really presents and pins it only if they are the same. A pinned key that later changes is never re-pinned automatically. If Test connection says permission denied, use *Make a new key* and run the new command (it removes the old line first).
 

@@ -55,6 +55,8 @@ final class HostingController
 
     public function sshLogs(array $params): never { $in = Request::json(); Response::success('Container log', self::guard(fn () => SshHost::logs(Validator::id($params['id'] ?? null), (string)($in['container'] ?? '')))); }
 
+    public function sshDiscover(array $params): never { $in = Request::json(); Response::success('Scan', self::guard(fn () => SshHost::discover(Validator::id($params['id'] ?? null), array_map('strval', (array)($in['checks'] ?? []))))); }
+
     public function sshRenew(array $params): never { Response::success('A new key was made. Run the new command on the server.', self::guard(fn () => SshHost::renew(Validator::id($params['id'] ?? null), $this->user()))); }
 
     public function sshScan(array $params): never { Response::success('Host key', self::guard(fn () => SshHost::scan(Validator::id($params['id'] ?? null)))); }
