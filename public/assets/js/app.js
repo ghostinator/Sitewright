@@ -451,12 +451,20 @@
     const pluginInfo = { data: null };   // the plugin download links from the server, once asked
     const hostCtx = { accounts: [], sites: [], tab: '', found: {} };
     const hostLabel = (text, input) => el('label', { class: 'cfd-wide' }, el('span', { text }), input);
+    /** Read-only text with a Copy button; copies exactly the plain text, no formatting. Use for anything the owner must run or paste elsewhere. */
+    function copyBox(text, label) {
+        const ta = el('textarea', { class: 'rb-pre', attrs: { rows: String(Math.min(6, Math.max(1, Math.ceil(text.length / 70)))), readonly: 'readonly', spellcheck: 'false', 'aria-label': label || 'Text to copy' } }); ta.value = text;
+        return el('div', { class: 'copy-box' }, ta, el('p', {}, smallButton('Copy', 'copy-text', '', 'btn-secondary')));
+    }
     /** An SSH server's part of its account card: the key line to add (until the host key is confirmed), the host key check, and what the wrapper last reported. */
     function sshCard(a) {
         const nodes = [el('p', { class: 'text-muted', text: 'SSH over Tailscale at ' + a.username + '@' + a.host + ':' + a.port + '. Read only: the key can run only the two words facts and containers.' })];
         if (!a.ssh_pinned) {
-            const ta = el('textarea', { class: 'rb-pre', attrs: { rows: '4', readonly: 'readonly', spellcheck: 'false', 'aria-label': 'Line for authorized_keys' } }); ta.value = a.ssh_line || '';
-            nodes.push(muted('Step 1: add this line to /home/' + a.username + '/.ssh/authorized_keys on the server (one line). Step 2: press Check host key and compare the fingerprint with ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on the server.'), ta, el('p', {}, smallButton('Check host key', 'ssh-scan', a.id, 'btn-primary')));
+            const home = '/home/' + a.username + '/.ssh', file = home + '/authorized_keys', line = a.ssh_line || '';
+            const cmd = 'sudo install -d -m 700 -o ' + a.username + ' -g ' + a.username + ' ' + home + " && echo '" + line + "' | sudo tee -a " + file + ' >/dev/null && sudo chown ' + a.username + ':' + a.username + ' ' + file + ' && sudo chmod 600 ' + file;
+            nodes.push(el('p', {}, el('strong', { text: 'Step 1. ' }), 'On the server, paste this one command into the terminal and press Enter. It adds the key. (The line inside it is not a command by itself.)'), copyBox(cmd, 'Command to add the key'),
+                el('p', {}, el('strong', { text: 'Step 2. ' }), 'Press Check host key, then compare the fingerprint it shows with the output of this command on the server:'), copyBox('ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub', 'Command to show the host key'),
+                el('p', {}, smallButton('Check host key', 'ssh-scan', a.id, 'btn-primary')));
         } else nodes.push(el('p', {}, el('span', { class: 'badge badge-ok', text: 'Host key pinned' })));
         const f = a.ssh_facts;
         if (f) {
@@ -2039,7 +2047,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderHosting, renderFoundSites, setSiteView, renderHostTraffic, renderHostCert, renderHostUsage, renderHostLog, renderHostAccessLog, renderHostForm, renderCloudflareConsole, workersInfo, sshCard, renderAttention, renderSiteRuns, healthState, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, aiSettings, renderRedirectAll, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderHosting, renderFoundSites, setSiteView, renderHostTraffic, renderHostCert, renderHostUsage, renderHostLog, renderHostAccessLog, renderHostForm, renderCloudflareConsole, workersInfo, sshCard, copyBox, renderAttention, renderSiteRuns, healthState, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, aiSettings, renderRedirectAll, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -2659,7 +2667,7 @@
                 const d = await apiRequest('POST', '/sites', { name: form.querySelector('#site-name').value.trim(), base_url: form.querySelector('#site-url').value.trim(), kind: form.querySelector('#site-kind').value });
                 form.reset(); form.classList.add('hidden');
                 const box = document.getElementById('site-secret');
-                if (d.secret) setContent(box, el('div', { class: 'alert alert-error', text: 'Copy this secret into the plugin now. It is not shown again.' }), el('pre', { class: 'break-all', text: d.secret }));
+                if (d.secret) setContent(box, el('div', { class: 'alert alert-error', text: 'Copy this secret into the plugin now. It is not shown again.' }), copyBox(d.secret, 'Plugin secret'));
                 else setContent(box, el('div', { class: 'alert alert-info', text: 'Site added. It will be analysed and monitored from here.' }));
                 box.classList.remove('hidden'); loadSites(); loadSiteOptions(); openProfile(d.id);
                 if (kind === 'piwigo' || kind === 'discourse') clickActions[kind + '-open']({ dataset: { id: String(d.id) } });
@@ -2693,7 +2701,7 @@
                 form.reset(); document.getElementById('mfa-secret').classList.add('hidden');
                 const box = document.getElementById('mfa-codes');
                 setContent(box, el('div', { class: 'alert alert-error', text: 'Save these recovery codes now. Each works once and they are not shown again.' }),
-                    el('pre', { text: d.recovery_codes.join('\n') }));
+                    copyBox(d.recovery_codes.join('\n'), 'Recovery codes'));
                 box.classList.remove('hidden');
                 document.getElementById('mfa-state').textContent = 'Two-step verification is ON for your account.';
                 document.getElementById('mfa-disable-form').classList.remove('hidden');
@@ -3034,8 +3042,9 @@
         'attention-go': t => { setSite(t.dataset.id, false); switchView(t.dataset.go, true); },
         'hosting-save-ssh': async t => {
             const v = i => document.getElementById(i).value.trim();
-            try { const r = await apiRequest('POST', '/hosting/ssh', { name: v('hst-name'), host: v('hst-host'), port: Number(v('hst-port')) || 22, username: v('hst-user') }); showToast('Server added: now add the key line shown on its card.'); setContent(document.getElementById('hst-form')); hostCtx.tab = 'tools'; loadHosting(); } catch (e) { showToast(e.message, 'error'); }
+            try { const r = await apiRequest('POST', '/hosting/ssh', { name: v('hst-name'), host: v('hst-host'), port: Number(v('hst-port')) || 22, username: v('hst-user') }); showToast('Server added: now add the key line shown on its card.'); setContent(document.getElementById('hst-form')); hostCtx.tab = 'settings'; loadHosting(); } catch (e) { showToast(e.message, 'error'); }
         },
+        'copy-text': async t => { const ta = t.closest('.copy-box').querySelector('textarea'); try { await navigator.clipboard.writeText(ta.value); showToast('Copied'); } catch (e) { ta.focus(); ta.select(); try { document.execCommand('copy'); showToast('Copied'); } catch (e2) { showToast('Press Ctrl/Cmd+C to copy the selected text', 'error'); } } },
         'ssh-scan': async t => {
             t.disabled = true; const label = t.textContent; t.textContent = 'Asking the server…';
             try {
@@ -3175,7 +3184,7 @@
             const box = document.getElementById('cert-secret');
             setContent(box, el('div', { class: 'alert alert-error', text: 'Copy this now. The token is not shown again.' }),
                 el('p', { class: 'text-muted', text: 'On the server: copy deploy/sw-cert-pull from the Sitewright install to /usr/local/sbin/ (mode 755); save the text below as /etc/sitewright-cert/<name>.conf (mode 600, owner root); run "sudo sw-cert-pull /etc/sitewright-cert/<name>.conf"; then run it from a timer (deploy/sw-cert-pull@.timer). Finally point the web server at DEST/fullchain.pem and DEST/privkey.pem. Existing certificates (for example certbot\'s) are not touched.' }),
-                el('pre', { class: 'break-all', text: d.config }));
+                copyBox(d.config, 'Configuration'));
             box.classList.remove('hidden'); loadCertificates();
         },
         'delete-404': async t => { if (confirm('Delete this log entry?')) { await apiRequest('DELETE', '/404-monitor/' + encodeURIComponent(t.dataset.id)); showToast('Entry deleted'); load404(); } },
@@ -3213,8 +3222,8 @@
             showToast(p.business_name || p.phone || p.street ? 'Filled ' + n + ' empty field(s) from ' + site.name : 'No business details are chosen for ' + site.name + ' yet: open its setup guide on the Sites page');
         },
         'site-sync': async t => { const d = await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/sync', {}); showToast('Sync started'); await new Promise(r => setTimeout(r, 2500)); loadSites(); return d; },
-        'site-enable-plugin': async t => { if (confirm('Start using the Sitewright plugin on this site? You will get a secret to put into the plugin (shown once).')) { const d = await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/enable-plugin', {}); const box = document.getElementById('site-secret'); setContent(box, el('div', { class: 'alert alert-error', text: 'Secret (shown once): install the plugin on the site (download it above), put this secret into it under Settings, Sitewright, then tick what to share.' }), el('pre', { class: 'break-all', text: d.secret })); box.classList.remove('hidden'); loadSites(); } },
-        'site-rotate': async t => { if (confirm('Create a new secret? Syncing stops until the plugin has it.')) { const d = await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/rotate-secret', {}); const box = document.getElementById('site-secret'); setContent(box, el('div', { class: 'alert alert-error', text: 'New secret (shown once): put it into the plugin.' }), el('pre', { class: 'break-all', text: d.secret })); box.classList.remove('hidden'); loadSites(); } },
+        'site-enable-plugin': async t => { if (confirm('Start using the Sitewright plugin on this site? You will get a secret to put into the plugin (shown once).')) { const d = await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/enable-plugin', {}); const box = document.getElementById('site-secret'); setContent(box, el('div', { class: 'alert alert-error', text: 'Secret (shown once): install the plugin on the site (download it above), put this secret into it under Settings, Sitewright, then tick what to share.' }), copyBox(d.secret, 'Plugin secret')); box.classList.remove('hidden'); loadSites(); } },
+        'site-rotate': async t => { if (confirm('Create a new secret? Syncing stops until the plugin has it.')) { const d = await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/rotate-secret', {}); const box = document.getElementById('site-secret'); setContent(box, el('div', { class: 'alert alert-error', text: 'New secret (shown once): put it into the plugin.' }), copyBox(d.secret, 'Plugin secret')); box.classList.remove('hidden'); loadSites(); } },
         'redirect-accept': async t => {
             await apiRequest('POST', '/redirections', { source_url: t.dataset.uri, target_url: t.dataset.target, redirect_type: '301', project_id: Number(t.dataset.project) || 0 });
             showToast('Redirect created: ' + t.dataset.uri + ' → ' + t.dataset.target); load404();

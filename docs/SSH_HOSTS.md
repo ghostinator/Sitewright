@@ -12,7 +12,7 @@ Do this on each server (as root):
    Copy `sitewright-containers` to `/usr/local/bin/` (root-owned, mode 0755), and `sitewright-containers.service` and `sitewright-containers.timer` to `/etc/systemd/system/`, then `systemctl daemon-reload && systemctl enable --now sitewright-containers.timer`.
    A root timer writes only each container's name, image, state and status (never labels, commands or mounts) to a file that the `sitewright` user can read, so the key never needs the docker group (which is root in all but name).
 4. **The key line (later)**
-   When you add the server under Hosting (kind: SSH), Sitewright creates its key and shows one line to paste into `/home/sitewright/.ssh/authorized_keys`:
+   When you add the server under Hosting (kind: SSH), Sitewright creates its key and shows a ready-made command with a Copy button. Paste that command into the server's terminal; it appends this line to `/home/sitewright/.ssh/authorized_keys` (the line itself is not a command, so do not run it on its own):
    `restrict,from="<the Tailscale address of the Sitewright server>",command="/usr/local/bin/sitewright-ro" ssh-ed25519 AAAA… sitewright`
 5. **Keep sshd on Tailscale.** Sitewright refuses any address outside Tailscale's ranges.
 
