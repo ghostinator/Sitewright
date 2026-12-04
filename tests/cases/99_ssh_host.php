@@ -107,7 +107,7 @@ test('the discovery scan: only ticked checks run, web names are matched to Sitew
     try { SshHost::discover($id, ['ports']); ok(false); } catch (JobFailedException $e) { eq($e->httpStatus, 409); ok(str_contains($e->getMessage(), 'too old')); }
     eq(SshHost::parseDiscover('services', "nginx.service\nphp8.2-fpm.service\n"), ['nginx', 'php8.2-fpm']);
     eq(SshHost::parseDiscover('sites', "wordpress /var/www/a\nbogus /etc\nunreadable /srv/x\n"), [['kind' => 'wordpress', 'dir' => '/var/www/a'], ['kind' => 'unreadable', 'dir' => '/srv/x']]);
-    eq(SshHost::parseDiscover('php', "/etc/php/8.2/fpm/pool.d/www.conf\nunit php8.2-fpm.service loaded active\n"), ['pools' => [['version' => '8.2', 'pool' => 'www']], 'units' => [['name' => 'php8.2-fpm', 'state' => 'active']]]);
+    eq(SshHost::parseDiscover('php', "/etc/php/8.2/fpm/pool.d/www.conf\nunit php8.2-fpm.service active running\n"), ['pools' => [['version' => '8.2', 'pool' => 'www']], 'units' => [['name' => 'php8.2-fpm', 'state' => 'active']]]);
     eq(SshHost::parseDiscover('db', "service mariadb active\npackage mariadb-server 1:10.11\ngarbage\n"), [['name' => 'mariadb', 'state' => 'active', 'version' => ''], ['name' => 'mariadb-server', 'state' => 'installed', 'version' => '1:10.11']]);
     eq(SshHost::parseDiscover('ports', "0.0.0.0:80\n127.0.0.1:3306\n"), ['0.0.0.0:80', '127.0.0.1:3306']);
 });

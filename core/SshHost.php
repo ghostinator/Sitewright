@@ -239,7 +239,7 @@ final class SshHost
             if ($l) { $out[] = $label . ' (since ' . substr($by[$k][1]['at'], 0, 10) . '): ' . $cap($l); }
         }
         $off = []; foreach ((array)($by['db'][0]['d'] ?? []) as $x) { if (!in_array($x['state'] ?? '', ['active', 'installed'], true)) { $off[] = ($x['name'] ?? '?') . ' is ' . ($x['state'] ?? '?'); } }
-        foreach ((array)($by['php'][0]['d']['units'] ?? []) as $x) { if (($x['state'] ?? '') !== 'active') { $off[] = ($x['name'] ?? '?') . ' is ' . ($x['state'] ?? '?'); } }
+        foreach ((array)($by['php'][0]['d']['units'] ?? []) as $x) { if (!in_array($x['state'] ?? '', ['active', 'running'], true)) { $off[] = ($x['name'] ?? '?') . ' is ' . ($x['state'] ?? '?'); } }
         if ($off) { $out[] = 'Not active: ' . $cap($off); }
         return $out;
     }
@@ -338,7 +338,7 @@ final class SshHost
         if ($check === 'services') { return array_slice(array_map(static fn ($l) => mb_substr((string)preg_replace('/\.service$/', '', $l), 0, 80), $lines), 0, 100); }
         if ($check === 'ports') { return array_slice(array_map(static fn ($l) => mb_substr($l, 0, 60), $lines), 0, 100); }
         if ($check === 'sites') { $o = []; foreach ($lines as $l) { if (preg_match('/^(wordpress|piwigo|php|static|other|unreadable) (\/\S{1,200})$/', $l, $m) === 1) { $o[] = ['kind' => $m[1], 'dir' => $m[2]]; } } return $o; }
-        if ($check === 'php') { $o = ['pools' => [], 'units' => []]; foreach ($lines as $l) { if (preg_match('#^/etc/php/([0-9.]+)/fpm/pool\.d/(\S+)\.conf$#', $l, $m) === 1) { $o['pools'][] = ['version' => $m[1], 'pool' => $m[2]]; } elseif (preg_match('/^unit (\S+) (\S+) (\S+)/', $l, $m) === 1) { $o['units'][] = ['name' => preg_replace('/\.service$/', '', $m[1]), 'state' => $m[3]]; } } return $o; }
+        if ($check === 'php') { $o = ['pools' => [], 'units' => []]; foreach ($lines as $l) { if (preg_match('#^/etc/php/([0-9.]+)/fpm/pool\.d/(\S+)\.conf$#', $l, $m) === 1) { $o['pools'][] = ['version' => $m[1], 'pool' => $m[2]]; } elseif (preg_match('/^unit (\S+) (\S+) (\S+)/', $l, $m) === 1) { $o['units'][] = ['name' => preg_replace('/\.service$/', '', $m[1]), 'state' => $m[2]]; } } return $o; }
         if ($check === 'db') { $o = []; foreach ($lines as $l) { if (preg_match('/^service (\S+) (\S+)$/', $l, $m) === 1) { $o[] = ['name' => $m[1], 'state' => $m[2], 'version' => '']; } elseif (preg_match('/^package (\S+) (\S+)$/', $l, $m) === 1) { $o[] = ['name' => $m[1], 'state' => 'installed', 'version' => mb_substr($m[2], 0, 40)]; } } return $o; }
         if ($check === 'web') {   // one block per config file: names, ports, folder, proxy target
             $o = []; $cur = null;
