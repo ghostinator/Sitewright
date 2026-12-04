@@ -627,13 +627,14 @@
     }
     /** The result of "Look around this server": what each ticked check found (read live, never stored). */
     function renderScan(box, d) {
-        const c = d.checks || {}, out = [muted('Read just now from the server, not stored.')], none = t => muted(t);
-        if (c.web) out.push(el('h5', { text: 'Web server sites' }), c.web.length ? useTable(['Config', 'Names', 'Serves', 'Sitewright'], c.web.map(b => [b.file.split('/').slice(-2).join('/'), b.names.join(', ') || '-', b.proxy ? 'proxy to ' + b.proxy : (b.root || '-'), (b.matches || []).map(m => m.name + ': ' + (m.site ? m.site.name : 'not in Sitewright')).join('; ') || '-'])) : none('No readable web server config found (nginx or apache).'));
-        if (c.services) out.push(el('h5', { text: 'Running services (' + c.services.length + ')' }), c.services.length ? el('p', { text: c.services.join(', ') }) : none('None listed.'));
-        if (c.sites) out.push(el('h5', { text: 'Site folders' }), c.sites.length ? useTable(['Folder', 'Looks like'], c.sites.map(x => [x.dir, x.kind])) : none('No folders under /var/www or /srv.'));
-        if (c.php) out.push(el('h5', { text: 'PHP' }), (c.php.pools.length || c.php.units.length) ? el('p', { text: c.php.units.map(u => u.name + ' (' + u.state + ')').join(', ') + (c.php.pools.length ? ' · pools: ' + c.php.pools.map(p => p.version + '/' + p.pool).join(', ') : '') }) : none('No php-fpm found.'));
-        if (c.db) out.push(el('h5', { text: 'Databases' }), c.db.length ? useTable(['Name', 'State', 'Version'], c.db.map(x => [x.name, x.state, x.version || '-'])) : none('None found.'));
-        if (c.ports) out.push(el('h5', { text: 'Listening ports' }), c.ports.length ? el('p', { text: c.ports.join('  ') }) : none('None listed.'));
+        const c = d.checks || {}, ch = d.changes || {}, out = [muted('Read just now from the server and saved (the newest 20 scans of each check are kept) so the next scan can show what changed.')], none = t => muted(t);
+        const chg = k => { const x = ch[k]; if (!x) return null; if (x.first) return muted('First saved scan: nothing to compare with yet.'); const since = ' since ' + x.since + ' UTC'; if (!x.added.length && !x.removed.length) return muted('No change' + since + '.'); return el('p', {}, el('strong', { text: 'Changed' + since + ': ' }), x.added.length ? '+ ' + x.added.join(', ') + '  ' : '', x.removed.length ? '− ' + x.removed.join(', ') : ''); };
+        if (c.web) out.push(el('h5', { text: 'Web server sites' }), c.web.length ? useTable(['Config', 'Names', 'Serves', 'Sitewright'], c.web.map(b => [b.file.split('/').slice(-2).join('/'), b.names.join(', ') || '-', b.proxy ? 'proxy to ' + b.proxy : (b.root || '-'), (b.matches || []).map(m => m.name + ': ' + (m.site ? m.site.name : 'not in Sitewright')).join('; ') || '-'])) : none('No readable web server config found (nginx or apache).'), chg('web'));
+        if (c.services) out.push(el('h5', { text: 'Running services (' + c.services.length + ')' }), c.services.length ? el('p', { text: c.services.join(', ') }) : none('None listed.'), chg('services'));
+        if (c.sites) out.push(el('h5', { text: 'Site folders' }), c.sites.length ? useTable(['Folder', 'Looks like'], c.sites.map(x => [x.dir, x.kind])) : none('No folders under /var/www or /srv.'), chg('sites'));
+        if (c.php) out.push(el('h5', { text: 'PHP' }), (c.php.pools.length || c.php.units.length) ? el('p', { text: c.php.units.map(u => u.name + ' (' + u.state + ')').join(', ') + (c.php.pools.length ? ' · pools: ' + c.php.pools.map(p => p.version + '/' + p.pool).join(', ') : '') }) : none('No php-fpm found.'), chg('php'));
+        if (c.db) out.push(el('h5', { text: 'Databases' }), c.db.length ? useTable(['Name', 'State', 'Version'], c.db.map(x => [x.name, x.state, x.version || '-'])) : none('None found.'), chg('db'));
+        if (c.ports) out.push(el('h5', { text: 'Listening ports' }), c.ports.length ? el('p', { text: c.ports.join('  ') }) : none('None listed.'), chg('ports'));
         setContent(box, ...out);
     }
     /** Sites that run on a server of your own (SSH): what the server reports, with its sites. The cPanel tools do not apply to them. */

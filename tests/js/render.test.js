@@ -1658,6 +1658,7 @@ test('Server card: a scan panel with six checks, no container picker without con
   assert.equal(box.querySelectorAll('input[data-scan-server="4"]').length, 6); assert.ok(box.querySelector('[data-action="ssh-scan-run"]'));
   assert.equal(box.querySelectorAll('input[data-ctr-site]').length, 0); assert.ok(!box.textContent.includes('Update this server (needed'));
   const out = SW.el('div');
-  SW.renderScan(out, { checks: { web: [{ file: '/etc/nginx/sites-enabled/a', names: ['art.example.test'], listen: ['80'], root: '/var/www/art', proxy: '', matches: [{ name: 'art.example.test', site: null }] }], services: ['<img src=x onerror=1>', 'nginx'], ports: ['0.0.0.0:80'] } });
+  SW.renderScan(out, { checks: { web: [{ file: '/etc/nginx/sites-enabled/a', names: ['art.example.test'], listen: ['80'], root: '/var/www/art', proxy: '', matches: [{ name: 'art.example.test', site: null }] }], services: ['<img src=x onerror=1>', 'nginx'], ports: ['0.0.0.0:80'] }, changes: { web: { first: true }, services: { since: '2026-12-01 10:00:00', added: ['redis'], removed: ['sshd'] }, ports: { since: '2026-12-01 10:00:00', added: [], removed: [] } } });
+  assert.ok(out.textContent.includes('First saved scan') && out.textContent.includes('+ redis') && out.textContent.includes('sshd') && out.textContent.includes('No change since'));
   assert.ok(out.textContent.includes('art.example.test: not in Sitewright') && out.textContent.includes('nginx')); assert.equal(out.querySelectorAll('img').length, 0);
 });

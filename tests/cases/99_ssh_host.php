@@ -18,7 +18,7 @@ SshHost::$exec = function (array $argv, ?string $in, int $t) use (&$log, $KEY, $
     if ($c === 'ssh') { $w = end($argv); return $w === 'facts' ? ['code' => 0, 'out' => "sitewright-ro 2\n== uptime\n864000.5 1\n== load\n0.10 0.20 0.30 1/200 99\n== os\nDebian GNU/Linux 12\n6.1.0\n== memory\n              total        used\nMem:           2000         500        100\n== disk\nFilesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 1000 900 100 90% /\n== reboot\nyes\n", 'err' => ''] : ['code' => 0, 'out' => "{\"Names\":\"web\",\"Image\":\"discourse\",\"State\":\"running\",\"Status\":\"Up 3 days\"}\n{\"Names\":\"db\",\"Image\":\"pg\",\"State\":\"exited\",\"Status\":\"Exited (1)\"}\n", 'err' => '']; }
     return ['code' => 1, 'out' => '', 'err' => 'unexpected'];
 };
-$reset = function () use ($db) { $db->query('TRUNCATE sw_hosting_accounts'); $db->query('TRUNCATE sw_audit_log'); };
+$reset = function () use ($db) { $db->query('TRUNCATE sw_hosting_accounts'); $db->query('TRUNCATE sw_audit_log'); $db->query('TRUNCATE sw_ssh_scans'); };
 test('only Tailscale addresses are accepted', function () {
     foreach (['100.64.0.1', '100.127.255.254', 'fd7a:115c:a1e0::1'] as $ok) { ok(SshHost::tailnet($ok), $ok); }
     foreach (['100.63.255.255', '100.128.0.1', '203.0.113.9', '192.168.1.5', 'fd7b::1', 'host.example', '', '100.64.0.1; id'] as $bad) { ok(!SshHost::tailnet($bad), $bad); }
@@ -117,4 +117,15 @@ test('the real sitewright-ro only runs the six fixed discover words', function (
         $o = []; $code = 0; exec('SSH_ORIGINAL_COMMAND=' . escapeshellarg($cmd) . ' sh ' . escapeshellarg($w) . ' 2>/dev/null', $o, $code); eq($code, 2, $cmd); eq($o, [], $cmd);
     }
     foreach (SshHost::CHECKS as $c) { $o = []; exec('SSH_ORIGINAL_COMMAND=' . escapeshellarg('discover ' . $c) . ' sh ' . escapeshellarg($w) . ' 2>/dev/null', $o, $code); eq($code, 0, $c); }
+});
+test('saved scans: the next scan shows what changed per check, a failed scan stores nothing, only the newest 20 are kept, deleting the server removes them', function () use ($reset, $db, $ed) {
+    $reset(); $id = SshHost::create('Web', '100.64.1.2', 22, 'sitewright', $ed)['id']; SshHost::pin($id, 'x ' . 'SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP+', $ed);
+    $r = SshHost::discover($id, ['web']); eq($r['changes']['web'], ['first' => true]);
+    try { SshHost::discover($id, ['web', 'ports']); ok(false); } catch (JobFailedException $e) { ok(true); }
+    eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_ssh_scans')['n'], 1);
+    $r = SshHost::discover($id, ['web']); eq($r['changes']['web']['added'], []); eq($r['changes']['web']['removed'], []); ok(isset($r['changes']['web']['since']));
+    eq(SshHost::diffScan('services', ['nginx', 'sshd'], ['nginx', 'redis']), ['added' => ['redis'], 'removed' => ['sshd']]);
+    eq(SshHost::diffScan('web', [['names' => ['a.example.test'], 'root' => '/var/www/a', 'proxy' => '']], [['names' => ['a.example.test'], 'root' => '', 'proxy' => 'http://127.0.0.1:1']]), ['added' => ['a.example.test → proxy http://127.0.0.1:1'], 'removed' => ['a.example.test → /var/www/a']]);
+    for ($i = 0; $i < 25; $i++) { SshHost::discover($id, ['web']); } eq((int)$db->fetchOne("SELECT COUNT(*) n FROM sw_ssh_scans WHERE scan_kind = 'web'")['n'], SshHost::KEEP_SCANS);
+    HostingAccounts::delete($id, $ed); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_ssh_scans')['n'], 0);
 });

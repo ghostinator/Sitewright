@@ -77,7 +77,7 @@ final class HostingAccounts
     {
         $db = Database::getInstance(); $a = $db->fetchOne('SELECT name FROM `' . $db->t('hosting_accounts') . '` WHERE id = :i', ['i' => $id]) ?? Response::notFound('Hosting account not found');
         if ($db->fetchOne('SELECT id FROM `' . $db->t('sites') . '` WHERE hosting_account_id = :i LIMIT 1', ['i' => $id])) { self::fail('Sites are still tied to this account. Untie them first.', 409); }
-        $db->delete('hosting_accounts', ['id' => $id]); self::audit($user, 'hosting_delete', (string)$a['name']);
+        $db->delete('ssh_scans', ['hosting_account_id' => $id]); $db->delete('hosting_accounts', ['id' => $id]); self::audit($user, 'hosting_delete', (string)$a['name']);
     }
 
     /** Ties a site to an account, or unties it (null). */

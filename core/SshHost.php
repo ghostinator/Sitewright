@@ -245,8 +245,46 @@ final class SshHost
                 throw $e;
             }
         }
+        $changes = self::saveScan($accountId, $out);   // only reached when every ticked check was read: a failed read never becomes a "removed everything" diff
         if (isset($out['web'])) { $out['web'] = self::matchSites($out['web']); }
-        return ['checks' => $out];
+        return ['checks' => $out, 'changes' => $changes];
+    }
+
+    public const KEEP_SCANS = 20;
+
+    /** Stores each check's parsed result and returns, per check, what changed since its previous saved scan. @param array<string,mixed> $out @return array<string,array<string,mixed>> */
+    private static function saveScan(int $accountId, array $out): array
+    {
+        $db = Database::getInstance(); $t = $db->t('ssh_scans'); $now = gmdate('Y-m-d H:i:s'); $ch = [];
+        foreach ($out as $kind => $data) {
+            $prev = $db->fetchOne("SELECT data_json, read_at FROM `$t` WHERE hosting_account_id = :a AND scan_kind = :k ORDER BY id DESC LIMIT 1", ['a' => $accountId, 'k' => $kind]);
+            $ch[$kind] = $prev === null ? ['first' => true] : ['since' => (string)$prev['read_at']] + self::diffScan((string)$kind, (array)json_decode((string)$prev['data_json'], true), (array)$data);
+            $db->insert('ssh_scans', ['hosting_account_id' => $accountId, 'scan_kind' => $kind, 'data_json' => json_encode($data, JSON_UNESCAPED_SLASHES), 'read_at' => $now]);
+            $old = array_column($db->fetchAll("SELECT id FROM `$t` WHERE hosting_account_id = :a AND scan_kind = :k ORDER BY id DESC LIMIT 200", ['a' => $accountId, 'k' => $kind]), 'id');
+            foreach (array_slice($old, self::KEEP_SCANS) as $id) { $db->delete('ssh_scans', ['id' => (int)$id]); }
+        }
+        return $ch;
+    }
+
+    /** What a check's result is made of, one string per thing, so two scans can be compared. @return list<string> */
+    public static function scanKeys(string $check, array $d): array
+    {
+        $k = [];
+        switch ($check) {
+            case 'services': case 'ports': $k = array_map('strval', $d); break;
+            case 'web': foreach ($d as $b) { foreach ((array)($b['names'] ?? []) as $n) { $k[] = $n . ' → ' . (($b['proxy'] ?? '') !== '' ? 'proxy ' . $b['proxy'] : ($b['root'] ?? '')); } } break;
+            case 'sites': foreach ($d as $x) { $k[] = ($x['dir'] ?? '') . ' (' . ($x['kind'] ?? '') . ')'; } break;
+            case 'php': foreach ((array)($d['pools'] ?? []) as $p) { $k[] = 'pool ' . ($p['version'] ?? '') . '/' . ($p['pool'] ?? ''); } foreach ((array)($d['units'] ?? []) as $u) { $k[] = ($u['name'] ?? '') . ' ' . ($u['state'] ?? ''); } break;
+            case 'db': foreach ($d as $x) { $k[] = trim(($x['name'] ?? '') . ' ' . ($x['state'] ?? '') . ' ' . ($x['version'] ?? '')); } break;
+        }
+        return array_values(array_unique($k));
+    }
+
+    /** @return array{added:list<string>,removed:list<string>} */
+    public static function diffScan(string $check, array $before, array $after): array
+    {
+        $a = self::scanKeys($check, $before); $b = self::scanKeys($check, $after);
+        return ['added' => array_slice(array_values(array_diff($b, $a)), 0, 100), 'removed' => array_slice(array_values(array_diff($a, $b)), 0, 100)];
     }
 
     /** @return mixed structured result of one check (see sitewright-ro "discover") */
