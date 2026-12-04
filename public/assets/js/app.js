@@ -464,7 +464,7 @@
             const cmd = 'sudo install -d -m 700 -o ' + a.username + ' -g ' + a.username + ' ' + home + " && echo '" + line + "' | sudo tee -a " + file + ' >/dev/null && sudo chown ' + a.username + ':' + a.username + ' ' + file + ' && sudo chmod 600 ' + file;
             nodes.push(el('p', {}, el('strong', { text: 'Step 1. ' }), 'On the server, paste this one command into the terminal and press Enter. It adds the key. (The line inside it is not a command by itself.)'), copyBox(cmd, 'Command to add the key'),
                 el('p', {}, el('strong', { text: 'Step 2. ' }), 'Press Check host key, then compare the fingerprint it shows with the output of this command on the server:'), copyBox('ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub', 'Command to show the host key'),
-                el('p', {}, smallButton('Check host key', 'ssh-scan', a.id, 'btn-primary')));
+                el('p', {}, smallButton('Check host key', 'ssh-scan', a.id, 'btn-primary')), el('div', { attrs: { id: 'ssh-fp-' + a.id } }));
         } else nodes.push(el('p', {}, el('span', { class: 'badge badge-ok', text: 'Host key pinned' })));
         const f = a.ssh_facts;
         if (f) {
@@ -3049,8 +3049,14 @@
             t.disabled = true; const label = t.textContent; t.textContent = 'Asking the server…';
             try {
                 const r = await apiRequest('POST', '/hosting/' + encodeURIComponent(t.dataset.id) + '/ssh-scan', {});
-                if (confirm('The server says its host key is:\n\n' + r.fingerprint + '\n\nOn the server, ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub must show exactly the same. Does it? Pin this key?')) { await apiRequest('POST', '/hosting/' + encodeURIComponent(t.dataset.id) + '/ssh-pin', { fingerprint: r.fingerprint }); showToast('Host key pinned. Press Test connection to read the server.'); loadHosting(); }
+                setContent(document.getElementById('ssh-fp-' + t.dataset.id), el('p', {}, el('strong', { text: 'The server says its host key is:' })), el('div', { class: 'ssh-fp', text: r.fingerprint }),
+                    muted('It must be exactly the same as the line the server printed for the ssh-keygen command above (the part starting SHA256:). If it is, pin it.'), el('p', {}, smallButton('They match: pin this key', 'ssh-pin', t.dataset.id, 'btn-primary')));
+                document.getElementById('ssh-fp-' + t.dataset.id).dataset.fp = r.fingerprint;
             } catch (e) { showToast(e.message, 'error'); } finally { t.disabled = false; t.textContent = label; }
+        },
+        'ssh-pin': async t => {
+            const fp = document.getElementById('ssh-fp-' + t.dataset.id).dataset.fp; t.disabled = true;
+            try { await apiRequest('POST', '/hosting/' + encodeURIComponent(t.dataset.id) + '/ssh-pin', { fingerprint: fp }); showToast('Host key pinned. Press Test connection to read the server.'); loadHosting(); } catch (e) { showToast(e.message, 'error'); t.disabled = false; }
         },
         'hosting-find': async t => {
             t.disabled = true; const label = t.textContent; t.textContent = 'Asking the host…';

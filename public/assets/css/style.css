@@ -834,3 +834,5 @@ details.how-to ol { margin: 6px 0 0; padding-left: 20px; } details.how-to li { m
 .attn-list { list-style: none; margin: 0 0 16px; padding: 0; border-top: 1px solid var(--border); }
 .attn-list li { padding: 10px 0; border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .attn-list .btn { margin-left: auto; }
+
+.ssh-fp { font-family: ui-monospace, monospace; font-size: 1rem; padding: 10px; margin: 6px 0; background: var(--light); white-space: nowrap; overflow-x: auto; user-select: all; }
