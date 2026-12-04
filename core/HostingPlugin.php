@@ -42,23 +42,28 @@ final class HostingPlugin
         return $t;
     }
 
-    /** @return array{dirs:list<string>,files:list<string>} what is in a folder; folder missing = both empty and 'missing' */
+    /** @return array{dirs:list<string>,files:list<string>} what is in a folder (the host's own error if it cannot be listed) */
     private static function ls(CpanelClient $c, string $dir): array
     {
-        try { $rows = (array)($c->call('Fileman', 'list_files', ['dir' => $dir, 'include_mime' => 0])['data'] ?? []); }
-        catch (CpanelException $e) { if (stripos($e->getMessage(), 'does not exist') !== false || stripos($e->getMessage(), 'not exist') !== false) { return ['dirs' => [], 'files' => [], 'missing' => true]; } throw new JobFailedException($e->getMessage(), 502); }
+        try { $rows = (array)($c->call('Fileman', 'list_files', ['dir' => $dir, 'include_mime' => 0])['data'] ?? []); } catch (CpanelException $e) { throw new JobFailedException($e->getMessage(), 502); }
         $d = []; $f = [];
         foreach ($rows as $r) { if (!isset($r['file'])) { continue; } if (($r['type'] ?? '') === 'dir') { $d[] = (string)$r['file']; } else { $f[] = (string)$r['file']; } }
         return ['dirs' => $d, 'files' => $f];
+    }
+
+    /** Like ls(), but a folder that is not there lists as empty: the parent is listed first, so no guess about the host's error wording is needed. */
+    private static function lsIf(CpanelClient $c, string $dir): array
+    {
+        return in_array(basename($dir), self::ls($c, dirname($dir))['dirs'], true) ? self::ls($c, $dir) : ['dirs' => [], 'files' => []];
     }
 
     /**
      * What the host says about this site and the plugin. can_install / can_remove say what the buttons may do; reason says why not.
      * @return array<string,mixed>
      */
-    public static function check(int $siteId): array
+    public static function check(int $siteId, ?array $t = null): array
     {
-        $t = HostingFiles::target($siteId); $c = $t['client']; $root = self::ls($c, $t['docroot']);
+        $t ??= HostingFiles::target($siteId); $c = $t['client']; $root = self::ls($c, $t['docroot']);
         $cls = HostingDiscover::classify($root['files'], $root['dirs']); $kind = (string)$cls['kind'];
         $out = ['kind' => $kind, 'installed' => false, 'can_install' => false, 'can_remove' => false, 'folder' => null, 'files' => 0, 'reason' => ''];
         if (!isset(self::KINDS[$kind])) { $out['reason'] = 'This site is not WordPress or Piwigo (the host shows: ' . $kind . ').'; return $out; }
@@ -79,10 +84,10 @@ final class HostingPlugin
     /** Name of any Sitewright plugin already on the site, or null. */
     private static function existing(CpanelClient $c, string $docroot, string $kind): ?string
     {
-        [$sub] = self::KINDS[$kind]; $p = self::ls($c, $docroot . $sub);
+        [$sub] = self::KINDS[$kind]; $p = self::lsIf($c, $docroot . $sub);
         foreach ($p['dirs'] as $d) { if (stripos($d, 'sitewright') !== false) { return $sub . '/' . $d; } }
         foreach ($p['files'] as $f) { if (stripos($f, 'sitewright') !== false) { return $sub . '/' . $f; } }
-        if ($kind === 'WordPress') { foreach (self::ls($c, $docroot . '/wp-content/mu-plugins')['files'] as $f) { if (stripos($f, 'sitewright') !== false) { return '/wp-content/mu-plugins/' . $f; } } }
+        if ($kind === 'WordPress') { foreach (self::lsIf($c, $docroot . '/wp-content/mu-plugins')['files'] as $f) { if (stripos($f, 'sitewright') !== false) { return '/wp-content/mu-plugins/' . $f; } } }
         return null;
     }
 
@@ -102,10 +107,11 @@ final class HostingPlugin
     /** @return array<string,mixed> */
     public static function install(int $siteId, array $user): array
     {
-        $chk = self::check($siteId);
+        ignore_user_abort(true); @set_time_limit(300);   // a Piwigo install is about 40 calls to the host: if the browser or the web server gives up, it still finishes or rolls back
+        $t = HostingFiles::target($siteId); $chk = self::check($siteId, $t);
         if (!$chk['can_install']) { throw new JobFailedException((string)($chk['reason'] ?: 'The plugin cannot be installed here.'), 409); }
-        $t = HostingFiles::target($siteId); $c = $t['client']; $kind = (string)$chk['kind']; [$sub, $name] = self::KINDS[$kind]; $parent = $t['docroot'] . $sub; $files = self::files($kind);
-        if (!in_array($name, self::ls($c, $parent)['dirs'], true)) { self::mkdir($c, $parent, $name); }
+        $c = $t['client']; $kind = (string)$chk['kind']; [$sub, $name] = self::KINDS[$kind]; $parent = $t['docroot'] . $sub; $files = self::files($kind);
+        if (!in_array($name, self::lsIf($c, $parent)['dirs'], true)) { self::mkdir($c, $parent, $name); }
         $made = [];
         try {
             foreach ($files as $rel => $text) {
@@ -131,9 +137,10 @@ final class HostingPlugin
     /** Takes the plugin folder away again, but only when every file is still exactly what Sitewright wrote and nothing else is in it. @return array<string,mixed> */
     public static function remove(int $siteId, array $user): array
     {
-        $chk = self::check($siteId);
+        ignore_user_abort(true); @set_time_limit(300);
+        $t = HostingFiles::target($siteId); $chk = self::check($siteId, $t);
         if (!$chk['can_remove']) { throw new JobFailedException('Sitewright did not put a plugin on this site (or this host cannot take it back).', 409); }
-        $t = HostingFiles::target($siteId); $c = $t['client']; $kind = (string)$chk['kind']; [$sub, $name] = self::KINDS[$kind]; $parent = $t['docroot'] . $sub; $folder = $parent . '/' . $name;
+        $c = $t['client']; $kind = (string)$chk['kind']; [$sub, $name] = self::KINDS[$kind]; $parent = $t['docroot'] . $sub; $folder = $parent . '/' . $name;
         $db = Database::getInstance();
         $rows = $db->fetchAll('SELECT path, after_text FROM `' . $db->t('hosting_changes') . '` WHERE site_id = :s AND undone_at IS NULL AND before_existed = 0 AND path LIKE BINARY :p', ['s' => $siteId, 'p' => self::like($folder . '/')]);
         $ours = [];
@@ -147,6 +154,6 @@ final class HostingPlugin
         }
         self::trashDir($c, $parent, $name); self::markUndone($siteId, $folder . '/');
         Audit::log('hosting_plugin_remove', isset($user['id']) ? (int)$user['id'] : null, (string)($user['username'] ?? ''), 'site #' . $siteId . ', ' . $kind . ' plugin folder');
-        return ['message' => 'The plugin folder is in the host\'s trash. If the plugin was active, deactivate it first next time; WordPress and Piwigo stop using it on their own once the folder is gone.'];
+        return ['message' => 'The plugin folder is in the host\'s trash. WordPress and Piwigo stop using it once the folder is gone.'];
     }
 }

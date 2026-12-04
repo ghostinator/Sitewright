@@ -2971,7 +2971,7 @@
             t.disabled = true; const label = t.textContent; t.textContent = 'Asking the host…';
             try {
                 const base = '/sites/' + encodeURIComponent(t.dataset.id) + '/hosting/plugin', c = await apiRequest('GET', base);
-                if (c.can_remove) { if (confirm('Sitewright put the plugin files in ' + c.folder + '. Move that folder to the host\'s trash?\n\nIt is refused if any file changed since, or if the folder holds a file Sitewright did not put there.')) { const r = await apiRequest('DELETE', base); showToast(r.message || 'Removed'); } }
+                if (c.can_remove) { if (confirm('Sitewright put the plugin files in ' + c.folder + '. Move that folder to the host\'s trash?\n\nDeactivate the plugin in the site\'s own admin first if it is active.\nIt is refused if any file changed since, or if the folder holds a file Sitewright did not put there.')) { const r = await apiRequest('DELETE', base); showToast(r.message || 'Removed'); } }
                 else if (c.can_install) { if (confirm('Put the Sitewright plugin on this ' + c.kind + ' site?\n\n' + c.files + ' file' + (c.files === 1 ? '' : 's') + ' are written to ' + c.folder + ' through your hosting account. Nothing else on the site changes, and the plugin does nothing until you activate it in the site\'s own admin and pair it. You can remove it from here again.')) { const r = await apiRequest('POST', base); showToast(r.message || 'Installed'); } }
                 else showToast(c.reason || 'Nothing to do here.', c.installed ? undefined : 'error');
             } catch (e) { showToast(e.message, 'error'); } finally { t.disabled = false; t.textContent = label; }
