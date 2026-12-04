@@ -507,7 +507,7 @@
         const panel = (id, ...kids) => el('div', { class: tab === id ? '' : 'hidden', data: { tabgroup: 'hosting', tabpanel: id } }, ...kids);
         setContent(box, el('div', { class: 'tabs', attrs: { role: 'tablist', 'aria-label': 'Hosting sections' } }, tb('tools', 'Site tools'), tb('settings', 'Settings: hosting accounts')),
             panel('tools', tools.length ? el('div', { class: 'hst-tools' }, ...tools) : muted('Tie a site to a hosting account under Settings, then choose that site in the Site menu at the top right to use these tools.')),
-            panel('settings', el('div', { attrs: { id: 'hst-form' } }), el('p', {}, smallButton('Add a cPanel account', 'hosting-add', 'cpanel', 'btn-primary'), ' ', smallButton('Add a Spaceship account (access token)', 'hosting-add', 'spaceship')), accounts.length ? el('div', { class: 'hst-grid' }, ...cards) : muted('No hosting accounts yet. Several sites can share one account: add it once, then tie each site to it.')));
+            panel('settings', el('div', { attrs: { id: 'hst-form' } }), el('p', {}, smallButton('Add a cPanel account', 'hosting-add', 'cpanel', 'btn-primary'), ' ', smallButton('Add a Spaceship account (access token)', 'hosting-add', 'spaceship'), ' ', smallButton('Add my own server (SSH over Tailscale)', 'hosting-add', 'ssh')), accounts.length ? el('div', { class: 'hst-grid' }, ...cards) : muted('No hosting accounts yet. Several sites can share one account: add it once, then tie each site to it.')));
     }
     const hfxCtx = { box: null, ssl: null, timer: null };
     const hfxCert = async () => {
