@@ -214,6 +214,36 @@ final class SshHost
         return $n;
     }
 
+    /**
+     * What changed on a server that is worth a line on the dashboard, from its saved scans (newest first, per check).
+     * Services: gone from the newest scan after being in at least two earlier ones (a one-off unit never counts). Ports: new and open to the network (loopback and Tailscale-only ports are noise).
+     * Web names and site folders: added or removed since the previous scan. PHP and databases: a service that is not active. Version changes are never alerts.
+     * @param array<string,list<array{d:mixed,at:string}>> $by @return list<string>
+     */
+    public static function scanAlerts(array $by, int $now): array
+    {
+        $at = array_filter(array_map(static fn ($l) => $l[0]['at'] ?? null, $by)); if (!$at || $now - (int)strtotime(max($at) . ' UTC') > 2 * 86400) { return []; }
+        $out = []; $cap = static fn (array $l): string => implode(', ', array_slice($l, 0, 4)) . (count($l) > 4 ? ' and ' . (count($l) - 4) . ' more' : '');
+        if (count($by['services'] ?? []) >= 3) {
+            $seen = []; foreach (array_slice($by['services'], 1) as $r) { foreach (self::scanKeys('services', (array)$r['d']) as $k) { $seen[$k] = ($seen[$k] ?? 0) + 1; } }
+            $now0 = self::scanKeys('services', (array)$by['services'][0]['d']); $gone = array_values(array_filter(array_keys($seen), static fn ($k) => $seen[$k] >= 2 && !in_array($k, $now0, true)));
+            if ($gone) { $out[] = 'Service no longer running: ' . $cap(array_map('strval', $gone)); }
+        }
+        if (count($by['ports'] ?? []) >= 2) {
+            $new = array_values(array_filter(self::diffScan('ports', (array)$by['ports'][1]['d'], (array)$by['ports'][0]['d'])['added'], static fn ($a) => preg_match('/^(0\.0\.0\.0|\[::\]|\*):\d+$/', (string)$a) === 1));
+            if ($new) { $out[] = 'New port open to the network (since ' . substr($by['ports'][1]['at'], 0, 10) . '): ' . $cap($new); }
+        }
+        foreach (['web' => 'Web server names or targets changed', 'sites' => 'Site folders changed'] as $k => $label) {
+            if (count($by[$k] ?? []) < 2) { continue; }
+            $d = self::diffScan($k, (array)$by[$k][1]['d'], (array)$by[$k][0]['d']); $l = array_merge(array_map(static fn ($x) => '+ ' . $x, $d['added']), array_map(static fn ($x) => '− ' . $x, $d['removed']));
+            if ($l) { $out[] = $label . ' (since ' . substr($by[$k][1]['at'], 0, 10) . '): ' . $cap($l); }
+        }
+        $off = []; foreach ((array)($by['db'][0]['d'] ?? []) as $x) { if (!in_array($x['state'] ?? '', ['active', 'installed'], true)) { $off[] = ($x['name'] ?? '?') . ' is ' . ($x['state'] ?? '?'); } }
+        foreach ((array)($by['php'][0]['d']['units'] ?? []) as $x) { if (($x['state'] ?? '') !== 'active') { $off[] = ($x['name'] ?? '?') . ' is ' . ($x['state'] ?? '?'); } }
+        if ($off) { $out[] = 'Not active: ' . $cap($off); }
+        return $out;
+    }
+
     /** Once a day (22 hours after the last try), scans each pinned SSH server with every check and saves it. A failure is only logged; the try time is written first so it is never repeated every minute. */
     public static function scanDue(): int
     {
