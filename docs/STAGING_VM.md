@@ -17,7 +17,7 @@ Created 2026-11-15 on the Proxmox host `pve-pueblo-mini` (`100.106.88.45`). Noth
 ## Firewalls
 
 * **Ingress** (ufw): only 22, 80 (redirects to 443) and 443.
-* **Egress for the web user** (`/etc/nftables.d-sitewright.nft`, table `inet sw_egress`): `www-data` (nginx/PHP-FPM) may open new connections only to public addresses, plus MariaDB on loopback and DNS. LAN, loopback services, Tailscale range and the cloud-metadata address are rejected. This sits *behind* the application's own SSRF guard; the rule counters stay at 0 when only the app guard acts.
+* **Egress for the web user** (`/etc/nftables.d-sitewright.nft`, table `inet sw_egress`): `www-data` (nginx/PHP-FPM) may open new connections only to public addresses, plus MariaDB on loopback and DNS. LAN, loopback services, Tailscale range and the cloud-metadata address are rejected. This sits *behind* the application's own SSRF guard; the rule counters stay at 0 when only the app guard acts. One exception sits above the rejects: `oifname "tailscale0" ip daddr { <the owner's own servers> } tcp dport 22 accept`, so Sitewright's read-only SSH (docs/SSH_HOSTS.md) can reach exactly those hosts on the SSH port. A new server needs its address added to that set (then `sudo nft -f /etc/nftables.d-sitewright.nft`).
 
 ## Operating it
 
