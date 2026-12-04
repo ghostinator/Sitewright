@@ -29,8 +29,7 @@ final class HostingDiscover
      */
     public static function scan(CpanelClient $c, array $roots): array
     {
-        $db = Database::getInstance(); $used = [];
-        foreach ($db->fetchAll('SELECT base_url FROM `' . $db->t('sites') . '`') as $s) { $h = strtolower((string)parse_url((string)$s['base_url'], PHP_URL_HOST)); $used[$h] = true; $used[preg_replace('/^www\./', '', $h) ?? $h] = true; }
+        $used = self::usedHosts();
         $cf = CloudflareEdit::configured() ? CloudflareEdit::fromConfig() : null; $out = []; $n = 0; $capped = false;
         foreach ($roots as $dom => $root) {
             if (isset($used[$dom]) || isset($used[preg_replace('/^www\./', '', $dom) ?? $dom]) || !self::valid($dom) || str_contains($dom, 'internalonly')) { continue; }
@@ -42,6 +41,14 @@ final class HostingDiscover
             $out[] = ['domain' => $dom, 'docroot' => $root, 'zone' => $zone, 'sub' => substr_count($dom, '.') > 1] + self::classify($files, $dirs);
         }
         return ['list' => $out, 'capped' => $capped];
+    }
+
+    /** @return array<string,true> the host names sites already use, with and without www (any scheme) */
+    private static function usedHosts(): array
+    {
+        $db = Database::getInstance(); $used = [];
+        foreach ($db->fetchAll('SELECT base_url FROM `' . $db->t('sites') . '`') as $s) { $h = strtolower((string)parse_url((string)$s['base_url'], PHP_URL_HOST)); $used[$h] = true; $used[preg_replace('/^www\./', '', $h) ?? $h] = true; }
+        return $used;
     }
 
     private static function valid(string $d): bool { return preg_match('/^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/D', $d) === 1; }
@@ -57,17 +64,17 @@ final class HostingDiscover
         if ($a['kind'] === 'mcp') { Response::error('This kind of account does not list domains.', 409); }
         $c = CpanelClient::forAccount($a);
         try { $roots = HostingStatus::docroots($c->call('DomainInfo', 'domains_data')['data'] ?? []); } catch (CpanelException $e) { Response::error($e->getMessage(), 502); }
-        $hostIps = HostingServes::hostIps($c); $cf = CloudflareEdit::configured() ? CloudflareEdit::fromConfig() : null; $names = []; $tied = 0; $uid = (int)($user['id'] ?? 0) ?: null;
+        $used = self::usedHosts(); $hostIps = HostingServes::hostIps($c); $cf = CloudflareEdit::configured() ? CloudflareEdit::fromConfig() : null; $names = []; $tied = 0; $uid = (int)($user['id'] ?? 0) ?: null;
         foreach (array_slice(array_unique(array_map('strtolower', $domains)), 0, 40) as $dom) {
             if (!isset($roots[$dom]) || !self::valid($dom)) { continue; }
-            $url = 'https://' . $dom; if ($db->fetchOne('SELECT id FROM `' . $db->t('sites') . '` WHERE base_url = :u', ['u' => $url]) || $db->fetchOne('SELECT id FROM `' . $db->t('sites') . '` WHERE base_url = :u', ['u' => 'https://www.' . $dom])) { continue; }
+            if (isset($used[$dom])) { continue; } $url = 'https://' . $dom;
             $id = (int)$db->insert('sites', ['name' => $dom, 'base_url' => $url, 'secret_enc' => '', 'sync_enabled' => 0]);
             Audit::log('site_added', $uid, (string)($user['username'] ?? ''), $dom . ' found on a hosting account, no plugin');
             try { $onCf = $cf !== null && $cf->zoneFor($dom) !== null; } catch (CloudflareException) { $onCf = true; }   // when unsure, leave the tie to the guarded "Find my sites here"
             if (!$onCf && HostingServes::check(0, $dom, $hostIps)['state'] === 'yes') { HostingAccounts::link($id, $accountId, $user); HostingAccounts::saveDocroot($id, $roots[$dom]); $tied++; }
             try { SiteProfile::queue($id); } catch (\Throwable) { /* the worker schedule picks it up */ }
             if ($cf !== null) { try { Jobs::enqueue('cloudflare_snapshot', ['site_id' => $id], $uid, 0, 1); } catch (\Throwable) { /* Refresh all sites does it later */ } }
-            $names[] = $dom;
+            $names[] = $dom; $used[$dom] = true;
         }
         return ['added' => count($names), 'tied' => $tied, 'names' => $names];
     }

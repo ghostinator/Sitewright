@@ -37,3 +37,7 @@ test('add: only domains on the account that are not sites become sites; tied onl
     ok(!isset($rows['https://shop.example']) && !isset($rows['https://elsewhere.example']) && !isset($rows['https://bad_name']), 'a site already there, a domain not on the account and a bad name add nothing');
     eq(HostingDiscover::add($id, ['new.example'], $ed)['added'], 0, 'adding twice adds nothing');
 });
+test('a site already there under http or another www form is not added again, and applying does not list folders again', function () use ($setup, $db, $ed) {
+    $id = $setup(); $db->insert('sites', ['name' => 'Old', 'base_url' => 'http://plain.example', 'secret_enc' => '', 'sync_enabled' => 0]);
+    eq(HostingDiscover::add($id, ['plain.example'], $ed)['added'], 0); eq(HostingStatus::find($id, true, $ed)['unlisted'], []);
+});

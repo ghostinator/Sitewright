@@ -67,7 +67,7 @@ final class HostingStatus
             if ($state === 'already' || $state === 'tied') { HostingAccounts::saveDocroot((int)$s['id'], $roots[$dom]); }
             $out[] = ['id' => (int)$s['id'], 'name' => (string)$s['name'], 'domain' => $dom, 'docroot' => $roots[$dom], 'state' => $state, 'serves' => $serves];
         }
-        $sc = HostingDiscover::scan(CpanelClient::forAccount($a), $roots);
+        $sc = $apply ? ['list' => [], 'capped' => false] : HostingDiscover::scan(CpanelClient::forAccount($a), $roots);   // the folder listings are for the preview only
         return ['domains' => count($roots), 'matches' => $out, 'tied' => $tied, 'unlisted' => $sc['list'], 'capped' => $sc['capped']];
     }
 
