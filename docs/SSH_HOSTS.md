@@ -4,7 +4,7 @@ Sitewright reads a few facts from your own servers over SSH, through Tailscale o
 
 Do this on each server (as root):
 
-1. **A user with no sudo and no docker group**
+1. **A user with no sudo and no docker group** (the commands Sitewright shows create it if it is missing)
    `adduser --disabled-password --gecos "" sitewright`
 2. **The read-only wrapper**
    Copy `deploy/ssh-host/sitewright-ro` to `/usr/local/bin/sitewright-ro` (owner root, mode 0755).

@@ -1621,7 +1621,7 @@ test('SSH card gives a paste-ready command with a Copy button, and copy-box copi
   const card = SW.sshCard(a);
   const boxes = [...card.querySelectorAll('.copy-box textarea')];
   assert.equal(boxes.length, 1);
-  assert.ok(boxes[0].value.startsWith('sudo install -d -m 700'));
+  assert.ok(boxes[0].value.startsWith('id -u sitewright') && boxes[0].value.includes('sudo adduser --disabled-password') && boxes[0].value.includes('sudo install -d -m 700'));
   assert.ok(boxes[0].value.includes('#sitewright-ro#d') && boxes[0].value.endsWith('ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub'));
   assert.ok(card.querySelector('[data-action="ssh-pin-paste"]'));
   assert.ok(boxes[0].value.includes("echo 'restrict,from=\"100.2.2.2\""));

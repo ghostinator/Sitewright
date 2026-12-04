@@ -461,7 +461,7 @@
         const nodes = [el('p', { class: 'text-muted', text: 'SSH over Tailscale at ' + a.username + '@' + a.host + ':' + a.port + '. Read only: the key can run only the two words facts and containers.' })];
         const home = '/home/' + a.username + '/.ssh', file = home + '/authorized_keys', line = a.ssh_line || '';
         if (line) {
-            const cmd = 'sudo install -d -m 700 -o ' + a.username + ' -g ' + a.username + ' ' + home + ' && sudo touch ' + file + " && sudo sed -i '\\#sitewright-ro#d' " + file + " && echo '" + line + "' | sudo tee -a " + file + ' >/dev/null && sudo chown ' + a.username + ':' + a.username + ' ' + file + ' && sudo chmod 600 ' + file + ' && ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub';
+            const cmd = 'id -u ' + a.username + " >/dev/null 2>&1 || sudo adduser --disabled-password --gecos '' " + a.username + ' && sudo install -d -m 700 -o ' + a.username + ' -g ' + a.username + ' ' + home + ' && sudo touch ' + file + " && sudo sed -i '\\#sitewright-ro#d' " + file + " && echo '" + line + "' | sudo tee -a " + file + ' >/dev/null && sudo chown ' + a.username + ':' + a.username + ' ' + file + ' && sudo chmod 600 ' + file + ' && ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub';
             nodes.push(el('p', {}, el('strong', { text: 'Step 1. ' }), 'On the server, paste this one command into the terminal and press Enter. It replaces any old Sitewright key line, adds this one, and prints the server\'s host key as its last line. (The key line inside it is not a command by itself.)'), copyBox(cmd, 'Command to add the key'));
         }
         if (!a.ssh_pinned) {
@@ -645,7 +645,7 @@
                 sshCard(a), ...rows, reader, el('p', {}, smallButton('Read the server now', 'hosting-test', a.id, 'btn-primary')),
                 el('details', {}, el('summary', { text: old ? 'Update this server for container logs (needed)' : 'Commands to update this server\'s scripts' }),
                     muted('Run on the server. They fetch the two scripts from the Sitewright repository on GitHub, then rebuild the log files (container logs can contain e-mail addresses, so only the sitewright user can read them).'),
-                    copyBox('d=$(mktemp -d) && for f in sitewright-ro sitewright-containers; do curl -fsSL -o "$d/$f" ' + base + '$f && head -n1 "$d/$f" | grep -q \'^#!/bin/sh\' && sudo install -m 755 -o root -g root "$d/$f" /usr/local/bin/$f || { echo "FAILED: $f was not changed"; break; }; done; rm -rf "$d"; sudo systemctl start sitewright-containers.service', 'Update commands')));
+                    copyBox('id -u sitewright >/dev/null 2>&1 || sudo adduser --disabled-password --gecos \'\' sitewright; d=$(mktemp -d) && for f in sitewright-ro sitewright-containers; do curl -fsSL -o "$d/$f" ' + base + '$f && head -n1 "$d/$f" | grep -q \'^#!/bin/sh\' && sudo install -m 755 -o root -g root "$d/$f" /usr/local/bin/$f || { echo "FAILED: $f was not changed"; break; }; done; rm -rf "$d"; ! command -v docker >/dev/null || sudo systemctl start sitewright-containers.service', 'Update commands')));
         });
     }
     function hostFactsCard(accounts) {
