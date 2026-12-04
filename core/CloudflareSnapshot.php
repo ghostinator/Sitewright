@@ -147,12 +147,13 @@ final class CloudflareSnapshot
 
     /**
      * What runs at Cloudflare for this zone: Workers that answer for it (routes, custom domains), a Pages project its DNS points at (a CNAME to NAME.pages.dev), and every other Worker of the account bound to the same D1 databases
-     * (an API for a Pages site has no route). Names, kinds and last-change dates only, never values; each D1 database's name, tables and size. Null when nothing is found or the token cannot read it.
+     * (an API for a Pages site has no route), and any Worker named after the site. Names, kinds and last-change dates only, never values; each D1 database's name, tables and size. Null when nothing is found or the token cannot read it.
      * @return ?array{scripts:list<array<string,mixed>>,databases:list<array<string,mixed>>}
      */
     private static function readWorkers(CloudflareEdit $cf, string $z): ?array
     {
-        $acct = (string)(((array)$cf->read('/zones/' . $z))['account']['id'] ?? ''); if (preg_match('/^[a-f0-9]{32}$/D', $acct) !== 1) { return null; }
+        $zr = (array)$cf->read('/zones/' . $z); $acct = (string)($zr['account']['id'] ?? ''); if (preg_match('/^[a-f0-9]{32}$/D', $acct) !== 1) { return null; }
+        $label = strtolower((string)explode('.', (string)($zr['name'] ?? ''))[0]);
         $A = '/accounts/' . $acct; $name = static fn ($n): bool => preg_match('/^[A-Za-z0-9_-]{1,63}$/D', (string)$n) === 1;
         $routes = (array)$cf->read('/zones/' . $z . '/workers/routes'); $names = []; $where = [];
         foreach ($routes as $r) { if (is_string($r['script'] ?? null) && $name($r['script'])) { $names[$r['script']] = true; $where[$r['script']][] = mb_substr((string)($r['pattern'] ?? ''), 0, 200); } }
@@ -175,6 +176,7 @@ final class CloudflareSnapshot
         }
         $mod = []; $all = (array)self::soft(fn () => $cf->read($A . '/workers/scripts')); foreach ($all as $sc) { if (isset($sc['id'])) { $mod[(string)$sc['id']] = $sc['modified_on'] ?? null; } }
         $cfgOf = []; foreach (array_slice($all, 0, 30) as $sc) { if ($name($sc['id'] ?? '')) { $cfgOf[(string)$sc['id']] = (array)(((array)self::soft(fn () => $cf->read($A . '/workers/scripts/' . $sc['id'] . '/settings')))['bindings'] ?? []); } }
+        if (strlen($label) >= 5) { foreach (array_keys($cfgOf) as $n) { if (stripos($n, $label) !== false) { $names[$n] = true; } } }   // a Worker named after the site
         foreach ($names as $n => $_) { foreach ($d1Of($cfgOf[$n] ?? []) as $id) { $dbs[$id] = true; } }
         foreach ($cfgOf as $n => $list) { if (isset($names[$n]) || array_intersect($d1Of($list), array_keys($dbs))) { $names[$n] = true; } }   // same database: part of this site
         foreach (array_slice(array_keys($names), 0, 10) as $n) { foreach ($d1Of($cfgOf[$n] ?? []) as $id) { $dbs[$id] = true; } $rows['w:' . $n] = ['name' => (string)$n, 'serves' => array_values(array_unique($where[$n] ?? [])), 'modified_on' => $mod[$n] ?? null, 'bindings' => $bindings($cfgOf[$n] ?? [])]; }
