@@ -381,7 +381,7 @@
     // ---- the central Cloudflare page: the saved copy of everything read from the site's zone
     const cfVal = v => v === null || v === undefined ? '-' : (typeof v === 'object' ? JSON.stringify(v) : String(v)).slice(0, 160);
     const cfTable = (head, rows) => el('div', { class: 'table-wrap cf-wrap' }, el('table', { class: 'table' }, el('thead', {}, el('tr', {}, ...head.map(h => el('th', { text: h })))), el('tbody', {}, ...rows.map(r => el('tr', {}, ...r.map(c => (c instanceof Node ? el('td', {}, c) : el('td', { text: cfVal(c) }))))))));
-    const cfCard = (title, area, ...body) => el('div', { class: 'card' + (title.startsWith('DNS') || title.startsWith('Rules') ? ' cf-full' : '') }, el('h4', { text: title }), area && area.error ? el('div', { class: 'alert alert-warn', text: 'Not read: ' + area.error }) : null, ...body);
+    const cfCard = (title, area, ...body) => el('div', { class: 'card' + (title === 'Zone' || title.startsWith('DNS') || title.startsWith('Rules') ? ' cf-full' : '') }, el('h4', { text: title }), area && area.error ? el('div', { class: 'alert alert-warn', text: 'Not read: ' + area.error }) : null, ...body);
     const DNS_TYPES = ['A', 'AAAA', 'CNAME', 'TXT', 'MX'], dnsCtx = { site: 0, recs: {}, id: '' };
     const dnsFields = () => { const g = k => document.getElementById('cfd-' + k); return { type: g('type').value, name: g('name').value.trim(), content: g('content').value, priority: g('prio').value === '' ? null : Number(g('prio').value), ttl: Number(g('ttl').value || 1), proxied: g('proxied').checked, comment: g('comment').value }; };
     function renderDnsForm(rec) {

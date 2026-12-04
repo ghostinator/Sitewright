@@ -1583,3 +1583,10 @@ test('Cloudflare Workers: the zone card lists each Worker with where it answers,
   const p = '<img src=x onerror=alert(1)>'; const n = SW.workersInfo({ scripts: [{ name: 'site-worker', serves: ['example.org/*'], modified_on: '2026-11-02T10:00:00Z', bindings: [{ type: 'd1', name: 'DB' }, { type: 'plain_text', name: p }] }], databases: [{ name: 'site-db', tables: 4, bytes: 2048, created_on: '2026-01-05T00:00:00Z' }] });
   const t = n.textContent; assert.match(t, /site-worker/); assert.match(t, /example\.org\/\*/); assert.match(t, /2026-11-02/); assert.match(t, /DB \(d1\)/); assert.match(t, /site-db/); assert.match(t, /2\.0 KB/); assert.equal(n.querySelectorAll('img').length, 0);
 });
+
+test('Cloudflare page: a zone that runs Workers shows "Runs at Cloudflare" inside the Zone card', () => {
+  const { SW, box } = load();
+  const d = { configured: true, zone: { name: 'x.example' }, fetched_at: '2026-12-01 10:00:00', review: { findings: [], silenced: [] }, areas: { zone: { data: { name: 'x.example', status: 'active', plan: 'Free', name_servers: [] } }, workers: { data: { scripts: [{ name: 'api', serves: [], modified_on: '2026-03-01T00:00:00Z', bindings: [{ type: 'd1', name: 'DB' }] }], databases: [{ name: 'main-db', tables: 3, bytes: 1024 }] } } } };
+  SW.renderCloudflareConsole(box, { id: 3, name: 'X' }, d);
+  const card = [...box.querySelectorAll('.card')].find(c => c.querySelector('h4') && c.querySelector('h4').textContent === 'Zone'); assert.ok(card, 'Zone card'); assert.match(card.textContent, /Runs at Cloudflare/); assert.match(card.textContent, /main-db/);
+});
