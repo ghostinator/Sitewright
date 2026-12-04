@@ -9,7 +9,7 @@ final class SiteController
     public function list(array $params): never
     {
         $db = Database::getInstance();
-        $rows = $db->fetchAll('SELECT s.id, s.name, s.base_url, s.created_at, s.last_sync_at, s.last_status, s.last_error, s.plugin_version, s.sync_enabled, h.name AS host_account FROM `' . $db->t('sites') . '` s LEFT JOIN `' . $db->t('hosting_accounts') . '` h ON h.id = s.hosting_account_id ORDER BY s.id');
+        $rows = $db->fetchAll('SELECT s.id, s.name, s.base_url, s.created_at, s.last_sync_at, s.last_status, s.last_error, s.plugin_version, s.sync_enabled, h.name AS host_account, h.kind AS host_kind FROM `' . $db->t('sites') . '` s LEFT JOIN `' . $db->t('hosting_accounts') . '` h ON h.id = s.hosting_account_id ORDER BY s.id');
         // what each site is built with (read from its home page) decides which connector buttons it gets; an existing connection always keeps its button
         $built = array_column($db->fetchAll('SELECT site_id, found FROM `' . $db->t('site_profile') . "` WHERE field = 'platform'"), 'found', 'site_id');
         $has = static fn (string $t): array => array_flip(array_map('intval', array_column($db->fetchAll('SELECT site_id FROM `' . $db->t($t) . '`'), 'site_id')));

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Run by sitewright-containers.service (root, every two minutes): writes only the four fields Sitewright shows to a file the sitewright user can read.
+# Installed as /usr/local/bin/sitewright-containers (root-owned, mode 0755). Labels, commands, mounts and networks are never written.
+set -eu
+mkdir -p /var/lib/sitewright
+docker ps -a --format '{"Names":{{json .Names}},"Image":{{json .Image}},"State":{{json .State}},"Status":{{json .Status}}}' > /var/lib/sitewright/containers.tmp
+chmod 0644 /var/lib/sitewright/containers.tmp
+mv /var/lib/sitewright/containers.tmp /var/lib/sitewright/containers.jsonl

@@ -31,13 +31,13 @@ final class SshHost
         $p = proc_open($argv, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['PATH' => '/usr/bin:/bin', 'HOME' => sys_get_temp_dir()]);
         if (!is_resource($p)) { throw new JobFailedException('Could not start ssh on this server.', 500); }
         if ($stdin !== null) { fwrite($pipes[0], $stdin); } fclose($pipes[0]); stream_set_blocking($pipes[1], false); stream_set_blocking($pipes[2], false);
-        $out = $err = ''; $end = time() + $timeout;
+        $out = $err = ''; $end = time() + $timeout; $code = -1;
         while (time() < $end) {
             $out .= (string)fread($pipes[1], 65536); $err .= (string)fread($pipes[2], 8192); $st = proc_get_status($p);
-            if (!$st['running']) { $out .= (string)stream_get_contents($pipes[1]); $err .= (string)stream_get_contents($pipes[2]); break; }
-            if (strlen($out) > 262144) { break; } usleep(50000);
+            if (!$st['running']) { $code = (int)$st['exitcode']; $out .= (string)stream_get_contents($pipes[1]); $err .= (string)stream_get_contents($pipes[2]); break; }   // only the first look after exit has the real code (PHP before 8.3)
+            if (strlen($out) > 262144) { proc_terminate($p, 9); $code = 125; break; } usleep(50000);
         }
-        $st = proc_get_status($p); if ($st['running']) { proc_terminate($p, 9); $code = 124; } else { $code = (int)$st['exitcode']; }
+        $st = proc_get_status($p); if ($st['running']) { proc_terminate($p, 9); $code = 124; }
         foreach ($pipes as $x) { if (is_resource($x)) { fclose($x); } } proc_close($p);
         return ['code' => $code, 'out' => substr($out, 0, 262144), 'err' => mb_substr($err, 0, 400)];
     }
@@ -63,17 +63,19 @@ final class SshHost
             return [(string)file_get_contents($d . '/k'), trim((string)file_get_contents($d . '/k.pub'))];
         });
         if (preg_match('/^ssh-ed25519 [A-Za-z0-9+\/=]+ sitewright$/D', $pub) !== 1 || !str_contains($priv, 'PRIVATE KEY')) { throw new JobFailedException('The key could not be made.', 500); }
-        $id = (int)$db->insert('hosting_accounts', ['name' => $name, 'kind' => 'ssh', 'host' => $ip, 'port' => $port, 'username' => $user, 'secret_enc' => '', 'ssh_pub' => $pub]);
+        $line = self::line($pub);   // refuses unless this server's own Tailscale address is known: a key line without from= would work from anywhere
+        $id = (int)$db->insert('hosting_accounts', ['name' => $name, 'kind' => 'ssh', 'host' => $ip, 'port' => $port, 'username' => $user, 'secret_enc' => '', 'ssh_pub' => $line]);
         $db->update('hosting_accounts', ['secret_enc' => Crypto::encrypt($priv, 'hosting:' . $id)], ['id' => $id]);
         Audit::log('hosting_add', isset($actor['id']) ? (int)$actor['id'] : null, (string)($actor['username'] ?? ''), $name . ' (ssh ' . $user . '@' . $ip . ')');
-        return ['id' => $id, 'authorized_keys' => self::line($pub)];
+        return ['id' => $id, 'authorized_keys' => $line];
     }
 
     /** The line for authorized_keys: no shell, no forwarding, only the wrapper, only from this Sitewright server (its Tailscale address, when this server knows it). */
     public static function line(string $pub): string
     {
         $r = self::run(['tailscale', 'ip', '-4'], null, 5); $from = $r['code'] === 0 ? trim(strtok($r['out'], "\n") ?: '') : '';
-        return 'restrict,' . (self::tailnet($from) ? 'from="' . $from . '",' : '') . 'command="/usr/local/bin/sitewright-ro" ' . $pub;
+        if (!self::tailnet($from) || preg_match('/^ssh-ed25519 [A-Za-z0-9+\/=]+ sitewright$/D', $pub) !== 1) { throw new JobFailedException('This Sitewright server could not say its own Tailscale address (is tailscale installed and running here?), and a key line without it would work from anywhere. Nothing was added.', 500); }
+        return 'restrict,from="' . $from . '",command="/usr/local/bin/sitewright-ro" ' . $pub;
     }
 
     /** @return array<string,mixed> */

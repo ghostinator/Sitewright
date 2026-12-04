@@ -44,3 +44,13 @@ test('facts are shaped: uptime, memory, disks, reboot, containers', function () 
     $reset(); $id = SshHost::create('Mail', '100.64.1.2', 22, 'sitewright', $ed)['id']; SshHost::pin($id, 'SHA256:abcDEF123+/xyz', $ed); $f = SshHost::read($id);
     eq([$f['uptime_days'], $f['memory'], $f['disks'], $f['reboot']], [10, ['total_mb' => 2000, 'used_percent' => 25], [['mount' => '/', 'percent' => 90]], true]); eq(array_column($f['containers'], 'state'), ['running', 'exited']);
 });
+test('the real process runner returns the exit code and output (and finds the program with a bare PATH)', function () {
+    $keep = SshHost::$exec; SshHost::$exec = null; $m = new ReflectionMethod(SshHost::class, 'run');
+    $r = $m->invoke(null, ['sh', '-c', 'printf hi; exit 3']); eq([$r['code'], $r['out']], [3, 'hi']); eq($m->invoke(null, ['true'])['code'], 0);
+    $r = $m->invoke(null, ['sh', '-c', 'sleep 5'], null, 1); eq($r['code'], 124); SshHost::$exec = $keep;
+});
+test('a key line is never made without this server\'s own Tailscale address', function () use ($ed) {
+    $keep = SshHost::$exec; SshHost::$exec = function (array $a, ?string $i, int $t) use ($keep): array { return $a[0] === 'tailscale' ? ['code' => 1, 'out' => '', 'err' => 'not found'] : $keep($a, $i, $t); };
+    $db = \Sitewright\Core\Database::getInstance(); $db->query('TRUNCATE sw_hosting_accounts');
+    try { SshHost::create('Mail', '100.64.1.2', 22, 'sitewright', $ed); ok(false); } catch (JobFailedException $e) { ok(str_contains($e->getMessage(), 'Tailscale address')); } eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_hosting_accounts')['n'], 0); SshHost::$exec = $keep;
+});
