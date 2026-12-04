@@ -58,11 +58,7 @@ final class SshHost
         if ($port < 1 || $port > 65535 || preg_match(self::USER, $user) !== 1) { throw new JobFailedException('The port or the user name is not valid.', 400); }
         $db = Database::getInstance();
         if ($db->fetchOne('SELECT id FROM `' . $db->t('hosting_accounts') . '` WHERE host = :h AND username = :u', ['h' => $ip, 'u' => $user])) { throw new JobFailedException('That server and user are already added.', 409); }
-        [$priv, $pub] = self::tmp(function (string $d): array {
-            $r = self::run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'sitewright', '-f', $d . '/k']); if ($r['code'] !== 0) { throw new JobFailedException('ssh-keygen failed on this server.', 500); }
-            return [(string)file_get_contents($d . '/k'), trim((string)file_get_contents($d . '/k.pub'))];
-        });
-        if (preg_match('/^ssh-ed25519 [A-Za-z0-9+\/=]+ sitewright$/D', $pub) !== 1 || !str_contains($priv, 'PRIVATE KEY')) { throw new JobFailedException('The key could not be made.', 500); }
+        [$priv, $pub] = self::newKey();
         $line = self::line($pub);   // refuses unless this server's own Tailscale address is known: a key line without from= would work from anywhere
         $id = (int)$db->insert('hosting_accounts', ['name' => $name, 'kind' => 'ssh', 'host' => $ip, 'port' => $port, 'username' => $user, 'secret_enc' => '', 'ssh_pub' => $line]);
         $db->update('hosting_accounts', ['secret_enc' => Crypto::encrypt($priv, 'hosting:' . $id)], ['id' => $id]);
@@ -98,7 +94,10 @@ final class SshHost
         if (!self::tailnet((string)$a['host'])) { throw new JobFailedException('This address is not a Tailscale address.', 400); }
         $r = self::run(['ssh-keyscan', '-T', '8', '-t', 'ed25519', '-p', (string)(int)$a['port'], (string)$a['host']]); $line = '';
         foreach (explode("\n", $r['out']) as $l) { if (preg_match('/^(\S+) ssh-ed25519 [A-Za-z0-9+\/=]+$/D', trim($l)) === 1) { $line = trim($l); break; } }
-        if ($line === '') { throw new JobFailedException('The server gave no host key. Is it on Tailscale and is sshd listening on that port?', 502); }
+        if ($line === '') {
+            $why = stripos($r['err'], 'refused') !== false ? 'The connection was refused: either sshd is not listening on that port, or Sitewright\'s own firewall does not allow this address yet (see docs/STAGING_VM.md).' : 'The server gave no host key. Is it on Tailscale and is sshd listening on that port?';
+            throw new JobFailedException($why, 502);
+        }
         $fp = self::tmp(function (string $d) use ($line): string { file_put_contents($d . '/kh', $line . "\n"); $x = self::run(['ssh-keygen', '-l', '-f', $d . '/kh']); return preg_match('/SHA256:[A-Za-z0-9+\/]+/', $x['out'], $m) === 1 ? $m[0] : ''; });
         if ($fp === '') { throw new JobFailedException('The host key could not be read.', 502); }
         return [$line, $fp];
@@ -107,10 +106,33 @@ final class SshHost
     /** Pins the host key, but only if it still has the fingerprint the owner confirmed. */
     public static function pin(int $id, string $fingerprint, array $actor): void
     {
-        $a = self::account($id); [$line, $fp] = self::hostKey($a);
-        if (!hash_equals($fp, trim($fingerprint))) { throw new JobFailedException('The server\'s key is not the one you confirmed (' . $fp . '). Nothing was pinned.', 409); }
+        $a = self::account($id);
+        if (preg_match('/SHA256:[A-Za-z0-9+\/]{43}/', $fingerprint, $m) !== 1) { throw new JobFailedException('Paste the line the server printed (it contains SHA256: and 43 more characters).', 400); }
+        [$line, $fp] = self::hostKey($a);
+        if (!hash_equals($fp, $m[0])) { throw new JobFailedException('Not pinned: the key Sitewright reached is ' . $fp . ' but the one you gave is ' . $m[0] . '. Check you are reading the right server.', 409); }
         $db = Database::getInstance(); $db->update('hosting_accounts', ['ssh_hostkey' => $line], ['id' => $id]);
         Audit::log('hosting_edit', isset($actor['id']) ? (int)$actor['id'] : null, (string)($actor['username'] ?? ''), 'pinned the host key of ' . $a['name']);
+    }
+
+    /** A new key for the same server (the host key pin stays): for when the old one was pasted wrongly or is no longer wanted. The owner runs the new command, which also removes the old line. @return array{authorized_keys:string} */
+    public static function renew(int $id, array $actor): array
+    {
+        $a = self::account($id);
+        [$priv, $pub] = self::newKey(); $line = self::line($pub); $db = Database::getInstance();
+        $db->update('hosting_accounts', ['ssh_pub' => $line, 'secret_enc' => Crypto::encrypt($priv, 'hosting:' . $id), 'ssh_facts' => null, 'ssh_facts_at' => null], ['id' => $id]);
+        Audit::log('hosting_edit', isset($actor['id']) ? (int)$actor['id'] : null, (string)($actor['username'] ?? ''), 'made a new SSH key for ' . $a['name']);
+        return ['authorized_keys' => $line];
+    }
+
+    /** @return array{0:string,1:string} private and public half */
+    private static function newKey(): array
+    {
+        [$priv, $pub] = self::tmp(function (string $d): array {
+            $r = self::run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'sitewright', '-f', $d . '/k']); if ($r['code'] !== 0) { throw new JobFailedException('ssh-keygen failed on this server.', 500); }
+            return [(string)file_get_contents($d . '/k'), trim((string)file_get_contents($d . '/k.pub'))];
+        });
+        if (preg_match('/^ssh-ed25519 [A-Za-z0-9+\/=]+ sitewright$/D', $pub) !== 1 || !str_contains($priv, 'PRIVATE KEY')) { throw new JobFailedException('The key could not be made.', 500); }
+        return [$priv, $pub];
     }
 
     /** One word to the wrapper. @throws JobFailedException */
@@ -125,6 +147,7 @@ final class SshHost
             return self::run(['ssh', '-F', '/dev/null', '-i', $d . '/k', '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=' . $d . '/kh', '-o', 'GlobalKnownHostsFile=/dev/null',
                 '-o', 'ControlMaster=no', '-o', 'ProxyCommand=none', '-o', 'ConnectTimeout=10', '-o', 'LogLevel=ERROR', '-p', (string)(int)$a['port'], '--', $a['username'] . '@' . $a['host'], $word], null, 25);
         });
+        if ($r['code'] !== 0 && (stripos($r['err'], 'host key verification failed') !== false || stripos($r['err'], 'identification has changed') !== false)) { throw new JobFailedException('The server\'s host key is no longer the one that was pinned. Nothing was sent. If you reinstalled that server, press Check host key and pin the new one; if you did not, treat it as a problem.', 409); }
         if ($r['code'] !== 0) { throw new JobFailedException('The server did not answer "' . $word . '"' . ($r['code'] === 124 ? ' in time' : '') . ': ' . ($r['err'] !== '' ? $r['err'] : 'exit ' . $r['code']), 502); }
         return $r['out'];
     }

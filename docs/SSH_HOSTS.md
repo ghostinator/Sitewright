@@ -16,6 +16,6 @@ Do this on each server (as root):
    `restrict,from="<the Tailscale address of the Sitewright server>",command="/usr/local/bin/sitewright-ro" ssh-ed25519 AAAA… sitewright`
 5. **Keep sshd on Tailscale.** Sitewright refuses any address outside Tailscale's ranges.
 
-Sitewright shows the host key fingerprint on first connect; compare it with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` before confirming.
+The command Sitewright shows also prints the server's host key fingerprint (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`). Paste that line into the card: Sitewright compares it with the key the server really presents and pins it only if they are the same. A pinned key that later changes is never re-pinned automatically. If Test connection says permission denied, use *Make a new key* and run the new command (it removes the old line first).
 
 To take access away: delete the line from `authorized_keys` (or the user), and remove the account in Hosting.

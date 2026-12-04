@@ -51,6 +51,8 @@ final class HostingController
         Response::success('Server added. Add the key line to the server, then confirm its host key.', $r);
     }
 
+    public function sshRenew(array $params): never { Response::success('A new key was made. Run the new command on the server.', self::guard(fn () => SshHost::renew(Validator::id($params['id'] ?? null), $this->user()))); }
+
     public function sshScan(array $params): never { Response::success('Host key', self::guard(fn () => SshHost::scan(Validator::id($params['id'] ?? null)))); }
 
     public function sshPin(array $params): never { $in = Request::json(); self::guard(fn () => SshHost::pin(Validator::id($params['id'] ?? null), (string)($in['fingerprint'] ?? ''), $this->user())); Response::success('Host key pinned', []); }

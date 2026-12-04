@@ -459,13 +459,16 @@
     /** An SSH server's part of its account card: the key line to add (until the host key is confirmed), the host key check, and what the wrapper last reported. */
     function sshCard(a) {
         const nodes = [el('p', { class: 'text-muted', text: 'SSH over Tailscale at ' + a.username + '@' + a.host + ':' + a.port + '. Read only: the key can run only the two words facts and containers.' })];
+        const home = '/home/' + a.username + '/.ssh', file = home + '/authorized_keys', line = a.ssh_line || '';
+        if (line) {
+            const cmd = 'sudo install -d -m 700 -o ' + a.username + ' -g ' + a.username + ' ' + home + ' && sudo touch ' + file + " && sudo sed -i '\\#sitewright-ro#d' " + file + " && echo '" + line + "' | sudo tee -a " + file + ' >/dev/null && sudo chown ' + a.username + ':' + a.username + ' ' + file + ' && sudo chmod 600 ' + file + ' && ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub';
+            nodes.push(el('p', {}, el('strong', { text: 'Step 1. ' }), 'On the server, paste this one command into the terminal and press Enter. It replaces any old Sitewright key line, adds this one, and prints the server\'s host key as its last line. (The key line inside it is not a command by itself.)'), copyBox(cmd, 'Command to add the key'));
+        }
         if (!a.ssh_pinned) {
-            const home = '/home/' + a.username + '/.ssh', file = home + '/authorized_keys', line = a.ssh_line || '';
-            const cmd = 'sudo install -d -m 700 -o ' + a.username + ' -g ' + a.username + ' ' + home + " && echo '" + line + "' | sudo tee -a " + file + ' >/dev/null && sudo chown ' + a.username + ':' + a.username + ' ' + file + ' && sudo chmod 600 ' + file;
-            nodes.push(el('p', {}, el('strong', { text: 'Step 1. ' }), 'On the server, paste this one command into the terminal and press Enter. It adds the key. (The line inside it is not a command by itself.)'), copyBox(cmd, 'Command to add the key'),
-                el('p', {}, el('strong', { text: 'Step 2. ' }), 'Press Check host key, then compare the fingerprint it shows with the output of this command on the server:'), copyBox('ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub', 'Command to show the host key'),
-                el('p', {}, smallButton('Check host key', 'ssh-scan', a.id, 'btn-primary')), el('div', { attrs: { id: 'ssh-fp-' + a.id } }));
-        } else nodes.push(el('p', {}, el('span', { class: 'badge badge-ok', text: 'Host key pinned' })));
+            nodes.push(el('p', {}, el('strong', { text: 'Step 2. ' }), 'Paste that last line here. Sitewright checks it against the key the server really presents and pins it if they are the same.'),
+                el('div', { class: 'cfd-form' }, hostLabel('Line printed by the server', el('input', { attrs: { id: 'ssh-paste-' + a.id, placeholder: '256 SHA256:… root@… (ED25519)', autocomplete: 'off', spellcheck: 'false', maxlength: '300' } }))),
+                el('p', {}, smallButton('Check and pin', 'ssh-pin-paste', a.id, 'btn-primary'), ' ', smallButton('Just show me the key the server presents', 'ssh-scan', a.id, 'btn-secondary')), el('div', { attrs: { id: 'ssh-fp-' + a.id } }));
+        } else nodes.push(el('p', {}, el('span', { class: 'badge badge-ok', text: 'Host key pinned' }), ' ', smallButton('Make a new key', 'ssh-renew', a.id, 'btn-secondary'), ' ', muted('Use it if Test connection says permission denied: it makes a new key and a new command that removes the old line.')));
         const f = a.ssh_facts;
         if (f) {
             nodes.push(el('p', {}, el('strong', { text: f.os || 'Server' }), ' ', muted('up ' + f.uptime_days + ' days, load ' + (f.load || []).join(' ') + (f.memory ? ', memory ' + f.memory.used_percent + '% of ' + f.memory.total_mb + ' MB' : '') + (f.reboot ? ', restart needed' : '') + ' (read ' + a.ssh_facts_at + ' UTC)')),
@@ -3053,6 +3056,14 @@
                     muted('It must be exactly the same as the line the server printed for the ssh-keygen command above (the part starting SHA256:). If it is, pin it.'), el('p', {}, smallButton('They match: pin this key', 'ssh-pin', t.dataset.id, 'btn-primary')));
                 document.getElementById('ssh-fp-' + t.dataset.id).dataset.fp = r.fingerprint;
             } catch (e) { showToast(e.message, 'error'); } finally { t.disabled = false; t.textContent = label; }
+        },
+        'ssh-pin-paste': async t => {
+            const v = document.getElementById('ssh-paste-' + t.dataset.id).value.trim(); if (!v) { showToast('Paste the line the server printed first', 'error'); return; } t.disabled = true;
+            try { await apiRequest('POST', '/hosting/' + encodeURIComponent(t.dataset.id) + '/ssh-pin', { fingerprint: v }); showToast('Matches: host key pinned. Press Test connection to read the server.'); loadHosting(); } catch (e) { showToast(e.message, 'error'); t.disabled = false; }
+        },
+        'ssh-renew': async t => {
+            if (!confirm('Make a new key for this server? The old key stops working once you run the new command on the server (it removes the old line).')) return;
+            try { await apiRequest('POST', '/hosting/' + encodeURIComponent(t.dataset.id) + '/ssh-renew', {}); showToast('New key made: run the command now shown on the card.'); loadHosting(); } catch (e) { showToast(e.message, 'error'); }
         },
         'ssh-pin': async t => {
             const fp = document.getElementById('ssh-fp-' + t.dataset.id).dataset.fp; t.disabled = true;
