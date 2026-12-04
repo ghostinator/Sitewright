@@ -9,14 +9,16 @@ final class SiteController
     public function list(array $params): never
     {
         $db = Database::getInstance();
-        $rows = $db->fetchAll('SELECT id, name, base_url, created_at, last_sync_at, last_status, last_error, plugin_version, sync_enabled FROM `' . $db->t('sites') . '` ORDER BY id');
+        $rows = $db->fetchAll('SELECT s.id, s.name, s.base_url, s.created_at, s.last_sync_at, s.last_status, s.last_error, s.plugin_version, s.sync_enabled, h.name AS host_account FROM `' . $db->t('sites') . '` s LEFT JOIN `' . $db->t('hosting_accounts') . '` h ON h.id = s.hosting_account_id ORDER BY s.id');
         // what each site is built with (read from its home page) decides which connector buttons it gets; an existing connection always keeps its button
         $built = array_column($db->fetchAll('SELECT site_id, found FROM `' . $db->t('site_profile') . "` WHERE field = 'platform'"), 'found', 'site_id');
         $has = static fn (string $t): array => array_flip(array_map('intval', array_column($db->fetchAll('SELECT site_id FROM `' . $db->t($t) . '`'), 'site_id')));
         $disc = $has('site_discourse'); $pwg = $has('site_piwigo'); $clarSite = $has('site_clarity');
         $clar = array_flip(array_map('intval', array_column($db->fetchAll('SELECT site_id FROM `' . $db->t('site_profile') . "` WHERE field = 'clarity' AND found IS NOT NULL"), 'site_id')));   // the page loads Clarity's tag
         $pp = array_column($db->fetchAll('SELECT site_id, plugin_version, last_status FROM `' . $db->t('site_piwigo_plugin') . '`'), null, 'site_id');   // the Piwigo plugin counts as a plugin too
+        $cfz = array_flip(array_map('intval', array_column($db->fetchAll('SELECT DISTINCT site_id FROM `' . $db->t('cloudflare_snapshot') . "` WHERE area = 'zone' AND zone_id IS NOT NULL"), 'site_id')));
         foreach ($rows as &$r) {
+            $r['on_cloudflare'] = isset($cfz[(int)$r['id']]);
             $r['piwigo_plugin'] = isset($pp[$r['id']]) ? ['version' => $pp[$r['id']]['plugin_version'], 'status' => $pp[$r['id']]['last_status']] : null;
             $b = (string)($built[$r['id']] ?? '');
             $r['platform'] = $b !== '' ? $b : null;
@@ -64,7 +66,8 @@ final class SiteController
     public function create(array $params): never
     {
         $in = Request::json();
-        $wordpress = filter_var($in['wordpress'] ?? true, FILTER_VALIDATE_BOOLEAN);   // false: a site without the Sitewright plugin (analysis and monitoring only)
+        $kind = isset($in['kind']) ? (string)$in['kind'] : null; if ($kind !== null && !in_array($kind, ['wordpress', 'piwigo', 'discourse', 'other'], true)) { Validator::fail('kind', 'must be wordpress, piwigo, discourse or other'); }
+        $wordpress = $kind !== null ? $kind === 'wordpress' : filter_var($in['wordpress'] ?? true, FILTER_VALIDATE_BOOLEAN);   // false: a site without the WordPress plugin (analysis and monitoring only; Piwigo and Discourse connect from their own panels)
         if ($wordpress && !Crypto::configured()) { Response::error('Set app_key first (php bin/gen-key.php); it encrypts the site secrets', 409); }
         $name = Validator::str($in, 'name', 100, true);
         $url = rtrim(Validator::url($in, 'base_url'), '/');
@@ -128,6 +131,9 @@ final class SiteController
     }
 
     /** The plugin file itself, so the operator never has to hunt for it. */
+    /** Where to get each Sitewright plugin: the version in this copy's plugin files, its GitHub release zip, and the releases page (the zip is only as real as the release, so the page is always offered too). */
+    public function plugins(array $params): never { Response::success('Plugins', PluginLinks::all()); }
+
     public function plugin(array $params): never
     {
         $f = dirname(__DIR__) . '/agent/wordpress/sitewright-agent.php';

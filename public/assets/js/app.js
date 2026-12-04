@@ -280,9 +280,30 @@
         }));
     }
 
+    // what the person chose to see in the list; kept across reloads, and per browser in localStorage (when it lets us)
+    const siteView = (() => { let v = {}; try { v = JSON.parse(localStorage.getItem('sw-site-view') || '{}') || {}; } catch (e) { v = {}; } return Object.assign({ sort: 'name', built: '', plugin: '', status: '', host: '', cf: '' }, v); })();
+    const siteCache = { sites: [], cf: false };
+    const siteBuilt = s => /WordPress/i.test(s.platform || '') ? 'WordPress' : (s.piwigo || /Piwigo/i.test(s.platform || '')) ? 'Piwigo' : (s.discourse || /Discourse/i.test(s.platform || '')) ? 'Discourse' : s.platform ? 'Other' : 'Not read yet';
+    const sitePlugin = s => Number(s.sync_enabled) === 1 ? 'WordPress plugin' : s.piwigo_plugin ? 'Piwigo plugin' : 'No plugin';
+    const siteAttention = s => !!(s.last_error || s.last_status === 'error');
+    const SITE_SORTS = { name: (a, b) => a.name.localeCompare(b.name), newest: (a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')), sync: (a, b) => String(b.last_sync_at || '').localeCompare(String(a.last_sync_at || '')), attention: (a, b) => Number(siteAttention(b)) - Number(siteAttention(a)) || a.name.localeCompare(b.name) };
+    const siteFiltersOn = () => !!(siteView.built || siteView.plugin || siteView.status || siteView.host || siteView.cf);
+    const sitesShown = () => siteCache.sites.filter(s => (!siteView.built || siteBuilt(s) === siteView.built) && (!siteView.plugin || sitePlugin(s) === siteView.plugin) && (!siteView.status || (siteView.status === 'attention') === siteAttention(s)) && (!siteView.host || (s.host_account || '(not tied)') === siteView.host) && (!siteView.cf || (siteView.cf === 'yes') === !!s.on_cloudflare)).sort(SITE_SORTS[siteView.sort] || SITE_SORTS.name);
+    function sitesToolbar(shown) {
+        const pick = (key, label, opts) => el('label', {}, label + ' ', el('select', { class: 'site-view', attrs: { 'aria-label': label }, data: { change: 'sites-view', key } }, ...opts.map(([v, t]) => el('option', { text: t, attrs: Object.assign({ value: v }, String(siteView[key]) === v ? { selected: 'selected' } : {}) }))));
+        const uniq = f => [...new Set(siteCache.sites.map(f))].sort();
+        return el('div', { class: 'bulk-bar' }, pick('sort', 'Sort', [['name', 'Name'], ['newest', 'Newest first'], ['sync', 'Last sync'], ['attention', 'Needs attention first']]), ' ',
+            pick('built', 'Built with', [['', 'Any']].concat(uniq(siteBuilt).map(v => [v, v]))), ' ', pick('plugin', 'Plugin', [['', 'Any'], ['WordPress plugin', 'WordPress plugin'], ['Piwigo plugin', 'Piwigo plugin'], ['No plugin', 'No plugin']]), ' ',
+            pick('status', 'Status', [['', 'Any'], ['attention', 'Needs attention'], ['ok', 'No problem']]), ' ', pick('host', 'Host', [['', 'Any']].concat(uniq(s => s.host_account || '(not tied)').map(v => [v, v]))), ' ', pick('cf', 'Cloudflare', [['', 'Any'], ['yes', 'On Cloudflare'], ['no', 'Not on Cloudflare']]), ' ',
+            siteFiltersOn() ? smallButton('Clear filters', 'sites-view-clear', '') : null, ' ', el('small', { class: 'text-muted', text: shown.length + ' of ' + siteCache.sites.length + ' shown' }));
+    }
+    const setSiteView = (key, value) => { siteView[key] = value; try { localStorage.setItem('sw-site-view', JSON.stringify(siteView)); } catch (x) { /* private window: the choice lasts until the page reloads */ } rerenderSites(); };
+    const rerenderSites = () => { const box = siteCache.box || document.getElementById('sites-list'); if (box) renderSites(box, siteCache.sites, siteCache.cf); };
     function renderSites(container, sites, cloudflareReady) {
+        siteCache.sites = sites; siteCache.cf = cloudflareReady; siteCache.box = container;
         if (!sites.length) return setContent(container, muted('No sites connected yet.'));
-        setContent(container, bulkBar(), ...sites.map(s => listItem([
+        const shown = sitesShown();   // only the matching rows are drawn, so a tick or Select all can never reach a hidden site
+        setContent(container, sitesToolbar(shown), shown.length ? bulkBar() : muted('No site matches these choices.'), ...shown.map(s => listItem([
             el('input', { class: 'site-pick', attrs: { type: 'checkbox', value: String(s.id), 'aria-label': 'Select ' + s.name } }), ' ', el('strong', { text: s.name }), ' ', el('span', { class: 'badge', text: Number(s.sync_enabled) === 0 ? (s.piwigo_plugin ? 'Piwigo plugin: ' + (s.piwigo_plugin.status === 'ok' ? 'working' : s.piwigo_plugin.status || 'waiting') : 'no plugin') : s.last_status }), el('br'),
             el('small', { class: 'text-muted break-all', text: Number(s.sync_enabled) === 0 ? s.base_url + (s.piwigo_plugin ? ' | Sitewright plugin for Piwigo' + (s.piwigo_plugin.version ? ' ' + s.piwigo_plugin.version : '') : ' | analysed and monitored from here, no plugin') + (s.platform ? ' | built with ' + s.platform : '')
                 : s.base_url + ' | last sync: ' + (s.last_sync_at || 'never') + (s.plugin_version ? ' | plugin ' + s.plugin_version : '') }),
@@ -407,6 +428,7 @@
             el('p', {}, smallButton('Add the ticked sites', 'hosting-add-found', accountId, 'btn-primary'), ' ', muted('Added as sites without the plugin and tied to this account when their address points at this host; the rest are tied by "Find my sites here" once Cloudflare has been read.'))));
     }
     // ------------------------------------------------------------------ hosting accounts
+    const pluginInfo = { data: null };   // the plugin download links from the server, once asked
     const hostCtx = { accounts: [], sites: [], tab: '', found: {} };
     const hostLabel = (text, input) => el('label', { class: 'cfd-wide' }, el('span', { text }), input);
     function renderHostForm(box, a, kind) {
@@ -834,7 +856,7 @@
     /** The Sitewright plugin installed in a gallery: pairing, what it reports, and which switches the gallery's administrator turned on (Sitewright never turns them on). p = PiwigoPlugin::status. */
     function piwigoPluginNodes(site, p) {
         const nodes = [el('h5', { text: 'Sitewright plugin for Piwigo' })];
-        nodes.push(el('p', {}, el('a', { class: 'btn', text: 'Download the plugin (zip)', attrs: { href: 'https://github.com/ghostinator/Sitewright/releases/download/piwigo-plugin-v1.4.0/sitewright-piwigo-plugin.zip', target: '_blank', rel: 'noopener noreferrer' } }), ' ', muted('Unzip it and copy the sitewright folder into the gallery\'s plugins folder (needs PHP 8.0 or newer).')));
+        nodes.push(el('p', {}, el('a', { class: 'btn', text: 'Download the plugin (zip)', attrs: { href: (pluginInfo.data && pluginInfo.data.piwigo && pluginInfo.data.piwigo.zip) || 'https://github.com/ghostinator/Sitewright/releases?q=piwigo-plugin', target: '_blank', rel: 'noopener noreferrer' } }), ' ', muted('Unzip it and copy the sitewright folder into the gallery\'s plugins folder (needs PHP 8.0 or newer).')));
         if (!p.paired) nodes.push(muted('Optional. Install the Sitewright plugin in the gallery (Piwigo, Administration, Plugins) to let Sitewright see which pages visitors do not find, publish an image sitemap and add sharing tags and structured data. Everything is off until the gallery administrator turns it on in the plugin settings. In Piwigo, press Generate secret on that page and paste the secret here.'));
         else {
             if (p.last_status === 'error' && p.last_error) nodes.push(el('div', { class: 'alert alert-error', text: p.last_error }));
@@ -1964,7 +1986,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderHosting, renderFoundSites, renderHostTraffic, renderHostCert, renderHostUsage, renderHostLog, renderHostAccessLog, renderHostForm, renderCloudflareConsole, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, aiSettings, renderRedirectAll, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderHosting, renderFoundSites, setSiteView, renderHostTraffic, renderHostCert, renderHostUsage, renderHostLog, renderHostAccessLog, renderHostForm, renderCloudflareConsole, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, aiSettings, renderRedirectAll, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -2354,7 +2376,15 @@
         const box = document.getElementById('image-changes'); if (!box || !siteId || !isAdmin()) return;
         try { renderMediaChanges(box, await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/media-changes')); } catch (e) { setContent(box); }
     };
-    const loadSites = () => loadInto('sites-list', '/sites', (box, d) => { renderSites(box, d.sites, d.cloudflare_ready); const imp = document.getElementById('site-import'); if (imp && !imp.querySelector('#import-list .import-grid')) renderSiteImport(imp, d.dns_accounts); }, 'sites');
+    /** The help under "What runs the site": which plugin to download (links come from the server, built from the plugin's own version) and what happens after adding. */
+    async function showKindHelp() {
+        const box = document.getElementById('site-kind-help'), sel = document.getElementById('site-kind'); if (!box || !sel) return;
+        if (!pluginInfo.data) { try { pluginInfo.data = await apiRequest('GET', '/sites/plugins'); } catch (e) { pluginInfo.data = {}; } }
+        const k = sel.value, p = pluginInfo.data[k], link = (t, h) => el('a', { text: t, attrs: { href: h, target: '_blank', rel: 'noopener noreferrer' } });
+        if (p) setContent(box, el('p', {}, k === 'wordpress' ? 'Sitewright calls the site (the site never calls Sitewright). The plugin records 404s and enforces your redirects. After adding, a secret is shown once: copy it into the plugin. ' : 'After adding, the Piwigo panel opens so you can pair the plugin. '), el('p', {}, p.zip ? link('Download ' + p.name + ' ' + p.version + ' (zip)', p.zip) : null, p.zip ? ' ' : null, link('All releases', p.page)), muted(p.install));
+        else setContent(box, muted(k === 'discourse' ? 'No plugin to install yet. After adding, the Discourse panel opens so you can connect the forum\'s admin API.' : 'No plugin. Sitewright analyses and monitors the site from here.'));
+    }
+    const loadSites = () => loadInto('sites-list', '/sites', (box, d) => { renderSites(box, d.sites, d.cloudflare_ready); const imp = document.getElementById('site-import'); if (imp && !imp.querySelector('#import-list .import-grid')) renderSiteImport(imp, d.dns_accounts); showKindHelp(); }, 'sites');
     const loadCertificates = () => { loadHostCert(); return loadInto('cert-area', '/certificates', renderCertificates, 'certificates'); };
     let profileSiteId = 0, profilePoll = null;
     /** Show the setup guide of one site; while the first read is still queued, look again every 2 seconds (at most 10 times). */
@@ -2569,13 +2599,15 @@
             } catch (e) { showToast(e.message, 'error'); }
         },
         'site-create-form': async form => {
+            const kind = form.querySelector('#site-kind').value;
             try {
-                const d = await apiRequest('POST', '/sites', { name: form.querySelector('#site-name').value.trim(), base_url: form.querySelector('#site-url').value.trim(), wordpress: form.querySelector('#site-wordpress').checked });
+                const d = await apiRequest('POST', '/sites', { name: form.querySelector('#site-name').value.trim(), base_url: form.querySelector('#site-url').value.trim(), kind: form.querySelector('#site-kind').value });
                 form.reset(); form.classList.add('hidden');
                 const box = document.getElementById('site-secret');
                 if (d.secret) setContent(box, el('div', { class: 'alert alert-error', text: 'Copy this secret into the plugin now. It is not shown again.' }), el('pre', { class: 'break-all', text: d.secret }));
                 else setContent(box, el('div', { class: 'alert alert-info', text: 'Site added. It will be analysed and monitored from here.' }));
                 box.classList.remove('hidden'); loadSites(); loadSiteOptions(); openProfile(d.id);
+                if (kind === 'piwigo' || kind === 'discourse') clickActions[kind + '-open']({ dataset: { id: String(d.id) } });
             } catch (e) { showToast(e.message, 'error'); }
         },
         'user-create-form': async form => {
@@ -2728,6 +2760,8 @@
         if (e.target.dataset && e.target.dataset.change === 'piwigo-sg-preset') { const p = sgPresets[Number(e.target.value)]; const ta = document.getElementById('sg-style'); if (p && ta) ta.value = p.text; return; }
         if (e.target.dataset && e.target.dataset.change === 'piwigo-sg-state') { piwigoSuggest.state = e.target.value; piwigoSuggest.offset = 0; piwigoSuggest.editing = null; loadPiwigoSuggest(); return; }
         if (e.target.dataset && e.target.dataset.change === 'piwigo-issue') { piwigoPhotos.issue = e.target.value; piwigoPhotos.offset = 0; loadPiwigoPhotos(); return; }
+        if (e.target.dataset && e.target.dataset.change === 'site-kind') { showKindHelp(); return; }
+        if (e.target.dataset && e.target.dataset.change === 'sites-view') { setSiteView(e.target.dataset.key, e.target.value); return; }
         if (e.target.dataset && e.target.dataset.change === 'sites-pick-all') { for (const c of document.querySelectorAll('#sites-list .site-pick')) c.checked = e.target.checked; return; }
         if (e.target.dataset && e.target.dataset.change === 'media-conf') { mediaFill.conf = e.target.value; mediaFill.offset = 0; loadMediaFill(); return; }
         if (e.target.dataset && e.target.dataset.change === 'dns-type') { for (const g of document.querySelectorAll('#dns-create-form [data-type-group]')) g.classList.toggle('hidden', g.dataset.typeGroup !== e.target.value); return; }
@@ -2743,10 +2777,11 @@
 
     const runBulk = async (all) => {
         const box = document.getElementById('bulk-result'), action = document.getElementById('bulk-action').value, label = (BULK_ACTIONS.find(a => a[0] === action) || [0, action])[1];
-        const ids = [...document.querySelectorAll('#sites-list .site-pick:checked')].map(c => Number(c.value));
+        const picked = [...document.querySelectorAll('#sites-list .site-pick:checked')].map(c => Number(c.value)), filtered = all && siteFiltersOn(), ids = filtered ? sitesShown().map(s => s.id) : picked, total = all && !filtered ? siteList.length : ids.length;   // with filters on, "all" means the sites shown
         if (!all && !ids.length) { showToast('Tick the sites first, or use Run on all sites', 'error'); return; }
-        if (!confirm('Run "' + label + '" on ' + (all ? 'ALL ' + siteList.length : ids.length) + ' site' + ((all ? siteList.length : ids.length) === 1 ? '' : 's') + '?')) return;
-        try { const d = await apiRequest('POST', '/sites/bulk', all ? { action, all: true } : { action, site_ids: ids }); renderBulkResult(box, d); showToast(d.queued + ' queued' + (d.skipped.length ? ', ' + d.skipped.length + ' skipped' : '')); }
+        if (!total) { showToast('No sites are shown', 'error'); return; }
+        if (!confirm('Run "' + label + '" on ' + (all && !filtered ? 'ALL ' : '') + total + ' site' + (total === 1 ? '' : 's') + (filtered ? ' (the ones shown)' : '') + '?')) return;
+        try { const d = await apiRequest('POST', '/sites/bulk', all && !filtered ? { action, all: true } : { action, site_ids: ids }); renderBulkResult(box, d); showToast(d.queued + ' queued' + (d.skipped.length ? ', ' + d.skipped.length + ' skipped' : '')); }
         catch (e) { showToast(e.message, 'error'); }
     };
     const clickActions = {
@@ -2802,6 +2837,7 @@
         'traffic-sync': async t => { try { const r = await apiRequest('POST', '/traffic/sync', Number(t.dataset.id) > 0 ? { site_id: Number(t.dataset.id) } : {}); showToast(r.queued + ' read' + (r.queued === 1 ? '' : 's') + ' queued'); } catch (e) { showToast(e.message, 'error'); } setTimeout(loadTraffic, 20000); },
         'sites-bulk': () => runBulk(false),
         'sites-bulk-all': () => runBulk(true),
+        'sites-view-clear': () => { Object.assign(siteView, { built: '', plugin: '', status: '', host: '' , cf: '' }); setSiteView('sort', siteView.sort); },
         'audit-all': async () => {
             if (!confirm('Start a site audit of ALL ' + siteList.length + ' sites? They run as workers are free, up to the limit at once; the rest wait their turn.')) return;
             try {

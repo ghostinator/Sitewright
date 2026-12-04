@@ -82,3 +82,15 @@ test('sync job: unknown site fails cleanly; a secret that cannot be decrypted re
     try { SiteSync::handleJob(['site_id' => $id]); ok(false, 'should fail'); } catch (Sitewright\Core\JobFailedException $e) { ok(str_contains($e->getMessage(), 'cannot be decrypted') || str_contains($e->getMessage(), 'unreadable'), $e->getMessage()); }
     eq($db->fetchOne('SELECT last_status FROM sw_sites WHERE id = :i', ['i' => $id])['last_status'], 'error');
 });
+test('sites API: what runs the site decides whether a plugin secret is made; the plugin links follow the version in the plugin files; the list says host account and Cloudflare', function () use ($as, $base, $db) {
+    $a = $as('root', 'root passphrase long here', $base); $db->query('TRUNCATE sw_sites'); $db->query('TRUNCATE sw_hosting_accounts'); $db->query('TRUNCATE sw_cloudflare_snapshot');
+    $w = $a->api('POST', '/api/sites', ['name' => 'W', 'base_url' => 'https://w.example', 'kind' => 'wordpress']); eq($w['status'], 201); ok(isset($w['json']['data']['secret']));
+    foreach (['piwigo', 'discourse', 'other'] as $k) { $r = $a->api('POST', '/api/sites', ['name' => $k, 'base_url' => "https://$k.example", 'kind' => $k]); eq($r['status'], 201, $r['body']); ok(!isset($r['json']['data']['secret']), "$k makes no plugin secret"); eq((int)$db->fetchOne('SELECT sync_enabled FROM sw_sites WHERE name = :n', ['n' => $k])['sync_enabled'], 0); }
+    eq($a->api('POST', '/api/sites', ['name' => 'B', 'base_url' => 'https://b.example', 'kind' => 'joomla'])['status'], 400);
+    eq($a->api('POST', '/api/sites', ['name' => 'N', 'base_url' => 'https://n.example', 'wordpress' => false])['status'], 201, 'the old flag still works');
+    $aid = (int)$db->insert('hosting_accounts', ['name' => 'Main', 'kind' => 'cpanel', 'host' => 'h.example', 'port' => 2083, 'username' => 'bob', 'secret_enc' => '']); $db->query('UPDATE sw_sites SET hosting_account_id = :a WHERE name = :n', ['a' => $aid, 'n' => 'other']);
+    $db->insert('cloudflare_snapshot', ['site_id' => (int)$db->fetchOne('SELECT id FROM sw_sites WHERE name = "W"')['id'], 'area' => 'zone', 'zone_id' => str_repeat('a', 32), 'zone_name' => 'w.example', 'data' => null, 'error' => null, 'fetched_at' => '2026-12-01 00:00:00']);
+    $rows = array_column($a->api('GET', '/api/sites')['json']['data']['sites'], null, 'name'); eq($rows['other']['host_account'], 'Main'); eq($rows['W']['host_account'], null); eq([$rows['W']['on_cloudflare'], $rows['other']['on_cloudflare']], [true, false]);
+    $p = $a->api('GET', '/api/sites/plugins')['json']['data'];
+    foreach (['wordpress' => 'plugin-v', 'piwigo' => 'piwigo-plugin-v'] as $k => $tag) { ok(preg_match('/^\d+\.\d+\.\d+$/D', (string)$p[$k]['version']) === 1, "$k version read"); ok(str_contains($p[$k]['zip'], "/download/$tag{$p[$k]['version']}/"), "$k zip link built from the version"); ok(str_contains($p[$k]['page'], 'releases?q=')); }
+});

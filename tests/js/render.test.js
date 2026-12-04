@@ -62,7 +62,7 @@ for (const p of PAYLOADS) {
     for (const [name, run] of Object.entries(cases)) {
       box.replaceChildren();
       run();
-      if (name === 'sites') { assert.deepEqual([...new Set([...box.querySelectorAll('input,select')].map(c => c.className || c.id))].sort(), ['bulk-action', 'site-pick', 'sites-pick-all'], 'only the bulk controls'); box.querySelectorAll('input,select').forEach(c => c.remove()); }   // real controls (the bulk bar and a box per site), not injected markup
+      if (name === 'sites') { assert.deepEqual([...new Set([...box.querySelectorAll('input,select')].map(c => c.className || c.id))].sort(), ['bulk-action', 'site-pick', 'site-view', 'sites-pick-all'], 'only the bulk controls and the list view choices'); box.querySelectorAll('input,select').forEach(c => c.remove()); }   // real controls (the bulk bar and a box per site), not injected markup
       assertInert(box, p, name);
       assert.ok(box.textContent.includes(p) || name === 'sitemap' || name === 'content', `${name}: payload should be visible as plain text`);
     }
@@ -1553,4 +1553,25 @@ test('Hosting: websites found on an account are listed as text with ready ones t
   SW.renderFoundSites(box, 3, { capped: true, unlisted: [{ domain: 'new.example', kind: 'WordPress', ready: true, sub: false, zone: true, note: 'ok' }, { domain: 'api.new.example', kind: 'PHP site', ready: true, sub: true, zone: false, note: 'x' }, { domain: '<img src=x>.example', kind: 'Unknown', ready: false, sub: false, zone: null, note: '<b>y</b>' }] });
   assert.deepEqual([...box.querySelectorAll('input')].map(i => i.checked), [true, false, false]); assert.equal(box.querySelectorAll('[data-action="hosting-add-found"]').length, 1); assert.match(box.textContent, /first 40/); assert.equal(box.querySelector('img'), null); assert.equal(box.querySelector('b'), null);
   SW.renderFoundSites(box, 3, { unlisted: [] }); assert.equal(box.textContent, '');
+});
+
+test('Sites list: sort and filters draw only the matching rows, Select all reaches only those, an empty match keeps the toolbar with a way back, the choices survive a reload of the list', () => {
+  const { dom, SW, box } = load(); const d = dom.window.document;
+  const base = { base_url: 'https://x.example', last_sync_at: null, plugin_version: null, last_error: null, last_status: 'ok', created_at: '2026-01-01 00:00:00', discourse: false, piwigo: false, piwigo_plugin: null, host_account: null, on_cloudflare: false };
+  const sites = [{ ...base, id: 1, name: 'B Blog', platform: 'WordPress 6.5', sync_enabled: 1, host_account: 'Main' }, { ...base, id: 2, name: 'A Gallery', platform: 'Piwigo', piwigo: true, sync_enabled: 0, piwigo_plugin: { status: 'ok', version: '1.4.0' }, on_cloudflare: true }, { ...base, id: 3, name: 'C Plain', platform: null, sync_enabled: 0, last_error: 'boom' }];
+  SW.renderSites(box, sites, false); const names = () => [...box.querySelectorAll('.site-pick')].map(c => c.getAttribute('aria-label'));
+  assert.deepEqual(names(), ['Select A Gallery', 'Select B Blog', 'Select C Plain']);
+  const pick = (key, v) => SW.setSiteView(key, v);
+  pick('sort', 'attention'); assert.equal(names()[0], 'Select C Plain');
+  assert.deepEqual([...box.querySelectorAll('select[data-key="built"] option')].map(o => o.value), ['', 'Not read yet', 'Piwigo', 'WordPress'], 'families, not raw platform strings');
+  pick('built', 'WordPress'); assert.deepEqual(names(), ['Select B Blog']); assert.equal(box.querySelectorAll('.site-pick').length, 1, 'hidden sites are not in the page at all, so Select all and ticks cannot reach them');
+  pick('plugin', 'Piwigo plugin'); assert.match(box.textContent, /No site matches/); assert.ok(box.querySelector('[data-action="sites-view-clear"]'), 'a way back is drawn'); assert.equal(box.querySelector('#bulk-action'), null);
+  ['built', 'plugin', 'status', 'host', 'cf'].forEach(k => SW.setSiteView(k, '')); assert.equal(names().length, 3);
+  pick('cf', 'yes'); assert.deepEqual(names(), ['Select A Gallery']); pick('cf', ''); pick('host', 'Main'); assert.deepEqual(names(), ['Select B Blog']); pick('host', '');
+  pick('status', 'attention'); SW.renderSites(box, sites, false); assert.deepEqual(names(), ['Select C Plain'], 'a reload of the list keeps the view');
+});
+
+test('Add site form: the choice shows the plugin download from the server, no hardcoded version is left', () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../public/assets/js/app.js'), 'utf8');
+  assert.equal(/releases\/download\/piwigo-plugin-v/.test(src), false); assert.equal(/id: 'site-wordpress'|#site-wordpress/.test(src), false);
 });
