@@ -32,6 +32,13 @@ final class HostingController
         $r = HostingStatus::find(Validator::id($params['id'] ?? null), $apply, $this->user()); Response::success($apply ? ($r['tied'] . ' site' . ($r['tied'] === 1 ? '' : 's') . ' tied') : 'Sites found', $r);
     }
 
+    /** Adds the chosen websites found on the account as sites. */
+    public function discoverAdd(array $params): never
+    {
+        $in = Request::json(); $d = is_array($in['domains'] ?? null) ? array_values(array_filter($in['domains'], 'is_string')) : []; if (!$d) { Validator::fail('domains', 'choose at least one domain'); }
+        $r = HostingDiscover::add(Validator::id($params['id'] ?? null), $d, $this->user()); Response::success($r['added'] . ' site' . ($r['added'] === 1 ? '' : 's') . ' added and tied', $r);
+    }
+
     public function status(array $params): never { Response::success('Hosting', HostingStatus::forSite(Validator::id($params['id'] ?? null))); }
 
     public function fileView(array $params): never { Response::success('File', HostedFiles::view(Validator::id($params['id'] ?? null), (string)($params['name'] ?? ''))); }

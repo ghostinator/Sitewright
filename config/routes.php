@@ -132,6 +132,7 @@ return [
     ['POST',   '/api/hosting/{id}/test', $C . 'HostingController@test', ['role' => 'admin']],
     ['DELETE', '/api/hosting/{id}', $C . 'HostingController@delete', ['role' => 'admin']],
     ['POST',   '/api/hosting/{id}/find', $C . 'HostingController@find', ['role' => 'admin']],
+    ['POST',   '/api/hosting/{id}/add-found', $C . 'HostingController@discoverAdd', ['role' => 'admin']],
     ['GET',    '/api/sites/{id}/hosting', $C . 'HostingController@status', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/hosting', $C . 'HostingController@link', ['role' => 'admin']],
     ['GET',    '/api/sites/{id}/hosting/file/{name}', $C . 'HostingController@fileView', ['role' => 'admin']],

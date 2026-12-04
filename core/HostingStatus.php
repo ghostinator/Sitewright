@@ -48,7 +48,7 @@ final class HostingStatus
 
     /**
      * The sites whose domain is on the account, found by asking the host for its domains. Preview lists them; apply ties the ones not already tied to another account.
-     * @return array{domains:int,matches:list<array{id:int,name:string,domain:string,docroot:string,state:string,serves:string}>,tied:int}  (state elsewhere: listed on the account, but the site's address points at another server, so it is not tied)
+     * @return array{domains:int,matches:list<array{id:int,name:string,domain:string,docroot:string,state:string,serves:string}>,tied:int,unlisted:list<array<string,mixed>>,capped:bool}  (state elsewhere: listed on the account, but the site's address points at another server, so it is not tied)
      */
     public static function find(int $accountId, bool $apply, array $user): array
     {
@@ -67,7 +67,8 @@ final class HostingStatus
             if ($state === 'already' || $state === 'tied') { HostingAccounts::saveDocroot((int)$s['id'], $roots[$dom]); }
             $out[] = ['id' => (int)$s['id'], 'name' => (string)$s['name'], 'domain' => $dom, 'docroot' => $roots[$dom], 'state' => $state, 'serves' => $serves];
         }
-        return ['domains' => count($roots), 'matches' => $out, 'tied' => $tied];
+        $sc = HostingDiscover::scan(CpanelClient::forAccount($a), $roots);
+        return ['domains' => count($roots), 'matches' => $out, 'tied' => $tied, 'unlisted' => $sc['list'], 'capped' => $sc['capped']];
     }
 
     /** @return array{account:?string,domain_found:bool,docroot:?string,note:string} */

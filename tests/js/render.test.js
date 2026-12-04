@@ -1547,3 +1547,10 @@ test('Redirect Rules page: redirects on every Cloudflare domain, with the ones t
   SW.renderRedirectAll(box, { rows: [{ zone: 'old.example', site: null, kind: 'rule', what: 'to art', when: '(http.host eq "old.example")', to: 'https://art.example/', enabled: true }, { zone: 'x<img src=x>.example', site: 'Shop', kind: 'page rule', what: 'Page rule', when: 'a/*', to: 'https://b.example', enabled: false }, { zone: 'quiet.example', site: null, kind: 'none', what: '', when: '', to: '', enabled: true }, { zone: 'bad.example', site: null, kind: 'error', what: 'Not read: no access', when: '', to: '', enabled: false }] });
   assert.equal(box.querySelectorAll('tbody tr').length, 2); assert.match(box.textContent, /not a site here/); assert.match(box.textContent, /No redirects on: quiet.example/); assert.match(box.textContent, /bad.example \(no access\)/); assert.equal(box.querySelector('img'), null);
 });
+
+test('Hosting: websites found on an account are listed as text with ready ones ticked; nothing found shows nothing', () => {
+  const { SW, box } = load();
+  SW.renderFoundSites(box, 3, { capped: true, unlisted: [{ domain: 'new.example', kind: 'WordPress', ready: true, sub: false, zone: true, note: 'ok' }, { domain: 'api.new.example', kind: 'PHP site', ready: true, sub: true, zone: false, note: 'x' }, { domain: '<img src=x>.example', kind: 'Unknown', ready: false, sub: false, zone: null, note: '<b>y</b>' }] });
+  assert.deepEqual([...box.querySelectorAll('input')].map(i => i.checked), [true, false, false]); assert.equal(box.querySelectorAll('[data-action="hosting-add-found"]').length, 1); assert.match(box.textContent, /first 40/); assert.equal(box.querySelector('img'), null); assert.equal(box.querySelector('b'), null);
+  SW.renderFoundSites(box, 3, { unlisted: [] }); assert.equal(box.textContent, '');
+});

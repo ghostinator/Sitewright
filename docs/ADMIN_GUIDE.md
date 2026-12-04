@@ -369,4 +369,6 @@ Only an account's owner-chosen host is contacted, and only when you press a butt
 
 
 
+**Finding websites on a host.** *Find my sites here* (on the account, Hosting, Settings) also lists the domains of the account that are not sites in Sitewright yet. For each it lists the folder (names only, read only) and says what is there: WordPress, Piwigo, a PHP or static site, or nothing usable. Ready ones that are not subdomains come ticked; press *Add the ticked sites*. They are added without the plugin. A site is tied to the account at once only if its name is not on Cloudflare and its address points at this host; the others are added untied with a Cloudflare read queued, and pressing *Find my sites here* again after that ties them (it never ties a site whose address points at another server). At most 40 domains are looked at per press.
+
 **What Sitewright reads from a host is kept.** Whenever Sitewright asks a host something (Test connection, Find my sites here, Where is it?, publishing), it saves the answer: each account's domains with their folders, and each site's document root, with the time it was read. The Hosting page shows them without asking the host again ("Folder on the host" under each site, and a *Domains on this account* list on each account). Press the button again to refresh them. Tying a site to a different account clears its saved folder.
