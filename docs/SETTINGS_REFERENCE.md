@@ -141,6 +141,7 @@ How long records are kept and how much is logged.
 
 | Setting | Key | Default | Allowed | Environment variable | Notes |
 |---|---|---|---|---|---|
+| Scan my SSH servers once a day | `ssh.daily_scan` | on | bool |  | On: once a day every connected server is scanned with all six checks (services, web sites, folders, PHP, databases, ports) and the result is saved, so the history builds up by itself and a manual Scan shows what changed. Needs the current sitewright-ro on the server. Off: only the Scan button saves. |
 | Hide e-mail addresses in server container logs | `ssh.logs_hide_emails` | off | bool |  | Off by default: the log of a container on one of your own servers is shown as it is. On: anything that looks like an e-mail address is shown as [email]. The log is read when you press the button and is not stored. |
 | Keep raw copies of host logs for | `hosting.raw_days` | 30 | 1 to 365 days |  | The last raw copy of a site's PHP error log and access log read from its host is kept so it can be shown and downloaded by administrators. Email addresses are removed first. Older copies are deleted automatically. |
 | Keep 404 entries | `retention_days_404` | 90 | 1 to 3650 days |  | Older entries are deleted automatically. |

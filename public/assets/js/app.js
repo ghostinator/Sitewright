@@ -627,7 +627,7 @@
     }
     /** The result of "Look around this server": what each ticked check found (read live, never stored). */
     function renderScan(box, d) {
-        const c = d.checks || {}, ch = d.changes || {}, out = [muted('Read just now from the server and saved (the newest 20 scans of each check are kept) so the next scan can show what changed.')], none = t => muted(t);
+        const c = d.checks || {}, ch = d.changes || {}, out = [muted('Read just now from the server and saved (the newest 90 scans of each check are kept) so the next scan can show what changed.')], none = t => muted(t);
         const chg = k => { const x = ch[k]; if (!x) return null; if (x.first) return muted('First saved scan: nothing to compare with yet.'); const since = ' since ' + x.since + ' UTC'; if (!x.added.length && !x.removed.length) return muted('No change' + since + '.'); return el('p', {}, el('strong', { text: 'Changed' + since + ': ' }), x.added.length ? '+ ' + x.added.join(', ') + '  ' : '', x.removed.length ? '− ' + x.removed.join(', ') : ''); };
         if (c.web) out.push(el('h5', { text: 'Web server sites' }), c.web.length ? useTable(['Config', 'Names', 'Serves', 'Sitewright'], c.web.map(b => [b.file.split('/').slice(-2).join('/'), b.names.join(', ') || '-', b.proxy ? 'proxy to ' + b.proxy : (b.root || '-'), (b.matches || []).map(m => m.name + ': ' + (m.site ? m.site.name : 'not in Sitewright')).join('; ') || '-'])) : none('No readable web server config found (nginx or apache).'), chg('web'));
         if (c.services) out.push(el('h5', { text: 'Running services (' + c.services.length + ')' }), c.services.length ? el('p', { text: c.services.join(', ') }) : none('None listed.'), chg('services'));

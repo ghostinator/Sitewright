@@ -118,7 +118,7 @@ test('the real sitewright-ro only runs the six fixed discover words', function (
     }
     foreach (SshHost::CHECKS as $c) { $o = []; exec('SSH_ORIGINAL_COMMAND=' . escapeshellarg('discover ' . $c) . ' sh ' . escapeshellarg($w) . ' 2>/dev/null', $o, $code); eq($code, 0, $c); }
 });
-test('saved scans: the next scan shows what changed per check, a failed scan stores nothing, only the newest 20 are kept, deleting the server removes them', function () use ($reset, $db, $ed) {
+test('saved scans: the next scan shows what changed per check, a failed scan stores nothing, only the newest 90 are kept, deleting the server removes them', function () use ($reset, $db, $ed) {
     $reset(); $id = SshHost::create('Web', '100.64.1.2', 22, 'sitewright', $ed)['id']; SshHost::pin($id, 'x ' . 'SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP+', $ed);
     $r = SshHost::discover($id, ['web']); eq($r['changes']['web'], ['first' => true]);
     try { SshHost::discover($id, ['web', 'ports']); ok(false); } catch (JobFailedException $e) { ok(true); }
@@ -126,6 +126,13 @@ test('saved scans: the next scan shows what changed per check, a failed scan sto
     $r = SshHost::discover($id, ['web']); eq($r['changes']['web']['added'], []); eq($r['changes']['web']['removed'], []); ok(isset($r['changes']['web']['since']));
     eq(SshHost::diffScan('services', ['nginx', 'sshd'], ['nginx', 'redis']), ['added' => ['redis'], 'removed' => ['sshd']]);
     eq(SshHost::diffScan('web', [['names' => ['a.example.test'], 'root' => '/var/www/a', 'proxy' => '']], [['names' => ['a.example.test'], 'root' => '', 'proxy' => 'http://127.0.0.1:1']]), ['added' => ['a.example.test → proxy http://127.0.0.1:1'], 'removed' => ['a.example.test → /var/www/a']]);
-    for ($i = 0; $i < 25; $i++) { SshHost::discover($id, ['web']); } eq((int)$db->fetchOne("SELECT COUNT(*) n FROM sw_ssh_scans WHERE scan_kind = 'web'")['n'], SshHost::KEEP_SCANS);
+    for ($i = 0; $i < SshHost::KEEP_SCANS + 5; $i++) { SshHost::discover($id, ['web']); } eq((int)$db->fetchOne("SELECT COUNT(*) n FROM sw_ssh_scans WHERE scan_kind = 'web'")['n'], SshHost::KEEP_SCANS);
     HostingAccounts::delete($id, $ed); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_ssh_scans')['n'], 0);
+});
+test('the daily scan: once per server per day, never repeated after a failed try, off with the setting', function () use ($reset, $db, $ed) {
+    $reset(); $id = SshHost::create('Web', '100.64.1.2', 22, 'sitewright', $ed)['id']; eq(SshHost::scanDue(), 0);
+    SshHost::pin($id, 'x ' . 'SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP+', $ed);
+    Config::set('ssh', ['daily_scan' => false]); eq(SshHost::scanDue(), 0); Config::set('ssh', ['daily_scan' => true]);
+    eq(SshHost::scanDue(), 1); ok($db->fetchOne('SELECT scan_at FROM sw_hosting_accounts')['scan_at'] !== null); eq(SshHost::scanDue(), 0);
+    $db->query("UPDATE sw_hosting_accounts SET scan_at = '2020-01-01 00:00:00'"); eq(SshHost::scanDue(), 1);
 });

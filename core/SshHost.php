@@ -214,6 +214,20 @@ final class SshHost
         return $n;
     }
 
+    /** Once a day (22 hours after the last try), scans each pinned SSH server with every check and saves it. A failure is only logged; the try time is written first so it is never repeated every minute. */
+    public static function scanDue(): int
+    {
+        if (!Config::get('ssh.daily_scan')) { return 0; }
+        $db = Database::getInstance(); $n = 0;
+        $rows = $db->fetchAll('SELECT id FROM `' . $db->t('hosting_accounts') . "` WHERE kind = 'ssh' AND CHAR_LENGTH(ssh_hostkey) > 0 AND (scan_at IS NULL OR scan_at < :c) LIMIT 2", ['c' => gmdate('Y-m-d H:i:s', time() - 22 * 3600)]);
+        foreach ($rows as $r) {
+            $db->update('hosting_accounts', ['scan_at' => gmdate('Y-m-d H:i:s')], ['id' => (int)$r['id']]); $n++;
+            try { self::discover((int)$r['id'], self::CHECKS); }
+            catch (\Throwable $e) { Logger::error('ssh_scan', ['account' => (int)$r['id'], 'error' => $e->getMessage()]); }
+        }
+        return $n;
+    }
+
     /** Reads facts and containers, keeps the shaped result. @return array<string,mixed> */
     public static function read(int $id): array
     {
@@ -250,7 +264,7 @@ final class SshHost
         return ['checks' => $out, 'changes' => $changes];
     }
 
-    public const KEEP_SCANS = 20;
+    public const KEEP_SCANS = 90;
 
     /** Stores each check's parsed result and returns, per check, what changed since its previous saved scan. @param array<string,mixed> $out @return array<string,array<string,mixed>> */
     private static function saveScan(int $accountId, array $out): array
@@ -260,7 +274,7 @@ final class SshHost
             $prev = $db->fetchOne("SELECT data_json, read_at FROM `$t` WHERE hosting_account_id = :a AND scan_kind = :k ORDER BY id DESC LIMIT 1", ['a' => $accountId, 'k' => $kind]);
             $ch[$kind] = $prev === null ? ['first' => true] : ['since' => (string)$prev['read_at']] + self::diffScan((string)$kind, (array)json_decode((string)$prev['data_json'], true), (array)$data);
             $db->insert('ssh_scans', ['hosting_account_id' => $accountId, 'scan_kind' => $kind, 'data_json' => json_encode($data, JSON_UNESCAPED_SLASHES), 'read_at' => $now]);
-            $old = array_column($db->fetchAll("SELECT id FROM `$t` WHERE hosting_account_id = :a AND scan_kind = :k ORDER BY id DESC LIMIT 200", ['a' => $accountId, 'k' => $kind]), 'id');
+            $old = array_column($db->fetchAll("SELECT id FROM `$t` WHERE hosting_account_id = :a AND scan_kind = :k ORDER BY id DESC LIMIT 400", ['a' => $accountId, 'k' => $kind]), 'id');
             foreach (array_slice($old, self::KEEP_SCANS) as $id) { $db->delete('ssh_scans', ['id' => (int)$id]); }
         }
         return $ch;
