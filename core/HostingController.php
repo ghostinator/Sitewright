@@ -39,6 +39,12 @@ final class HostingController
         $r = HostingDiscover::add(Validator::id($params['id'] ?? null), $d, $this->user()); Response::success($r['added'] . ' site' . ($r['added'] === 1 ? '' : 's') . ' added and tied', $r);
     }
 
+    public function pluginCheck(array $params): never { Response::success('Plugin on the host', HostingPlugin::check(Validator::id($params['id'] ?? null))); }
+
+    public function pluginInstall(array $params): never { $r = HostingPlugin::install(Validator::id($params['id'] ?? null), $this->user()); Response::success($r['message'], $r); }
+
+    public function pluginRemove(array $params): never { $r = HostingPlugin::remove(Validator::id($params['id'] ?? null), $this->user()); Response::success($r['message'], $r); }
+
     public function status(array $params): never { Response::success('Hosting', HostingStatus::forSite(Validator::id($params['id'] ?? null))); }
 
     public function fileView(array $params): never { Response::success('File', HostedFiles::view(Validator::id($params['id'] ?? null), (string)($params['name'] ?? ''))); }

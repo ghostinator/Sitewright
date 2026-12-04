@@ -308,7 +308,7 @@
             el('small', { class: 'text-muted break-all', text: Number(s.sync_enabled) === 0 ? s.base_url + (s.piwigo_plugin ? ' | Sitewright plugin for Piwigo' + (s.piwigo_plugin.version ? ' ' + s.piwigo_plugin.version : '') : ' | analysed and monitored from here, no plugin') + (s.platform ? ' | built with ' + s.platform : '')
                 : s.base_url + ' | last sync: ' + (s.last_sync_at || 'never') + (s.plugin_version ? ' | plugin ' + s.plugin_version : '') }),
             s.last_error ? el('div', { class: 'alert alert-error', text: s.last_error }) : null],
-            [smallButton('Setup guide', 'site-profile', s.id, 'btn-primary')].concat(Number(s.sync_enabled) === 0 ? [].concat(s.discourse ? [smallButton('Discourse', 'discourse-open', s.id)] : [], s.piwigo ? [smallButton('Piwigo', 'piwigo-open', s.id)] : [], /WordPress/i.test(s.platform || '') ? [smallButton('Connect plugin', 'site-enable-plugin', s.id)] : []) : [smallButton('Sync now', 'site-sync', s.id), smallButton('New secret', 'site-rotate', s.id)]).concat(cloudflareReady ? [smallButton('Cloudflare', 'cloudflare-open', s.id)] : []).concat([smallButton('Clarity', 'clarity-open', s.id)]).concat([deleteButton('delete-site', s.id)]))));
+            [smallButton('Setup guide', 'site-profile', s.id, 'btn-primary')].concat(Number(s.sync_enabled) === 0 ? [].concat(s.discourse ? [smallButton('Discourse', 'discourse-open', s.id)] : [], s.piwigo ? [smallButton('Piwigo', 'piwigo-open', s.id)] : [], /WordPress/i.test(s.platform || '') ? [smallButton('Connect plugin', 'site-enable-plugin', s.id)] : []) : [smallButton('Sync now', 'site-sync', s.id), smallButton('New secret', 'site-rotate', s.id)]).concat(s.host_account ? [smallButton('Plugin on host', 'host-plugin', s.id)] : []).concat(cloudflareReady ? [smallButton('Cloudflare', 'cloudflare-open', s.id)] : []).concat([smallButton('Clarity', 'clarity-open', s.id)]).concat([deleteButton('delete-site', s.id)]))));
     }
 
     const DISCOURSE_STATS = [['topics_count', 'Topics'], ['posts_count', 'Posts'], ['users_count', 'Members'], ['active_users_30_days', 'Active in 30 days'], ['topics_7_days', 'New topics in 7 days'], ['posts_7_days', 'New posts in 7 days'], ['likes_count', 'Likes']];
@@ -2966,6 +2966,16 @@
         'hf-undo': async t => { if (!confirm('Put the earlier file back on the host?')) return; const box = document.getElementById('hf-edit'); try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id) + '/undo', {}); showToast(r.message, 'success'); renderHostFile(box, await apiRequest('GET', '/sites/' + encodeURIComponent(hfCtx.site) + '/hosting/file/' + encodeURIComponent(t.dataset.id))); } catch (e) { showToast(e.message, 'error'); } },
         'hosting-edit': t => renderHostForm(document.getElementById('hst-form'), hostCtx.accounts.find(a => String(a.id) === t.dataset.id)),
         'hosting-save': async t => { const v = i => { const x = document.getElementById(i); return x ? x.value.trim() : undefined; }; try { await apiRequest('POST', '/hosting', { id: t.dataset.id || undefined, kind: document.getElementById('hst-form').dataset.kind || 'cpanel', name: v('hst-name'), host: v('hst-host'), username: v('hst-user'), endpoint: v('hst-endpoint'), token: v('hst-token') }); showToast('Saved'); loadHosting(); } catch (e) { showToast(e.message, 'error'); } },
+        /** Looks at the host, then offers to put the Sitewright plugin's files on a WordPress or Piwigo site (or take Sitewright's own copy away). Activating and pairing stay the site owner's step. */
+        'host-plugin': async t => {
+            t.disabled = true; const label = t.textContent; t.textContent = 'Asking the host…';
+            try {
+                const base = '/sites/' + encodeURIComponent(t.dataset.id) + '/hosting/plugin', c = await apiRequest('GET', base);
+                if (c.can_remove) { if (confirm('Sitewright put the plugin files in ' + c.folder + '. Move that folder to the host\'s trash?\n\nIt is refused if any file changed since, or if the folder holds a file Sitewright did not put there.')) { const r = await apiRequest('DELETE', base); showToast(r.message || 'Removed'); } }
+                else if (c.can_install) { if (confirm('Put the Sitewright plugin on this ' + c.kind + ' site?\n\n' + c.files + ' file' + (c.files === 1 ? '' : 's') + ' are written to ' + c.folder + ' through your hosting account. Nothing else on the site changes, and the plugin does nothing until you activate it in the site\'s own admin and pair it. You can remove it from here again.')) { const r = await apiRequest('POST', base); showToast(r.message || 'Installed'); } }
+                else showToast(c.reason || 'Nothing to do here.', c.installed ? undefined : 'error');
+            } catch (e) { showToast(e.message, 'error'); } finally { t.disabled = false; t.textContent = label; }
+        },
         'hosting-find': async t => {
             t.disabled = true; const label = t.textContent; t.textContent = 'Asking the host…';
             try {
