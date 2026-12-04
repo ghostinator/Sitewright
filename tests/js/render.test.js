@@ -1627,3 +1627,12 @@ test('SSH card gives a paste-ready command with a Copy button, and copy-box copi
   assert.ok(boxes[0].value.includes("echo 'restrict,from=\"100.2.2.2\""));
   assert.equal(card.querySelectorAll('[data-action="copy-text"]').length, 1);
 });
+
+test('Site tools: a site on an SSH server gets a Server card, and no cPanel tools card', () => {
+  const { SW, box } = load();
+  const a = { id: 3, name: 'Mail', kind: 'ssh', host: '100.64.1.2', port: 22, username: 'sitewright', ssh_pinned: true, ssh_line: null, ssh_facts: { os: 'Debian', uptime_days: 3, load: [0.1, 0.2, 0.3], memory: null, disks: [], containers: [{ name: 'app', image: 'x', state: 'running', status: 'Up' }], reboot: false }, ssh_facts_at: '2026-12-04 10:00:00', sites: [{ id: 1, name: 'Forum' }] };
+  SW.renderHosting(box, [a], [{ id: 1, name: 'Forum' }]);
+  assert.ok(box.textContent.includes('Server: Mail') && box.textContent.includes('Forum'));
+  assert.ok(box.querySelector('[data-action="hosting-test"]'));
+  assert.ok(!box.textContent.includes('Read disk and bandwidth'));
+});

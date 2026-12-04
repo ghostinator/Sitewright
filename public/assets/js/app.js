@@ -513,7 +513,7 @@
                 (a.sites || []).length ? el('ul', { class: 'hst-sites' }, ...a.sites.map(s => el('li', {}, el('span', {}, el('strong', { text: s.name }), s.url ? el('small', { class: 'text-muted', text: ' ' + s.url }) : null, s.docroot ? el('div', { class: 'text-muted hst-root' }, 'Folder on the host: ', el('code', { text: s.docroot }), ' ', el('small', { text: '(read ' + s.docroot_at + ' UTC)' })) : null), el('span', {}, (a.kind === 'mcp' ? '' : smallButton('Where is it?', 'hosting-where', s.id)), ' ', smallButton('Untie', 'hosting-untie', s.id)), el('span', { attrs: { id: 'hst-where-' + s.id }, class: 'text-muted hst-where' })))) : muted('No site is tied to this account yet.'),
                 el('p', {}, tie, ' ', smallButton('Tie', 'hosting-tie', a.id)));
         });
-        const tools = [hostFactsCard(accounts)].filter(Boolean), tab = hostCtx.tab || (accounts.length ? 'tools' : 'settings');
+        const tools = [hostFactsCard(accounts), ...serverCards(accounts)].filter(Boolean), tab = hostCtx.tab || (accounts.length ? 'tools' : 'settings');
         const tb = (id, label) => el('button', { class: 'tab' + (tab === id ? ' tab-on' : ''), attrs: { type: 'button', role: 'tab', 'aria-selected': tab === id ? 'true' : 'false' }, data: { action: 'tab', group: 'hosting', tab: id }, text: label });
         const panel = (id, ...kids) => el('div', { class: tab === id ? '' : 'hidden', data: { tabgroup: 'hosting', tabpanel: id } }, ...kids);
         setContent(box, el('div', { class: 'tabs', attrs: { role: 'tablist', 'aria-label': 'Hosting sections' } }, tb('tools', 'Site tools'), tb('settings', 'Settings: hosting accounts')),
@@ -625,8 +625,14 @@
         setContent(box, el('p', {}, st, ' ', q, ' ', el('label', {}, b, ' bots only'), ' ', smallButton('Filter', 'hfx-log', 'logs')), muted(d.total + ' requests match (newest first, copy taken ' + d.taken_at + ' UTC)'),
             (d.rows || []).length ? useTable(['Time (UTC)', 'Address', 'Request', 'Answer', 'Size', 'Bot', 'Agent'], d.rows.map(r => [r.time || '', r.ip, r.method + ' ' + r.path, r.status, fmtSize(r.bytes), r.bot || '', String(r.ua || '').slice(0, 60)])) : muted('Nothing matches.'));
     }
+    /** Sites that run on a server of your own (SSH): what the server reports, with its sites. The cPanel tools do not apply to them. */
+    function serverCards(accounts) {
+        return accounts.filter(a => a.kind === 'ssh' && (a.sites || []).length).map(a => el('div', { class: 'card' }, el('h4', { text: 'Server: ' + a.name }),
+            el('p', { class: 'text-muted', text: 'Sites here: ' + a.sites.map(x => x.name).join(', ') + '. Read only, over Tailscale. The disk, error-log and mailbox tools of a hosting account do not apply to a server like this.' }),
+            sshCard(a), el('p', {}, smallButton('Read the server now', 'hosting-test', a.id, 'btn-primary'))));
+    }
     function hostFactsCard(accounts) {
-        const tied = accounts.filter(a => a.kind !== 'mcp').flatMap(a => a.sites || []); if (!tied.length) return null;
+        const tied = accounts.filter(a => a.kind !== 'mcp' && a.kind !== 'ssh').flatMap(a => a.sites || []); if (!tied.length) return null;
         const pick = hostSitePick(tied, 'hfx-site'), sel = pick.field;
         if (!pick.site) return el('div', { class: 'card' }, el('h4', { text: 'From your host' }), pick.msg);
         const useBox = el('div', { attrs: { id: 'hfx-use' } });
@@ -639,7 +645,7 @@
         const box = document.getElementById('cert-host'); if (!box) return; clearTimeout(hfxCtx.timer); hfxCtx.ssl = null; hfxCtx.box = null;
         if (!siteId || !isAdmin()) { setContent(box); return; }
         try {
-            const d = await apiRequest('GET', '/hosting'), tied = (d.accounts || []).filter(a => a.kind !== 'mcp').flatMap(a => a.sites || []), me = tied.find(x => x.id === siteId);
+            const d = await apiRequest('GET', '/hosting'), tied = (d.accounts || []).filter(a => a.kind !== 'mcp' && a.kind !== 'ssh').flatMap(a => a.sites || []), me = tied.find(x => x.id === siteId);
             if (!me) { setContent(box, el('div', { class: 'card' }, el('h4', { text: 'This site on its host' }), muted('The site chosen in the Site menu is not tied to a hosting account, so its host certificate cannot be read here. Tie it under Hosting, Settings.'))); return; }
             const out = el('div', { attrs: { id: 'hfx-out' } }), certBox = el('div', { attrs: { id: 'hfx-cert' } }); hfxCtx.box = certBox;
             setContent(box, el('div', { class: 'card' }, el('h4', { text: 'Certificate on the host: ' + me.name }), el('p', { class: 'text-muted', text: 'What the host serves for this site, whether Sitewright keeps it renewed, and the Cloudflare mode. Sitewright keeps a copy of what it reads, with the time.' }), el('p', {}, smallButton('Read certificate', 'hfx-read', 'ssl')), out, certBox));
