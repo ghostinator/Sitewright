@@ -1,0 +1,2 @@
+-- 060: a hosting account can be a server of your own reached over SSH (Tailscale only): its public key (the private half stays encrypted in secret_enc), the pinned host key, and what the read-only wrapper last reported.
+ALTER TABLE `{{prefix}}hosting_accounts` ADD COLUMN `ssh_pub` VARCHAR(400) CHARACTER SET ascii NULL DEFAULT NULL, ADD COLUMN `ssh_hostkey` VARCHAR(600) CHARACTER SET ascii NULL DEFAULT NULL, ADD COLUMN `ssh_facts` MEDIUMTEXT NULL, ADD COLUMN `ssh_facts_at` DATETIME NULL DEFAULT NULL;

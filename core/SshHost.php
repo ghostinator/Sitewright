@@ -1,0 +1,155 @@
+<?php
+declare(strict_types=1);
+
+namespace Sitewright\Core;
+
+/**
+ * A server of your own, read over SSH through Tailscale only (a hosting account of kind "ssh"). Sitewright has no shell there: the key's authorized_keys line forces the wrapper
+ * deploy/ssh-host/sitewright-ro, which answers two words, facts and containers, and nothing else. Read only.
+ * Only an address in Tailscale's ranges is accepted (an IP literal, never a name); the host key is pinned after the owner compares its fingerprint; the private key is kept encrypted,
+ * written to a private temporary folder for the length of one call, and removed.
+ */
+final class SshHost
+{
+    public const WORDS = ['facts', 'containers'];
+    private const USER = '/^[a-z_][a-z0-9_-]{0,31}$/D';
+    /** Replaces the process runner in tests: fn(array $argv, ?string $stdin, int $timeout): array{code:int,out:string,err:string} @var ?callable */
+    public static $exec = null;
+
+    /** Tailscale's own addresses: 100.64.0.0/10 and fd7a:115c:a1e0::/48. */
+    public static function tailnet(string $ip): bool
+    {
+        $b = @inet_pton($ip); if ($b === false) { return false; }
+        if (strlen($b) === 4) { $n = ip2long($ip); return $n !== false && ($n & 0xFFC00000) === 0x64400000; }
+        return substr($b, 0, 6) === hex2bin('fd7a115ca1e0');
+    }
+
+    /** @return array{code:int,out:string,err:string} */
+    private static function run(array $argv, ?string $stdin = null, int $timeout = 20): array
+    {
+        if (self::$exec !== null) { return (self::$exec)($argv, $stdin, $timeout); }
+        $p = proc_open($argv, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['PATH' => '/usr/bin:/bin', 'HOME' => sys_get_temp_dir()]);
+        if (!is_resource($p)) { throw new JobFailedException('Could not start ssh on this server.', 500); }
+        if ($stdin !== null) { fwrite($pipes[0], $stdin); } fclose($pipes[0]); stream_set_blocking($pipes[1], false); stream_set_blocking($pipes[2], false);
+        $out = $err = ''; $end = time() + $timeout;
+        while (time() < $end) {
+            $out .= (string)fread($pipes[1], 65536); $err .= (string)fread($pipes[2], 8192); $st = proc_get_status($p);
+            if (!$st['running']) { $out .= (string)stream_get_contents($pipes[1]); $err .= (string)stream_get_contents($pipes[2]); break; }
+            if (strlen($out) > 262144) { break; } usleep(50000);
+        }
+        $st = proc_get_status($p); if ($st['running']) { proc_terminate($p, 9); $code = 124; } else { $code = (int)$st['exitcode']; }
+        foreach ($pipes as $x) { if (is_resource($x)) { fclose($x); } } proc_close($p);
+        return ['code' => $code, 'out' => substr($out, 0, 262144), 'err' => mb_substr($err, 0, 400)];
+    }
+
+    /** @template T @param callable(string):T $f runs with a private temporary folder that is removed after */
+    private static function tmp(callable $f): mixed
+    {
+        $d = sys_get_temp_dir() . '/sw-ssh-' . bin2hex(random_bytes(8)); if (!mkdir($d, 0700)) { throw new JobFailedException('Could not make a private folder for the key.', 500); }
+        try { return $f($d); } finally { foreach (glob($d . '/*') ?: [] as $x) { @unlink($x); } @rmdir($d); }
+    }
+
+    /** Makes the account and its key. Returns the line to paste into the server's authorized_keys. @return array<string,mixed> */
+    public static function create(string $name, string $ip, int $port, string $user, array $actor): array
+    {
+        $ip = trim($ip); $user = trim($user); $name = trim($name);
+        if ($name === '' || mb_strlen($name) > 100) { throw new JobFailedException('Give the server a name (up to 100 characters).', 400); }
+        if (!self::tailnet($ip)) { throw new JobFailedException('Use the server\'s Tailscale address (100.64.0.0 to 100.127.255.255, or an fd7a:115c:a1e0:: address). Nothing is reached over the public internet.', 400); }
+        if ($port < 1 || $port > 65535 || preg_match(self::USER, $user) !== 1) { throw new JobFailedException('The port or the user name is not valid.', 400); }
+        $db = Database::getInstance();
+        if ($db->fetchOne('SELECT id FROM `' . $db->t('hosting_accounts') . '` WHERE host = :h AND username = :u', ['h' => $ip, 'u' => $user])) { throw new JobFailedException('That server and user are already added.', 409); }
+        [$priv, $pub] = self::tmp(function (string $d): array {
+            $r = self::run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'sitewright', '-f', $d . '/k']); if ($r['code'] !== 0) { throw new JobFailedException('ssh-keygen failed on this server.', 500); }
+            return [(string)file_get_contents($d . '/k'), trim((string)file_get_contents($d . '/k.pub'))];
+        });
+        if (preg_match('/^ssh-ed25519 [A-Za-z0-9+\/=]+ sitewright$/D', $pub) !== 1 || !str_contains($priv, 'PRIVATE KEY')) { throw new JobFailedException('The key could not be made.', 500); }
+        $id = (int)$db->insert('hosting_accounts', ['name' => $name, 'kind' => 'ssh', 'host' => $ip, 'port' => $port, 'username' => $user, 'secret_enc' => '', 'ssh_pub' => $pub]);
+        $db->update('hosting_accounts', ['secret_enc' => Crypto::encrypt($priv, 'hosting:' . $id)], ['id' => $id]);
+        Audit::log('hosting_add', isset($actor['id']) ? (int)$actor['id'] : null, (string)($actor['username'] ?? ''), $name . ' (ssh ' . $user . '@' . $ip . ')');
+        return ['id' => $id, 'authorized_keys' => self::line($pub)];
+    }
+
+    /** The line for authorized_keys: no shell, no forwarding, only the wrapper, only from this Sitewright server (its Tailscale address, when this server knows it). */
+    public static function line(string $pub): string
+    {
+        $r = self::run(['tailscale', 'ip', '-4'], null, 5); $from = $r['code'] === 0 ? trim(strtok($r['out'], "\n") ?: '') : '';
+        return 'restrict,' . (self::tailnet($from) ? 'from="' . $from . '",' : '') . 'command="/usr/local/bin/sitewright-ro" ' . $pub;
+    }
+
+    /** @return array<string,mixed> */
+    private static function account(int $id): array
+    {
+        $db = Database::getInstance(); $a = $db->fetchOne('SELECT id, name, host, port, username, ssh_pub, ssh_hostkey FROM `' . $db->t('hosting_accounts') . "` WHERE id = :i AND kind = 'ssh'", ['i' => $id]);
+        return $a ?? throw new JobFailedException('That is not an SSH server account.', 404);
+    }
+
+    /** What the server's host key is (not stored): the owner compares the fingerprint with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server. @return array{fingerprint:string,pinned:bool} */
+    public static function scan(int $id): array
+    {
+        $a = self::account($id); [$line, $fp] = self::hostKey($a);
+        return ['fingerprint' => $fp, 'pinned' => (string)$a['ssh_hostkey'] === $line];
+    }
+
+    /** @return array{0:string,1:string} the known_hosts line and its fingerprint */
+    private static function hostKey(array $a): array
+    {
+        if (!self::tailnet((string)$a['host'])) { throw new JobFailedException('This address is not a Tailscale address.', 400); }
+        $r = self::run(['ssh-keyscan', '-T', '8', '-t', 'ed25519', '-p', (string)(int)$a['port'], (string)$a['host']]); $line = '';
+        foreach (explode("\n", $r['out']) as $l) { if (preg_match('/^(\S+) ssh-ed25519 [A-Za-z0-9+\/=]+$/D', trim($l)) === 1) { $line = trim($l); break; } }
+        if ($line === '') { throw new JobFailedException('The server gave no host key. Is it on Tailscale and is sshd listening on that port?', 502); }
+        $fp = self::tmp(function (string $d) use ($line): string { file_put_contents($d . '/kh', $line . "\n"); $x = self::run(['ssh-keygen', '-l', '-f', $d . '/kh']); return preg_match('/SHA256:[A-Za-z0-9+\/]+/', $x['out'], $m) === 1 ? $m[0] : ''; });
+        if ($fp === '') { throw new JobFailedException('The host key could not be read.', 502); }
+        return [$line, $fp];
+    }
+
+    /** Pins the host key, but only if it still has the fingerprint the owner confirmed. */
+    public static function pin(int $id, string $fingerprint, array $actor): void
+    {
+        $a = self::account($id); [$line, $fp] = self::hostKey($a);
+        if (!hash_equals($fp, trim($fingerprint))) { throw new JobFailedException('The server\'s key is not the one you confirmed (' . $fp . '). Nothing was pinned.', 409); }
+        $db = Database::getInstance(); $db->update('hosting_accounts', ['ssh_hostkey' => $line], ['id' => $id]);
+        Audit::log('hosting_edit', isset($actor['id']) ? (int)$actor['id'] : null, (string)($actor['username'] ?? ''), 'pinned the host key of ' . $a['name']);
+    }
+
+    /** One word to the wrapper. @throws JobFailedException */
+    public static function word(int $id, string $word): string
+    {
+        if (!in_array($word, self::WORDS, true)) { throw new JobFailedException('Not an allowed word.', 400); }
+        $a = self::account($id); if ((string)$a['ssh_hostkey'] === '') { throw new JobFailedException('Confirm the server\'s host key first.', 409); }
+        if (!self::tailnet((string)$a['host'])) { throw new JobFailedException('This address is not a Tailscale address.', 400); }
+        $key = HostingAccounts::token($id);
+        $r = self::tmp(function (string $d) use ($a, $key, $word): array {
+            file_put_contents($d . '/k', rtrim($key) . "\n"); chmod($d . '/k', 0600); file_put_contents($d . '/kh', $a['ssh_hostkey'] . "\n");
+            return self::run(['ssh', '-F', '/dev/null', '-i', $d . '/k', '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=' . $d . '/kh', '-o', 'GlobalKnownHostsFile=/dev/null',
+                '-o', 'ControlMaster=no', '-o', 'ProxyCommand=none', '-o', 'ConnectTimeout=10', '-o', 'LogLevel=ERROR', '-p', (string)(int)$a['port'], '--', $a['username'] . '@' . $a['host'], $word], null, 25);
+        });
+        if ($r['code'] !== 0) { throw new JobFailedException('The server did not answer "' . $word . '"' . ($r['code'] === 124 ? ' in time' : '') . ': ' . ($r['err'] !== '' ? $r['err'] : 'exit ' . $r['code']), 502); }
+        return $r['out'];
+    }
+
+    /** Reads facts and containers, keeps the shaped result. @return array<string,mixed> */
+    public static function read(int $id): array
+    {
+        $f = self::parseFacts(self::word($id, 'facts')); $f['containers'] = self::parseContainers(self::word($id, 'containers'));
+        $db = Database::getInstance(); $db->update('hosting_accounts', ['ssh_facts' => json_encode($f, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'ssh_facts_at' => gmdate('Y-m-d H:i:s')], ['id' => $id]);
+        return $f;
+    }
+
+    /** @return array<string,mixed> */
+    public static function parseFacts(string $t): array
+    {
+        $sec = []; $cur = ''; foreach (explode("\n", $t) as $l) { if (str_starts_with($l, '== ')) { $cur = trim(substr($l, 3)); $sec[$cur] = []; } elseif ($cur !== '' && trim($l) !== '') { $sec[$cur][] = rtrim($l); } }
+        $up = (float)(explode(' ', $sec['uptime'][0] ?? '0')[0]); $ld = array_map('floatval', array_slice(explode(' ', $sec['load'][0] ?? ''), 0, 3));
+        $mem = null; foreach ($sec['memory'] ?? [] as $l) { if (preg_match('/^Mem:\s+(\d+)\s+(\d+)/', $l, $m) === 1 && (int)$m[1] > 0) { $mem = ['total_mb' => (int)$m[1], 'used_percent' => (int)round((int)$m[2] / (int)$m[1] * 100)]; } }
+        $disks = []; foreach (array_slice($sec['disk'] ?? [], 1) as $l) { if (preg_match('/^\S+\s+\d+\s+\d+\s+\d+\s+(\d+)%\s+(\S+)$/', $l, $m) === 1 && count($disks) < 12) { $disks[] = ['mount' => mb_substr($m[2], 0, 80), 'percent' => (int)$m[1]]; } }
+        return ['uptime_days' => (int)floor($up / 86400), 'load' => $ld, 'os' => mb_substr(($sec['os'][0] ?? '') . (isset($sec['os'][1]) ? ' (kernel ' . $sec['os'][1] . ')' : ''), 0, 120), 'memory' => $mem, 'disks' => $disks, 'reboot' => ($sec['reboot'][0] ?? '') === 'yes'];
+    }
+
+    /** @return list<array<string,string>> */
+    public static function parseContainers(string $t): array
+    {
+        $out = []; foreach (explode("\n", $t) as $l) { $j = json_decode(trim($l), true); if (!is_array($j) || !isset($j['Names'])) { continue; } if (count($out) >= 60) { break; }
+            $out[] = ['name' => mb_substr((string)$j['Names'], 0, 80), 'image' => mb_substr((string)($j['Image'] ?? ''), 0, 120), 'state' => mb_substr((string)($j['State'] ?? ''), 0, 20), 'status' => mb_substr((string)($j['Status'] ?? ''), 0, 60)]; }
+        return $out;
+    }
+}

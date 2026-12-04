@@ -122,7 +122,7 @@ final class HostingPlugin
         } catch (JobFailedException $e) {
             $undone = 'The folder was moved to the host\'s trash again.';
             try { self::trashDir($c, $parent, $name); self::markUndone($siteId, $parent . '/' . $name . '/'); } catch (JobFailedException) { $undone = 'The folder ' . $sub . '/' . $name . ' could not be removed; remove it in the host\'s file manager.'; }
-            throw new JobFailedException('The install stopped: ' . $e->getMessage() . ' ' . $undone, $e->getCode() ?: 502);
+            throw new JobFailedException('The install stopped: ' . $e->getMessage() . ' ' . $undone, $e->httpStatus);
         }
         Audit::log('hosting_plugin_install', isset($user['id']) ? (int)$user['id'] : null, (string)($user['username'] ?? ''), 'site #' . $siteId . ', ' . $kind . ' plugin, ' . count($files) . ' files');
         return ['message' => count($files) . ' plugin files are on the site in ' . $sub . '/' . $name . '. Next, in the site\'s own admin: ' . ($kind === 'WordPress' ? 'Plugins, activate Sitewright' : 'Administration, Plugins, Install then Activate Sitewright') . ', then make the secret and paste it into Sitewright to pair.', 'files' => count($files), 'folder' => $parent . '/' . $name];

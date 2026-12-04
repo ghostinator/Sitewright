@@ -1606,3 +1606,11 @@ test('Dashboard: one site shows where it runs and when that was read; a site wit
   const { dom, SW } = load(); const doc = dom.window.document; doc.body.insertAdjacentHTML('beforeend', '<div id="site-runs" class="card hidden"></div>');
   SW.renderSiteRuns(); assert.ok(doc.getElementById('site-runs').classList.contains('hidden'));
 });
+
+test('Hosting: an SSH server card shows the key line until the host key is pinned, then the facts; no secret in the card', () => {
+  const { SW } = load(); const a = { id: 3, name: 'Mail', kind: 'ssh', host: '100.64.1.2', port: 22, username: 'sitewright', ssh_pinned: false, ssh_line: 'restrict,from="100.100.0.9",command="/usr/local/bin/sitewright-ro" ssh-ed25519 AAAA sitewright', ssh_facts: null };
+  let n = SW.sshCard(a); assert.equal(n.querySelector('textarea').value, a.ssh_line); assert.ok(n.querySelector('[data-action="ssh-scan"]'));
+  const bad = '<img src=x onerror=alert(1)>';
+  n = SW.sshCard({ ...a, ssh_pinned: true, ssh_line: null, ssh_facts_at: '2026-12-04 10:00:00', ssh_facts: { os: bad, uptime_days: 10, load: [0.1, 0.2, 0.3], memory: { used_percent: 25, total_mb: 2000 }, reboot: true, disks: [{ mount: '/', percent: 90 }], containers: [{ name: 'web', image: 'discourse', state: 'running', status: 'Up 3 days' }] } });
+  assert.ok(!n.querySelector('textarea')); assert.match(n.textContent, /Host key pinned/); assert.match(n.textContent, /up 10 days/); assert.match(n.textContent, /restart needed/); assert.match(n.textContent, /90%/); assert.match(n.textContent, /Up 3 days/); assert.equal(n.querySelectorAll('img').length, 0);
+});

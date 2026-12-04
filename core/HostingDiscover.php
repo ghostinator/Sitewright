@@ -61,7 +61,7 @@ final class HostingDiscover
     public static function add(int $accountId, array $domains, array $user): array
     {
         $db = Database::getInstance(); $a = $db->fetchOne('SELECT id, name, host, port, username, kind, endpoint FROM `' . $db->t('hosting_accounts') . '` WHERE id = :i', ['i' => $accountId]) ?? Response::notFound('Hosting account not found');
-        if ($a['kind'] === 'mcp') { Response::error('This kind of account does not list domains.', 409); }
+        if (in_array($a['kind'], ['mcp', 'ssh'], true)) { Response::error('This kind of account does not list domains.', 409); }
         $c = CpanelClient::forAccount($a);
         try { $roots = HostingStatus::docroots($c->call('DomainInfo', 'domains_data')['data'] ?? []); } catch (CpanelException $e) { Response::error($e->getMessage(), 502); }
         $used = self::usedHosts(); $hostIps = HostingServes::hostIps($c); $cf = CloudflareEdit::configured() ? CloudflareEdit::fromConfig() : null; $names = []; $tied = 0; $uid = (int)($user['id'] ?? 0) ?: null;

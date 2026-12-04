@@ -50,7 +50,7 @@ final class HostingCerts
     public static function import(int $siteId, int $providerId, array $user): array
     {
         $db = Database::getInstance(); $a = HostingAccounts::forSite($siteId);
-        if ($a === null || ($a['kind'] ?? '') === 'mcp') { throw new JobFailedException('This site is not tied to a cPanel or Spaceship hosting account.', 409); }
+        if ($a === null || in_array($a['kind'] ?? '', ['mcp', 'ssh'], true)) { throw new JobFailedException('This site is not tied to a cPanel or Spaceship hosting account.', 409); }
         if ($db->fetchOne('SELECT 1 x FROM `' . $db->t('certificates') . '` WHERE site_id = :s', ['s' => $siteId])) { throw new JobFailedException('This site already has a certificate in Sitewright (Certificates page).', 409); }
         $host = self::host($siteId); $names = self::names($host);
         if (CloudflareSnapshot::get($siteId)['areas'] !== [] && HostingServes::viaTunnel($siteId, $host)) { throw new JobFailedException('This site is reached through a Cloudflare Tunnel, not through this hosting account. Untie it first.', 409); }

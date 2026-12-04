@@ -205,7 +205,7 @@ final class RobotsManager
     private static function targets(int $siteId, string $platform, bool $forum): array
     {
         [$can, $hint] = self::pluginTargets($siteId, $platform, $forum);
-        $acct = HostingAccounts::forSite($siteId); if ($acct !== null && ($acct['kind'] ?? '') !== 'mcp' && !$forum) { $can[] = 'hosting'; }   // a host Sitewright can write to (cPanel, Spaceship)
+        $acct = HostingAccounts::forSite($siteId); if ($acct !== null && !in_array($acct['kind'] ?? '', ['mcp', 'ssh'], true) && !$forum) { $can[] = 'hosting'; }   // a host Sitewright can write to (cPanel, Spaceship)
         return [$can, $can ? '' : $hint];
     }
 

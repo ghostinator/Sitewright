@@ -46,6 +46,13 @@ final class DashboardHealth
                 'cert_days' => isset($F['ssl']) && !$old($F['ssl']['at']) ? ($F['ssl']['d']['days_left'] ?? null) : null, 'problems' => count($items) - $n0,
                 'read' => ['host' => $F ? max(array_map(static fn ($x) => $x['at'], $F)) : null, 'cloudflare' => $C ? max(array_map(static fn ($x) => $x['at'], $C)) : null]];
         }
+        foreach ($db->fetchAll('SELECT a.id, a.name, a.ssh_facts, a.ssh_facts_at, (SELECT s.id FROM `' . $db->t('sites') . '` s WHERE s.hosting_account_id = a.id ORDER BY s.name LIMIT 1) AS site_id, (SELECT s.name FROM `' . $db->t('sites') . '` s WHERE s.hosting_account_id = a.id ORDER BY s.name LIMIT 1) AS site_name FROM `' . $db->t('hosting_accounts') . "` a WHERE a.kind = 'ssh' AND a.ssh_facts IS NOT NULL") as $a) {
+            if ($a['site_id'] === null || $old((string)$a['ssh_facts_at'])) { continue; }
+            $f = (array)json_decode((string)$a['ssh_facts'], true); $s = ['id' => $a['site_id'], 'name' => $a['site_name']]; $pre = 'Server ' . $a['name'] . ': ';
+            foreach ((array)($f['disks'] ?? []) as $d) { if ((int)($d['percent'] ?? 0) >= self::DISK_WARN) { $add($s, (int)$d['percent'] >= self::DISK_BAD ? 'bad' : 'warn', 'disk', $pre . $d['mount'] . ' is ' . (int)$d['percent'] . '% full', 'hosting'); } }
+            $cs = (array)($f['containers'] ?? []); $stopped = array_filter($cs, static fn ($c) => ($c['state'] ?? '') !== 'running');
+            if ($stopped) { $add($s, 'warn', 'containers', $pre . count($stopped) . ' of ' . count($cs) . ' containers not running (' . implode(', ', array_slice(array_map(static fn ($c) => (string)$c['name'], $stopped), 0, 4)) . ')', 'hosting'); }
+        }
         usort($items, static fn ($a, $b) => [self::RANK[$a['level']], $a['name']] <=> [self::RANK[$b['level']], $b['name']]);
         return ['items' => $items, 'sites' => $sites];
     }

@@ -14,7 +14,7 @@ final class HostingFiles
     public static function target(int $siteId): array
     {
         $a = HostingAccounts::forSite($siteId);
-        if ($a === null || ($a['kind'] ?? '') === 'mcp') { throw new JobFailedException('This site is not tied to a cPanel or Spaceship hosting account (Hosting page).', 409); }
+        if ($a === null || in_array($a['kind'] ?? '', ['mcp', 'ssh'], true)) { throw new JobFailedException('This site is not tied to a cPanel or Spaceship hosting account (Hosting page).', 409); }
         $db = Database::getInstance(); $host = strtolower((string)parse_url((string)($db->fetchOne('SELECT base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId])['base_url'] ?? ''), PHP_URL_HOST)); $bare = preg_replace('/^www\./', '', $host) ?? $host;
         try { $client = CpanelClient::forAccount($a); $roots = HostingStatus::docroots($client->call('DomainInfo', 'domains_data')['data'] ?? []); }
         catch (CpanelException $e) { throw new JobFailedException($e->getMessage(), 502); }

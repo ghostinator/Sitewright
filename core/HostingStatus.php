@@ -24,11 +24,22 @@ final class HostingStatus
         return $out;
     }
 
+    /** @return array{ok:bool,note:string,domains:int} */
+    private static function testSsh(int $id): array
+    {
+        $db = Database::getInstance();
+        try { $f = SshHost::read($id); $n = count((array)($f['containers'] ?? [])); $r = ['ok' => true, 'note' => 'Read the server: up ' . (int)$f['uptime_days'] . ' days, ' . $n . ' container' . ($n === 1 ? '' : 's') . '.', 'domains' => 0]; }
+        catch (JobFailedException $e) { $r = ['ok' => false, 'note' => mb_substr($e->getMessage(), 0, 250), 'domains' => 0]; }
+        $db->update('hosting_accounts', ['last_test_at' => gmdate('Y-m-d H:i:s'), 'last_test_ok' => $r['ok'] ? 1 : 0, 'last_test_note' => $r['note']], ['id' => $id]);
+        return $r;
+    }
+
     /** @return array{ok:bool,note:string,domains:int} and stores the result on the account */
     public static function test(int $id): array
     {
         $db = Database::getInstance(); $a = $db->fetchOne('SELECT id, host, port, username, kind, endpoint FROM `' . $db->t('hosting_accounts') . '` WHERE id = :i', ['i' => $id]) ?? Response::notFound('Hosting account not found');
         if ($a['kind'] === 'mcp') { return self::testMcp($a); }
+        if ($a['kind'] === 'ssh') { return self::testSsh($id); }
         try { $roots = self::docroots(CpanelClient::forAccount($a)->call('DomainInfo', 'domains_data')['data'] ?? []); $n = count($roots); HostingAccounts::saveDomains((int)$a['id'], $roots); $r = ['ok' => true, 'note' => 'Connected. ' . $n . ' domain' . ($n === 1 ? '' : 's') . ' on this account.', 'domains' => $n]; }
         catch (CpanelException $e) { $r = ['ok' => false, 'note' => mb_substr($e->getMessage(), 0, 250), 'domains' => 0]; }
         $db->update('hosting_accounts', ['last_test_at' => gmdate('Y-m-d H:i:s'), 'last_test_ok' => $r['ok'] ? 1 : 0, 'last_test_note' => $r['note']], ['id' => $id]);
@@ -53,7 +64,7 @@ final class HostingStatus
     public static function find(int $accountId, bool $apply, array $user): array
     {
         $db = Database::getInstance(); $a = $db->fetchOne('SELECT id, name, host, port, username, kind, endpoint FROM `' . $db->t('hosting_accounts') . '` WHERE id = :i', ['i' => $accountId]) ?? Response::notFound('Hosting account not found');
-        if ($a['kind'] === 'mcp') { Response::error('This kind of account does not list domains.', 409); }
+        if (in_array($a['kind'], ['mcp', 'ssh'], true)) { Response::error('This kind of account does not list domains.', 409); }
         try { $roots = self::docroots(CpanelClient::forAccount($a)->call('DomainInfo', 'domains_data')['data'] ?? []); }
         catch (CpanelException $e) { Response::error($e->getMessage(), 502); }
         HostingAccounts::saveDomains($accountId, $roots); $out = []; $tied = 0; $hostIps = HostingServes::hostIps(CpanelClient::forAccount($a));
@@ -77,7 +88,7 @@ final class HostingStatus
         $db = Database::getInstance(); $site = $db->fetchOne('SELECT base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]) ?? Response::notFound('Site not found');
         $a = HostingAccounts::forSite($siteId);
         if ($a === null) { return ['account' => null, 'domain_found' => false, 'docroot' => null, 'note' => 'Not tied to a host.']; }
-        if (($a['kind'] ?? '') === 'mcp') { return ['account' => (string)$a['name'], 'domain_found' => false, 'docroot' => null, 'note' => 'This kind of account does not report document roots yet.']; }
+        if (in_array($a['kind'] ?? '', ['mcp', 'ssh'], true)) { return ['account' => (string)$a['name'], 'domain_found' => false, 'docroot' => null, 'note' => 'This kind of account does not report document roots yet.']; }
         $host = strtolower((string)parse_url((string)$site['base_url'], PHP_URL_HOST)); $bare = preg_replace('/^www\./', '', $host) ?? $host;
         try { $roots = self::docroots(CpanelClient::forAccount($a)->call('DomainInfo', 'domains_data')['data'] ?? []); }
         catch (CpanelException $e) { return ['account' => (string)$a['name'], 'domain_found' => false, 'docroot' => null, 'note' => $e->getMessage()]; }

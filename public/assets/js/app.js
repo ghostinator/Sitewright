@@ -451,11 +451,34 @@
     const pluginInfo = { data: null };   // the plugin download links from the server, once asked
     const hostCtx = { accounts: [], sites: [], tab: '', found: {} };
     const hostLabel = (text, input) => el('label', { class: 'cfd-wide' }, el('span', { text }), input);
+    /** An SSH server's part of its account card: the key line to add (until the host key is confirmed), the host key check, and what the wrapper last reported. */
+    function sshCard(a) {
+        const nodes = [el('p', { class: 'text-muted', text: 'SSH over Tailscale at ' + a.username + '@' + a.host + ':' + a.port + '. Read only: the key can run only the two words facts and containers.' })];
+        if (!a.ssh_pinned) {
+            const ta = el('textarea', { class: 'rb-pre', attrs: { rows: '4', readonly: 'readonly', spellcheck: 'false', 'aria-label': 'Line for authorized_keys' } }); ta.value = a.ssh_line || '';
+            nodes.push(muted('Step 1: add this line to /home/' + a.username + '/.ssh/authorized_keys on the server (one line). Step 2: press Check host key and compare the fingerprint with ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on the server.'), ta, el('p', {}, smallButton('Check host key', 'ssh-scan', a.id, 'btn-primary')));
+        } else nodes.push(el('p', {}, el('span', { class: 'badge badge-ok', text: 'Host key pinned' })));
+        const f = a.ssh_facts;
+        if (f) {
+            nodes.push(el('p', {}, el('strong', { text: f.os || 'Server' }), ' ', muted('up ' + f.uptime_days + ' days, load ' + (f.load || []).join(' ') + (f.memory ? ', memory ' + f.memory.used_percent + '% of ' + f.memory.total_mb + ' MB' : '') + (f.reboot ? ', restart needed' : '') + ' (read ' + a.ssh_facts_at + ' UTC)')),
+                (f.disks || []).length ? cfTable(['Disk', 'Used'], f.disks.map(d => [d.mount, d.percent + '%'])) : null,
+                (f.containers || []).length ? cfTable(['Container', 'Image', 'State'], f.containers.map(c => [c.name, c.image, c.status || c.state])) : muted('No containers listed.'));
+        }
+        return el('div', {}, ...nodes);
+    }
     function renderHostForm(box, a, kind) {
         kind = a ? a.kind : (kind || 'cpanel'); const mcp = kind === 'mcp', sp = kind === 'spaceship';
+        if (kind === 'ssh' && !a) {
+            const g = (id, v, ph) => hostLabel(id === 'hst-name' ? 'Name' : id === 'hst-host' ? 'Tailscale address' : id === 'hst-port' ? 'Port' : 'User on the server', el('input', { attrs: { id, value: v, placeholder: ph || '', maxlength: '100', autocomplete: 'off' } }));
+            setContent(box, el('div', { class: 'cfd-box' }, el('h4', { text: 'Add a server of your own (SSH over Tailscale)' }), el('p', {}, smallButton('cPanel API token', 'hosting-add', 'cpanel', 'btn-secondary'), ' ', smallButton('My own server (SSH over Tailscale)', 'hosting-add', 'ssh', 'btn-primary')),
+                el('div', { class: 'cfd-form', attrs: { 'data-kind': 'ssh' } }, g('hst-name', '', 'e.g. Mail server'), g('hst-host', '', '100.x.y.z'), g('hst-port', '22'), g('hst-user', 'sitewright')),
+                muted('Sitewright makes a key for this server and shows one line to add to its authorized_keys. That key can only run the read-only wrapper (facts and containers), only from this Sitewright server. Only Tailscale addresses are accepted. Prepare the server first: docs/SSH_HOSTS.md.'),
+                el('p', {}, smallButton('Add server', 'hosting-save-ssh', '', 'btn-primary'), ' ', smallButton('Cancel', 'hosting-cancel', ''))));
+            box.dataset.kind = 'ssh'; return;
+        }
         const f = (id, v, type, ph) => el('input', { attrs: { id, type: type || 'text', value: v || '', placeholder: ph || '', autocomplete: type === 'password' ? 'new-password' : 'off', maxlength: type === 'password' ? '4000' : '250' } });
         setContent(box, el('div', { class: 'cfd-box' }, el('h4', { text: a ? 'Edit ' + a.name : (mcp ? 'Add a Spaceship (MCP) account' : 'Add a cPanel account') }),
-            a ? null : el('p', {}, smallButton('cPanel API token', 'hosting-add', 'cpanel', kind === 'cpanel' ? 'btn-primary' : 'btn-secondary'), ' ', smallButton('Spaceship cPanel access token', 'hosting-add', 'spaceship', sp ? 'btn-primary' : 'btn-secondary')),
+            a ? null : el('p', {}, smallButton('cPanel API token', 'hosting-add', 'cpanel', kind === 'cpanel' ? 'btn-primary' : 'btn-secondary'), ' ', smallButton('My own server (SSH over Tailscale)', 'hosting-add', 'ssh', kind === 'ssh' ? 'btn-primary' : 'btn-secondary'), ' ', smallButton('Spaceship cPanel access token', 'hosting-add', 'spaceship', sp ? 'btn-primary' : 'btn-secondary')),
             el('div', { class: 'cfd-form', attrs: { 'data-kind': kind } }, hostLabel('Name', f('hst-name', a && a.name, 'text', 'e.g. Main hosting')),
                 mcp ? hostLabel('MCP server address', f('hst-endpoint', a && a.endpoint, 'text', 'https://… (from the AI agent setup instructions)')) : sp ? null : hostLabel('Host', f('hst-host', a && a.host, 'text', 'server.example')),
                 (mcp || sp) ? null : hostLabel('cPanel user', f('hst-user', a && a.username)),
@@ -470,9 +493,9 @@
             const free = sites.filter(s => !accounts.some(x => (x.sites || []).some(y => y.id === s.id)));
             const tie = el('select', { attrs: { id: 'hst-tie-' + a.id } }, el('option', { text: 'Tie a site to this account…', attrs: { value: '' } }), ...free.map(s => el('option', { text: s.name, attrs: { value: String(s.id) } })));
             return el('div', { class: 'card' }, el('h4', { text: a.name }), el('p', { class: 'text-muted', text: a.kind === 'mcp' ? 'Spaceship MCP at ' + a.host + ' (old kind: it does not take the cPanel access token; delete it and add a Spaceship account instead)' : a.kind === 'spaceship' ? 'Spaceship cPanel access' : a.username + ' at ' + a.host + ':' + a.port }),
-                el('p', { class: 'text-muted', text: 'Stored token: ' + (a.token_hint || 'none') }),
+                a.kind === 'ssh' ? sshCard(a) : el('p', { class: 'text-muted', text: 'Stored token: ' + (a.token_hint || 'none') }),
                 a.last_test_at ? el('p', {}, el('span', { class: 'badge ' + (Number(a.last_test_ok) === 1 ? 'badge-ok' : 'badge-bad'), text: Number(a.last_test_ok) === 1 ? 'Connected' : 'Not working' }), ' ', muted(a.last_test_note + ' (' + a.last_test_at + ' UTC)')) : muted('Not tested yet.'),
-                el('p', {}, smallButton('Test connection', 'hosting-test', a.id, 'btn-primary'), ' ', a.kind === 'mcp' ? '' : smallButton('Find my sites here', 'hosting-find', a.id), (a.kind === 'mcp' ? '' : ' '), smallButton('Edit', 'hosting-edit', a.id), ' ', smallButton('Delete', 'hosting-delete', a.id)), el('div', { attrs: { id: 'hst-found-' + a.id } }),
+                el('p', {}, smallButton('Test connection', 'hosting-test', a.id, 'btn-primary'), ' ', ['mcp', 'ssh'].includes(a.kind) ? '' : smallButton('Find my sites here', 'hosting-find', a.id), (['mcp', 'ssh'].includes(a.kind) ? '' : ' '), smallButton('Edit', 'hosting-edit', a.id), ' ', smallButton('Delete', 'hosting-delete', a.id)), el('div', { attrs: { id: 'hst-found-' + a.id } }),
                 (a.tools || []).length ? el('details', {}, el('summary', { text: 'What this host offers (' + a.tools.length + ' tools)' }), ...a.tools.map(t => el('p', {}, el('strong', { text: t.name }), ' ', muted(t.description)))) : null,
                 Object.keys(a.domains || {}).length ? el('details', {}, el('summary', { text: 'Domains on this account (' + Object.keys(a.domains).length + ', read ' + a.domains_at + ' UTC)' }), ...Object.entries(a.domains).map(([d, r]) => el('p', {}, el('strong', { text: d }), ' ', el('code', { text: r })))) : null,
                 el('h4', { text: 'Sites on this account' }),
@@ -2016,7 +2039,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderHosting, renderFoundSites, setSiteView, renderHostTraffic, renderHostCert, renderHostUsage, renderHostLog, renderHostAccessLog, renderHostForm, renderCloudflareConsole, workersInfo, renderAttention, renderSiteRuns, healthState, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, aiSettings, renderRedirectAll, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderHosting, renderFoundSites, setSiteView, renderHostTraffic, renderHostCert, renderHostUsage, renderHostLog, renderHostAccessLog, renderHostForm, renderCloudflareConsole, workersInfo, sshCard, renderAttention, renderSiteRuns, healthState, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, aiSettings, renderRedirectAll, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -3009,6 +3032,17 @@
             } catch (e) { showToast(e.message, 'error'); } finally { t.disabled = false; t.textContent = label; }
         },
         'attention-go': t => { setSite(t.dataset.id, false); switchView(t.dataset.go, true); },
+        'hosting-save-ssh': async t => {
+            const v = i => document.getElementById(i).value.trim();
+            try { const r = await apiRequest('POST', '/hosting/ssh', { name: v('hst-name'), host: v('hst-host'), port: Number(v('hst-port')) || 22, username: v('hst-user') }); showToast('Server added: now add the key line shown on its card.'); setContent(document.getElementById('hst-form')); hostCtx.tab = 'tools'; loadHosting(); } catch (e) { showToast(e.message, 'error'); }
+        },
+        'ssh-scan': async t => {
+            t.disabled = true; const label = t.textContent; t.textContent = 'Asking the server…';
+            try {
+                const r = await apiRequest('POST', '/hosting/' + encodeURIComponent(t.dataset.id) + '/ssh-scan', {});
+                if (confirm('The server says its host key is:\n\n' + r.fingerprint + '\n\nOn the server, ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub must show exactly the same. Does it? Pin this key?')) { await apiRequest('POST', '/hosting/' + encodeURIComponent(t.dataset.id) + '/ssh-pin', { fingerprint: r.fingerprint }); showToast('Host key pinned. Press Test connection to read the server.'); loadHosting(); }
+            } catch (e) { showToast(e.message, 'error'); } finally { t.disabled = false; t.textContent = label; }
+        },
         'hosting-find': async t => {
             t.disabled = true; const label = t.textContent; t.textContent = 'Asking the host…';
             try {

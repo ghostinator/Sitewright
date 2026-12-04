@@ -21,3 +21,8 @@ test('a failing site read, a watched page down and updates waiting are listed', 
 test('the health route is for administrators only', function () {
     $routes = require __DIR__ . '/../../config/routes.php'; $m = array_values(array_filter($routes, fn ($r) => $r[1] === '/api/dashboard/health')); eq(count($m), 1); eq($m[0][3]['role'], 'admin');
 });
+test('an SSH server with a nearly full disk or stopped containers is listed against the first site tied to it; a stale reading is not', function () use ($reset, $db, $NOW) {
+    $id = $reset(); $aid = (int)$db->insert('hosting_accounts', ['name' => 'Mail', 'kind' => 'ssh', 'host' => '100.64.1.2', 'port' => 22, 'username' => 'sitewright', 'secret_enc' => '', 'ssh_facts' => json_encode(['disks' => [['mount' => '/', 'percent' => 91]], 'containers' => [['name' => 'web', 'state' => 'running'], ['name' => 'db', 'state' => 'exited']]]), 'ssh_facts_at' => '2026-12-04 10:00:00']);
+    $db->query("UPDATE sw_sites SET hosting_account_id = $aid WHERE id = $id"); $k = array_column(DashboardHealth::all($NOW)['items'], 'kind'); sort($k); eq($k, ['containers', 'disk']);
+    $db->query("UPDATE sw_hosting_accounts SET ssh_facts_at = '2026-11-01 10:00:00'"); eq(DashboardHealth::all($NOW)['items'], []);
+});

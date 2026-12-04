@@ -39,6 +39,16 @@ final class HostingController
         $r = HostingDiscover::add(Validator::id($params['id'] ?? null), $d, $this->user()); Response::success($r['added'] . ' site' . ($r['added'] === 1 ? '' : 's') . ' added and tied', $r);
     }
 
+    public function sshCreate(array $params): never
+    {
+        $in = Request::json(); $r = SshHost::create((string)($in['name'] ?? ''), (string)($in['host'] ?? ''), (int)($in['port'] ?? 22), (string)($in['username'] ?? 'sitewright'), $this->user());
+        Response::success('Server added. Add the key line to the server, then confirm its host key.', $r);
+    }
+
+    public function sshScan(array $params): never { Response::success('Host key', SshHost::scan(Validator::id($params['id'] ?? null))); }
+
+    public function sshPin(array $params): never { $in = Request::json(); SshHost::pin(Validator::id($params['id'] ?? null), (string)($in['fingerprint'] ?? ''), $this->user()); Response::success('Host key pinned', []); }
+
     public function pluginCheck(array $params): never { Response::success('Plugin on the host', HostingPlugin::check(Validator::id($params['id'] ?? null))); }
 
     public function pluginInstall(array $params): never { $r = HostingPlugin::install(Validator::id($params['id'] ?? null), $this->user()); Response::success($r['message'], $r); }
