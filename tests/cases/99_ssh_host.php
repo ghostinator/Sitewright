@@ -136,3 +136,14 @@ test('the daily scan: once per server per day, never repeated after a failed try
     eq(SshHost::scanDue(), 1); ok($db->fetchOne('SELECT scan_at FROM sw_hosting_accounts')['scan_at'] !== null); eq(SshHost::scanDue(), 0);
     $db->query("UPDATE sw_hosting_accounts SET scan_at = '2020-01-01 00:00:00'"); eq(SshHost::scanDue(), 1);
 });
+test('a site picks the services it depends on, only from names a scan has listed', function () use ($reset, $db, $ed) {
+    $reset(); $db->query('TRUNCATE sw_sites'); $id = SshHost::create('Web', '100.64.1.2', 22, 'sitewright', $ed)['id'];
+    $site = (int)$db->insert('sites', ['name' => 'Art', 'base_url' => 'https://art.example.test', 'secret_enc' => '', 'sync_enabled' => 0, 'hosting_account_id' => $id]);
+    $db->insert('ssh_scans', ['hosting_account_id' => $id, 'scan_kind' => 'services', 'data_json' => json_encode(['nginx', 'getty@tty1']), 'read_at' => '2026-12-04 10:00:00']);
+    eq(SshHost::scannedServices($id), ['getty@tty1', 'nginx']);
+    foreach ([['nope'], ['../x'], ['nginx;id'], ['nginx', 'nope']] as $bad) { try { SshHost::setServices($site, $bad, $ed); ok(false, implode(',', $bad)); } catch (JobFailedException $e) { eq($e->httpStatus, 400); } }
+    SshHost::setServices($site, ['nginx', 'getty@tty1', 'nginx'], $ed); eq($db->fetchOne('SELECT ssh_service FROM sw_sites')['ssh_service'], 'nginx,getty@tty1'); eq(SshHost::servicesOf('nginx,../x,php8.3-fpm'), ['nginx', 'php8.3-fpm']);
+    $l = array_values(array_filter(HostingAccounts::list(), fn ($a) => $a['kind'] === 'ssh'))[0]; eq($l['scan_services'], ['getty@tty1', 'nginx']); eq($l['sites'][0]['ssh_service'], 'nginx,getty@tty1');
+    SshHost::setServices($site, [], $ed); eq($db->fetchOne('SELECT ssh_service FROM sw_sites')['ssh_service'], null);
+    SshHost::setServices($site, ['nginx'], $ed); HostingAccounts::link($site, null, $ed); eq($db->fetchOne('SELECT ssh_service FROM sw_sites')['ssh_service'], null);
+});

@@ -53,6 +53,8 @@ final class HostingController
 
     public function siteContainer(array $params): never { $in = Request::json(); $n = $in['names'] ?? []; self::guard(fn () => SshHost::setContainers(Validator::id($params['id'] ?? null), is_array($n) ? $n : [], $this->user())); Response::success('Saved', []); }
 
+    public function siteServices(array $params): never { $in = Request::json(); $n = $in['names'] ?? []; self::guard(fn () => SshHost::setServices(Validator::id($params['id'] ?? null), is_array($n) ? $n : [], $this->user())); Response::success('Saved', []); }
+
     public function sshLogs(array $params): never { $in = Request::json(); Response::success('Container log', self::guard(fn () => SshHost::logs(Validator::id($params['id'] ?? null), (string)($in['container'] ?? '')))); }
 
     public function sshDiscover(array $params): never { $in = Request::json(); Response::success('Scan', self::guard(fn () => SshHost::discover(Validator::id($params['id'] ?? null), array_map('strval', (array)($in['checks'] ?? []))))); }

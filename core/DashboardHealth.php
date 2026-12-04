@@ -20,13 +20,15 @@ final class DashboardHealth
     public static function all(?int $now = null): array
     {
         $now ??= time(); $db = Database::getInstance(); $items = []; $sites = [];
-        $rows = $db->fetchAll('SELECT s.id, s.name, s.last_status, s.last_error, a.name AS host_account, s.ssh_container, a.id AS acct_id, a.kind AS acct_kind, a.ssh_facts, a.ssh_facts_at FROM `' . $db->t('sites') . '` s LEFT JOIN `' . $db->t('hosting_accounts') . '` a ON a.id = s.hosting_account_id ORDER BY s.name');
+        $rows = $db->fetchAll('SELECT s.id, s.name, s.last_status, s.last_error, a.name AS host_account, s.ssh_container, s.ssh_service, a.id AS acct_id, a.kind AS acct_kind, a.ssh_facts, a.ssh_facts_at FROM `' . $db->t('sites') . '` s LEFT JOIN `' . $db->t('hosting_accounts') . '` a ON a.id = s.hosting_account_id ORDER BY s.name');
         $add = static function (array $s, string $level, string $kind, string $text, string $go) use (&$items): void { $items[] = ['site_id' => (int)$s['id'], 'name' => (string)$s['name'], 'level' => $level, 'kind' => $kind, 'text' => $text, 'go' => $go]; };
         $facts = []; foreach ($db->fetchAll('SELECT site_id, kind, data_json, read_at FROM `' . $db->t('site_hosting_facts') . '`') as $f) { $facts[(int)$f['site_id']][(string)$f['kind']] = ['d' => (array)json_decode((string)$f['data_json'], true), 'at' => (string)$f['read_at']]; }
         $snap = []; foreach ($db->fetchAll('SELECT site_id, area, data, fetched_at FROM `' . $db->t('cloudflare_snapshot') . "` WHERE area IN ('zone', 'workers')") as $r) { $snap[(int)$r['site_id']][(string)$r['area']] = ['d' => $r['data'] === null ? null : json_decode((string)$r['data'], true), 'at' => (string)$r['fetched_at']]; }
         $cf = array_column(CloudflareReview::overview(), null, 'site_id'); $upd = OverviewController::updates();
         $down = []; foreach ($db->fetchAll('SELECT project_id, COUNT(*) n FROM `' . $db->t('watch_items') . "` WHERE enabled = 1 AND last_status = 'down' AND project_id > 0 GROUP BY project_id") as $r) { $down[(int)$r['project_id']] = (int)$r['n']; }
         $old = static fn (?string $at): bool => $at === null || ($now - (int)strtotime($at . ' UTC')) > self::STALE_DAYS * 86400;
+        $scans = []; foreach ($db->fetchAll('SELECT hosting_account_id a, scan_kind k, data_json, read_at FROM `' . $db->t('ssh_scans') . '` WHERE read_at > :c ORDER BY id DESC', ['c' => gmdate('Y-m-d H:i:s', $now - 8 * 86400)]) as $r) { $scans[(int)$r['a']][(string)$r['k']][] = ['d' => json_decode((string)$r['data_json'], true), 'at' => (string)$r['read_at']]; }
+        $svc = []; foreach ($rows as $s) { foreach (SshHost::servicesOf((string)$s['ssh_service']) as $n) { $svc[(int)$s['acct_id']][$n] = true; } }
         $mapped = []; foreach ($rows as $s) { foreach (SshHost::containersOf((string)$s['ssh_container']) as $n) { $mapped[(int)$s['acct_id']][$n] = true; } }
         foreach ($rows as $s) {
             $id = (int)$s['id']; $n0 = count($items); $F = $facts[$id] ?? []; $C = $snap[$id] ?? [];
@@ -50,19 +52,20 @@ final class DashboardHealth
                 if ($down) { $add($s, 'bad', 'container', 'Not running: ' . implode(', ', array_slice($down, 0, 4)) . (count($down) > 4 ? ' and ' . (count($down) - 4) . ' more' : ''), 'hosting'); }
                 if ($gone) { $add($s, 'warn', 'container', 'Not on the server any more: ' . implode(', ', array_slice($gone, 0, 4)), 'hosting'); }
             }
+            $wantSvc = SshHost::servicesOf((string)$s['ssh_service']); $sc = $scans[(int)$s['acct_id']]['services'] ?? [];
+            if ($s['acct_kind'] === 'ssh' && $wantSvc && $sc && $now - (int)strtotime($sc[0]['at'] . ' UTC') <= 2 * 86400) { $run = array_map('strval', (array)$sc[0]['d']); $off = array_values(array_diff($wantSvc, $run)); if ($off) { $add($s, 'bad', 'service', 'Service not running: ' . implode(', ', array_slice($off, 0, 4)) . (count($off) > 4 ? ' and ' . (count($off) - 4) . ' more' : '') . ' (scan of ' . substr($sc[0]['at'], 0, 10) . ')', 'hosting'); } }
             $z = $C['zone']['d'] ?? null; $w = $C['workers']['d'] ?? null;
             $sites[$id] = ['host' => $s['host_account'], 'container' => $box, 'cf_plan' => is_array($z) ? ($z['plan'] ?? null) : null, 'on_cloudflare' => is_array($z),
                 'runs' => $w ? array_map(static fn ($x) => (string)$x['name'], (array)($w['scripts'] ?? [])) : [], 'databases' => $w ? array_map(static fn ($x) => (string)$x['name'], (array)($w['databases'] ?? [])) : [],
                 'cert_days' => isset($F['ssl']) && !$old($F['ssl']['at']) ? ($F['ssl']['d']['days_left'] ?? null) : null, 'problems' => count($items) - $n0,
                 'read' => ['host' => $F ? max(array_map(static fn ($x) => $x['at'], $F)) : null, 'cloudflare' => $C ? max(array_map(static fn ($x) => $x['at'], $C)) : null]];
         }
-        $scans = []; foreach ($db->fetchAll('SELECT hosting_account_id a, scan_kind k, data_json, read_at FROM `' . $db->t('ssh_scans') . '` WHERE read_at > :c ORDER BY id DESC', ['c' => gmdate('Y-m-d H:i:s', $now - 8 * 86400)]) as $r) { $scans[(int)$r['a']][(string)$r['k']][] = ['d' => json_decode((string)$r['data_json'], true), 'at' => (string)$r['read_at']]; }
         foreach ($db->fetchAll('SELECT a.id, a.name, a.ssh_facts, a.ssh_facts_at, a.scan_at, (SELECT s.id FROM `' . $db->t('sites') . '` s WHERE s.hosting_account_id = a.id ORDER BY s.name LIMIT 1) AS site_id, (SELECT s.name FROM `' . $db->t('sites') . '` s WHERE s.hosting_account_id = a.id ORDER BY s.name LIMIT 1) AS site_name FROM `' . $db->t('hosting_accounts') . "` a WHERE a.kind = 'ssh' AND a.ssh_facts IS NOT NULL") as $a) {
             if ($a['site_id'] === null || $old((string)$a['ssh_facts_at'])) { continue; }
             $f = (array)json_decode((string)$a['ssh_facts'], true); $s = ['id' => $a['site_id'], 'name' => $a['site_name']]; $pre = 'Server ' . $a['name'] . ': ';
             $mine = $scans[(int)$a['id']] ?? []; $last = $mine ? max(array_map(static fn ($l) => $l[0]['at'], $mine)) : null;
             if (Config::get('ssh.daily_scan') && $a['scan_at'] !== null && ($last === null || $now - (int)strtotime($last . ' UTC') > 2 * 86400)) { $add($s, 'warn', 'scan', $pre . 'the daily scan has not saved ' . ($last === null ? 'yet' : 'since ' . substr($last, 0, 10)) . ' (does the server have the current sitewright-ro?)', 'hosting'); }
-            foreach (SshHost::scanAlerts($mine, $now) as $t) { $add($s, 'warn', 'scan', $pre . $t, 'hosting'); }
+            foreach (SshHost::scanAlerts($mine, $now, array_keys($svc[(int)$a['id']] ?? [])) as $t) { $add($s, 'warn', 'scan', $pre . $t, 'hosting'); }
             foreach ((array)($f['disks'] ?? []) as $d) { if ((int)($d['percent'] ?? 0) >= self::DISK_WARN) { $add($s, (int)$d['percent'] >= self::DISK_BAD ? 'bad' : 'warn', 'disk', $pre . $d['mount'] . ' is ' . (int)$d['percent'] . '% full', 'hosting'); } }
             $cs = (array)($f['containers'] ?? []); $stopped = array_filter($cs, static fn ($c) => ($c['state'] ?? '') !== 'running' && !isset($mapped[(int)$a['id']][(string)($c['name'] ?? '')]));
             if ($stopped) { $add($s, 'warn', 'containers', $pre . count($stopped) . ' of ' . count($cs) . ' containers not running, not tied to a site (' . implode(', ', array_slice(array_map(static fn ($c) => (string)$c['name'], $stopped), 0, 4)) . ')', 'hosting'); }

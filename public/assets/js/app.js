@@ -643,6 +643,12 @@
         return accounts.filter(a => a.kind === 'ssh' && (a.sites || []).length).map(a => {
             const names = ((a.ssh_facts || {}).containers || []).map(c => c.name), old = a.ssh_facts && (a.ssh_facts.wrapper || 1) < 3;
             const stacks = {}; names.forEach(n => { const k = n.split('-')[0]; if (k !== n) (stacks[k] = stacks[k] || []).push(n); });
+            const svcRows = a.sites.map(x => {
+                const on = (x.ssh_service || '').split(',').filter(Boolean), list = [...new Set([...(a.scan_services || []), ...on])].sort();
+                if (!list.length) return el('div', { class: 'cfd-box' }, el('strong', { text: x.name }), muted(' can depend on services (such as nginx or php-fpm), flagged on the dashboard when one stops. Scan this server with Running services ticked first, then choose them here.'));
+                const boxes = list.map(n => { const cb = el('input', { attrs: { type: 'checkbox', value: n }, data: { svcSite: x.id } }); cb.checked = on.includes(n); return el('label', { class: 'ctr-opt' }, cb, ' ', n); });
+                return el('div', { class: 'cfd-box' }, el('p', {}, el('strong', { text: x.name }), ' depends on these services (tick the ones it cannot run without; the dashboard flags one that stops, from the daily scan):'), el('div', { class: 'ctr-list' }, ...boxes), el('p', {}, smallButton('Save', 'ssh-svc-save', x.id)));
+            });
             const rows = !names.length ? [] : a.sites.map(x => {
                 const on = (x.ssh_container || '').split(',').filter(Boolean), st = {}; ((a.ssh_facts || {}).containers || []).forEach(c => { st[c.name] = c.state; });
                 const boxes = names.map(n => { const cb = el('input', { attrs: { type: 'checkbox', value: n }, data: { ctrSite: x.id } }); cb.checked = on.includes(n); return el('label', { class: 'ctr-opt' }, cb, ' ', n, ' ', el('small', { class: 'text-muted', text: st[n] === 'running' ? '' : '(' + (st[n] || '?') + ')' })); });
@@ -656,7 +662,7 @@
             const scan = el('div', { class: 'cfd-box' }, el('p', {}, el('strong', { text: 'Look around this server (tick only what you want checked): ' })), el('div', { class: 'ctr-list' }, ...things.map(([k, t]) => { const cb = el('input', { attrs: { type: 'checkbox', value: k }, data: { scanServer: a.id } }); return el('label', { class: 'ctr-opt' }, cb, ' ', t); })), el('p', {}, smallButton('Scan', 'ssh-scan-run', a.id, 'btn-secondary')), el('div', { attrs: { id: 'ssh-sc-' + a.id } }));
             return el('div', { class: 'card' }, el('h4', { text: 'Server: ' + a.name }),
                 el('p', { class: 'text-muted', text: 'Sites here: ' + a.sites.map(x => x.name).join(', ') + '. Read only, over Tailscale, refreshed about every 30 minutes. The disk, error-log and mailbox tools of a hosting account do not apply to a server like this.' }),
-                sshCard(a), ...rows, reader, scan, el('p', {}, smallButton('Read the server now', 'hosting-test', a.id, 'btn-primary')),
+                sshCard(a), ...rows, ...svcRows, reader, scan, el('p', {}, smallButton('Read the server now', 'hosting-test', a.id, 'btn-primary')),
                 el('details', {}, el('summary', { text: old ? 'Update this server (needed for the scan and container logs)' : 'Commands to update this server\'s scripts' }),
                     muted('Run on the server. They fetch the two scripts from the Sitewright repository on GitHub, then rebuild the log files (container logs can contain e-mail addresses, so only the sitewright user can read them).'),
                     copyBox('id -u sitewright >/dev/null 2>&1 || sudo adduser --disabled-password --gecos \'\' sitewright; d=$(mktemp -d) && for f in sitewright-ro sitewright-containers; do curl -fsSL -o "$d/$f" ' + base + '$f && head -n1 "$d/$f" | grep -q \'^#!/bin/sh\' && sudo install -m 755 -o root -g root "$d/$f" /usr/local/bin/$f || { echo "FAILED: $f was not changed"; break; }; done; rm -rf "$d"; ! command -v docker >/dev/null || sudo systemctl start sitewright-containers.service', 'Update commands')));
@@ -3095,6 +3101,7 @@
             } catch (e) { showToast(e.message, 'error'); } finally { t.disabled = false; t.textContent = label; }
         },
         'ssh-ctr-save': async t => { const names = [...document.querySelectorAll('input[data-ctr-site="' + t.dataset.id + '"]:checked')].map(c => c.value); try { await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/container', { names }); showToast('Saved'); loadHosting(); } catch (e) { showToast(e.message, 'error'); } },
+        'ssh-svc-save': async t => { const names = [...document.querySelectorAll('input[data-svc-site="' + t.dataset.id + '"]:checked')].map(c => c.value); try { await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/services', { names }); showToast('Saved'); loadHosting(); } catch (e) { showToast(e.message, 'error'); } },
         'ssh-ctr-prefix': t => { document.querySelectorAll('input[data-ctr-site="' + t.dataset.id + '"]').forEach(c => { if (c.value.startsWith(t.dataset.prefix + '-')) c.checked = true; }); },
         'ssh-log': async t => {
             const box = document.getElementById('ssh-log-' + t.dataset.id), name = document.getElementById('ssh-lg-' + t.dataset.id).value; t.disabled = true; const label = t.textContent; t.textContent = 'Reading…';

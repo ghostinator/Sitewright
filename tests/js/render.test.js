@@ -1662,3 +1662,12 @@ test('Server card: a scan panel with six checks, no container picker without con
   assert.ok(out.textContent.includes('First saved scan') && out.textContent.includes('+ redis') && out.textContent.includes('sshd') && out.textContent.includes('No change since'));
   assert.ok(out.textContent.includes('art.example.test: not in Sitewright') && out.textContent.includes('nginx')); assert.equal(out.querySelectorAll('img').length, 0);
 });
+
+test('Server card: a site picks services from the saved scans, with a hint before any scan', () => {
+  const { SW, box } = load();
+  const mk = (list, on) => ({ id: 4, name: 'Web', kind: 'ssh', host: '100.64.1.3', port: 22, username: 'sitewright', ssh_pinned: true, ssh_line: null, scan_services: list, ssh_facts: { wrapper: 3, os: 'Debian', uptime_days: 1, load: [0.1], memory: null, disks: [], containers: [] }, sites: [{ id: 7, name: 'Art', ssh_container: null, ssh_service: on }] });
+  SW.renderHosting(box, [mk([], null)], []); assert.ok(box.textContent.includes('Scan this server with Running services ticked first')); assert.equal(box.querySelectorAll('input[data-svc-site]').length, 0);
+  SW.renderHosting(box, [mk(['nginx', 'php8.3-fpm'], 'nginx,gone-one')], []);
+  const cbs = [...box.querySelectorAll('input[data-svc-site="7"]')]; assert.deepEqual(cbs.map(c => c.value), ['gone-one', 'nginx', 'php8.3-fpm']); assert.deepEqual(cbs.filter(c => c.checked).map(c => c.value), ['gone-one', 'nginx']);
+  assert.ok(box.querySelector('[data-action="ssh-svc-save"]'));
+});

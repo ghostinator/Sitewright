@@ -159,6 +159,7 @@ final class SshHost
         return $r['out'];
     }
 
+    public const SERVICE = '/^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,99}$/D';
     public const CONTAINER = '/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/D';
 
     /** The containers a site runs in (a stack), from the saved comma-separated list. @return list<string> */
@@ -173,6 +174,27 @@ final class SshHost
         foreach ($names as $n) { if (preg_match(self::CONTAINER, $n) !== 1 || !in_array($n, $have, true)) { throw new JobFailedException('"' . mb_substr($n, 0, 40) . '" is not in the server\'s container list. Press Read the server now first.', 400); } }
         $db->update('sites', ['ssh_container' => $names ? implode(',', $names) : null], ['id' => $siteId]);
         Audit::log('hosting_edit', isset($actor['id']) ? (int)$actor['id'] : null, (string)($actor['username'] ?? ''), $s['site_name'] . ' runs in ' . ($names ? implode(', ', $names) : '(no containers)'));
+    }
+
+    /** The services a site depends on, from the saved comma-separated list. @return list<string> */
+    public static function servicesOf(?string $saved): array { return array_values(array_filter(explode(',', (string)$saved), static fn (string $n): bool => preg_match(self::SERVICE, $n) === 1)); }
+
+    /** Every service name any saved scan of the server has listed (so a service that has since stopped can still be chosen). @return list<string> */
+    public static function scannedServices(int $accountId): array
+    {
+        $db = Database::getInstance(); $all = [];
+        foreach ($db->fetchAll('SELECT data_json FROM `' . $db->t('ssh_scans') . "` WHERE hosting_account_id = :a AND scan_kind = 'services' ORDER BY id DESC LIMIT " . self::KEEP_SCANS, ['a' => $accountId]) as $r) { foreach ((array)json_decode((string)$r['data_json'], true) as $n) { $all[(string)$n] = true; } }
+        $k = array_map('strval', array_keys($all)); sort($k); return $k;
+    }
+
+    /** Chooses the services on the site's server it depends on (empty clears it). Every name must have been listed by a saved scan. @param list<string> $names */
+    public static function setServices(int $siteId, array $names, array $actor): void
+    {
+        $db = Database::getInstance(); $s = self::siteAccount($siteId); $names = array_values(array_unique(array_map('strval', $names))); $have = self::scannedServices((int)$s['account_id']);
+        if (count($names) > 20) { throw new JobFailedException('Choose up to 20 services for one site.', 400); }
+        foreach ($names as $n) { if (preg_match(self::SERVICE, $n) !== 1 || !in_array($n, $have, true)) { throw new JobFailedException('"' . mb_substr($n, 0, 40) . '" has not been listed by a scan of this server. Scan it with Running services ticked first.', 400); } }
+        $db->update('sites', ['ssh_service' => $names ? implode(',', $names) : null], ['id' => $siteId]);
+        Audit::log('hosting_edit', isset($actor['id']) ? (int)$actor['id'] : null, (string)($actor['username'] ?? ''), $s['site_name'] . ' depends on services ' . ($names ? implode(', ', $names) : '(none)'));
     }
 
     /** @return array<string,mixed> */
@@ -220,13 +242,13 @@ final class SshHost
      * Web names and site folders: added or removed since the previous scan. PHP and databases: a service that is not active. Version changes are never alerts.
      * @param array<string,list<array{d:mixed,at:string}>> $by @return list<string>
      */
-    public static function scanAlerts(array $by, int $now): array
+    public static function scanAlerts(array $by, int $now, array $skip = []): array
     {
         $at = array_filter(array_map(static fn ($l) => $l[0]['at'] ?? null, $by)); if (!$at || $now - (int)strtotime(max($at) . ' UTC') > 2 * 86400) { return []; }
         $out = []; $cap = static fn (array $l): string => implode(', ', array_slice($l, 0, 4)) . (count($l) > 4 ? ' and ' . (count($l) - 4) . ' more' : '');
         if (count($by['services'] ?? []) >= 3) {
             $seen = []; foreach (array_slice($by['services'], 1) as $r) { foreach (self::scanKeys('services', (array)$r['d']) as $k) { $seen[$k] = ($seen[$k] ?? 0) + 1; } }
-            $now0 = self::scanKeys('services', (array)$by['services'][0]['d']); $gone = array_values(array_filter(array_keys($seen), static fn ($k) => $seen[$k] >= 2 && !in_array($k, $now0, true)));
+            $now0 = self::scanKeys('services', (array)$by['services'][0]['d']); $gone = array_values(array_filter(array_keys($seen), static fn ($k) => $seen[$k] >= 2 && !in_array($k, $now0, true) && !in_array($k, $skip, true)));
             if ($gone) { $out[] = 'Service no longer running: ' . $cap(array_map('strval', $gone)); }
         }
         if (count($by['ports'] ?? []) >= 2) {

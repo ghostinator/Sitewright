@@ -21,7 +21,8 @@ final class HostingAccounts
         $db = Database::getInstance(); $out = [];
         foreach ($db->fetchAll('SELECT id, name, kind, host, port, username, endpoint, ssh_pub, (ssh_hostkey IS NOT NULL AND CHAR_LENGTH(ssh_hostkey) > 0) AS ssh_pinned, ssh_facts, ssh_facts_at, tools_json, domains_json, domains_at, last_test_at, last_test_ok, last_test_note, created_at FROM `' . $db->t('hosting_accounts') . '` ORDER BY name, id') as $a) {
             $a['id'] = (int)$a['id']; $a['port'] = (int)$a['port']; $a['ssh_facts'] = $a['ssh_facts'] === null ? null : json_decode((string)$a['ssh_facts'], true); $a['ssh_line'] = $a['kind'] === 'ssh' && (!(int)$a['ssh_pinned'] || $a['ssh_facts'] === null) ? (string)$a['ssh_pub'] : null; unset($a['ssh_pub']); $a['ssh_pinned'] = (bool)(int)$a['ssh_pinned']; $a['has_token'] = true; $a['token_hint'] = self::hint((int)$a['id']); $a['tools'] = json_decode((string)($a['tools_json'] ?? ''), true) ?: []; unset($a['tools_json']); $a['domains'] = json_decode((string)($a['domains_json'] ?? ''), true) ?: (object)[]; unset($a['domains_json']);
-            $a['sites'] = array_map(static fn (array $s): array => ['id' => (int)$s['id'], 'name' => (string)$s['name'], 'url' => (string)parse_url((string)$s['base_url'], PHP_URL_HOST), 'docroot' => $s['hosting_docroot'], 'docroot_at' => $s['hosting_docroot_at'], 'ssh_container' => $s['ssh_container']], $db->fetchAll('SELECT id, name, ssh_container, base_url, hosting_docroot, hosting_docroot_at FROM `' . $db->t('sites') . '` WHERE hosting_account_id = :a ORDER BY name', ['a' => $a['id']]));
+            $a['sites'] = array_map(static fn (array $s): array => ['id' => (int)$s['id'], 'name' => (string)$s['name'], 'url' => (string)parse_url((string)$s['base_url'], PHP_URL_HOST), 'docroot' => $s['hosting_docroot'], 'docroot_at' => $s['hosting_docroot_at'], 'ssh_container' => $s['ssh_container'], 'ssh_service' => $s['ssh_service']], $db->fetchAll('SELECT id, name, ssh_container, ssh_service, base_url, hosting_docroot, hosting_docroot_at FROM `' . $db->t('sites') . '` WHERE hosting_account_id = :a ORDER BY name', ['a' => $a['id']]));
+            $a['scan_services'] = $a['kind'] === 'ssh' ? SshHost::scannedServices($a['id']) : [];
             $out[] = $a;
         }
         return $out;
@@ -85,7 +86,7 @@ final class HostingAccounts
     {
         $db = Database::getInstance(); $s = $db->fetchOne('SELECT name FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]) ?? Response::notFound('Site not found');
         $a = null; if ($accountId !== null) { $a = $db->fetchOne('SELECT name FROM `' . $db->t('hosting_accounts') . '` WHERE id = :i', ['i' => $accountId]) ?? Response::notFound('Hosting account not found'); }
-        $db->update('sites', ['hosting_account_id' => $accountId, 'hosting_docroot' => null, 'hosting_docroot_at' => null, 'ssh_container' => null], ['id' => $siteId]);   // what was read from the old account no longer applies
+        $db->update('sites', ['hosting_account_id' => $accountId, 'hosting_docroot' => null, 'hosting_docroot_at' => null, 'ssh_container' => null, 'ssh_service' => null], ['id' => $siteId]);   // what was read from the old account no longer applies
         self::audit($user, 'hosting_link', $s['name'] . ($a ? ' -> ' . $a['name'] : ' untied'));
     }
 

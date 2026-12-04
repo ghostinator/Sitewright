@@ -49,3 +49,10 @@ test('server scans: a service that was there twice and is gone, new network port
     $it = array_filter(DashboardHealth::all(strtotime('2026-12-07 12:00:00 UTC'))['items'], fn ($i) => str_contains($i['text'], 'has not saved')); eq(count($it), 1);
     $db->query('TRUNCATE sw_ssh_scans'); $it = array_filter(DashboardHealth::all($NOW)['items'], fn ($i) => str_contains($i['text'], 'has not saved')); eq(count($it), 1);
 });
+test('a site\'s chosen services: one not in the newest scan is a problem for that site (not repeated in the server line); a stale scan says nothing', function () use ($reset, $db, $NOW) {
+    $id = $reset(); $aid = (int)$db->insert('hosting_accounts', ['name' => 'Web', 'kind' => 'ssh', 'host' => '100.64.1.2', 'port' => 22, 'username' => 'sitewright', 'secret_enc' => '', 'ssh_facts' => json_encode(['disks' => [], 'containers' => []]), 'ssh_facts_at' => '2026-12-04 10:00:00']);
+    $db->query("UPDATE sw_sites SET hosting_account_id = $aid, ssh_service = 'nginx,php8.3-fpm' WHERE id = $id");
+    foreach (['2026-12-02 10:00:00' => ['nginx', 'php8.3-fpm'], '2026-12-03 10:00:00' => ['nginx', 'php8.3-fpm'], '2026-12-04 10:00:00' => ['php8.3-fpm']] as $at => $d) { $db->insert('ssh_scans', ['hosting_account_id' => $aid, 'scan_kind' => 'services', 'data_json' => json_encode($d), 'read_at' => $at]); }
+    $it = DashboardHealth::all($NOW)['items']; eq(array_column($it, 'kind'), ['service']); eq($it[0]['level'], 'bad'); ok(str_contains($it[0]['text'], 'nginx') && !str_contains($it[0]['text'], 'php8.3'));
+    eq(DashboardHealth::all(strtotime('2026-12-08 12:00:00 UTC'))['items'], []);
+});
