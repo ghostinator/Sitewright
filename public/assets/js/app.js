@@ -285,7 +285,7 @@
     const siteCache = { sites: [], cf: false };
     const healthState = { data: null };   // /dashboard/health (administrators): what needs attention and what each site runs on
     const healthSite = id => (healthState.data && healthState.data.sites && healthState.data.sites[id]) || null;
-    const runsOn = h => h ? [h.host, h.on_cloudflare ? 'Cloudflare' + (h.cf_plan ? ' ' + h.cf_plan : '') : null].concat(h.runs || []).filter(Boolean).join(', ') : '';
+    const runsOn = h => h ? [h.host, h.container ? h.container.name + ' (' + (h.container.state || '?') + ')' : null, h.on_cloudflare ? 'Cloudflare' + (h.cf_plan ? ' ' + h.cf_plan : '') : null].concat(h.runs || []).filter(Boolean).join(', ') : '';
     /** The Needs attention list (replaces what Quick Actions was for administrators): one line per problem, worst first, for the chosen site or all of them. */
     function renderAttention() {
         const box = document.getElementById('attention-list'), title = document.getElementById('attention-title'); if (!box) return;
@@ -627,9 +627,21 @@
     }
     /** Sites that run on a server of your own (SSH): what the server reports, with its sites. The cPanel tools do not apply to them. */
     function serverCards(accounts) {
-        return accounts.filter(a => a.kind === 'ssh' && (a.sites || []).length).map(a => el('div', { class: 'card' }, el('h4', { text: 'Server: ' + a.name }),
-            el('p', { class: 'text-muted', text: 'Sites here: ' + a.sites.map(x => x.name).join(', ') + '. Read only, over Tailscale. The disk, error-log and mailbox tools of a hosting account do not apply to a server like this.' }),
-            sshCard(a), el('p', {}, smallButton('Read the server now', 'hosting-test', a.id, 'btn-primary'))));
+        const base = 'https://raw.githubusercontent.com/ghostinator/Sitewright/main/deploy/ssh-host/';
+        return accounts.filter(a => a.kind === 'ssh' && (a.sites || []).length).map(a => {
+            const names = ((a.ssh_facts || {}).containers || []).map(c => c.name), old = a.ssh_facts && (a.ssh_facts.wrapper || 1) < 2;
+            const rows = a.sites.map(x => {
+                const sel = el('select', { attrs: { id: 'ssh-ctr-' + x.id } }, el('option', { attrs: { value: '' }, text: '(not chosen)' }), ...names.map(n => el('option', { attrs: { value: n }, text: n })));
+                sel.value = x.ssh_container || '';
+                return el('div', { class: 'cfd-box' }, el('p', {}, el('strong', { text: x.name }), ' runs in container: ', sel, ' ', smallButton('Save', 'ssh-ctr-save', x.id), ' ', smallButton('Read its log', 'ssh-ctr-log', x.id, 'btn-secondary')), el('div', { attrs: { id: 'ssh-log-' + x.id } }));
+            });
+            return el('div', { class: 'card' }, el('h4', { text: 'Server: ' + a.name }),
+                el('p', { class: 'text-muted', text: 'Sites here: ' + a.sites.map(x => x.name).join(', ') + '. Read only, over Tailscale, refreshed about every 30 minutes. The disk, error-log and mailbox tools of a hosting account do not apply to a server like this.' }),
+                sshCard(a), ...rows, el('p', {}, smallButton('Read the server now', 'hosting-test', a.id, 'btn-primary')),
+                el('details', {}, el('summary', { text: old ? 'Update this server for container logs (needed)' : 'Commands to update this server\'s scripts' }),
+                    muted('Run on the server. They fetch the two scripts from the Sitewright repository on GitHub, then rebuild the log files (container logs can contain e-mail addresses, so only the sitewright user can read them).'),
+                    copyBox('d=$(mktemp -d) && for f in sitewright-ro sitewright-containers; do curl -fsSL -o "$d/$f" ' + base + '$f && head -n1 "$d/$f" | grep -q "^#!/bin/sh" && sudo install -m 755 -o root -g root "$d/$f" /usr/local/bin/$f || { echo "FAILED: $f was not changed"; break; }; done; rm -rf "$d"; sudo systemctl start sitewright-containers.service', 'Update commands')));
+        });
     }
     function hostFactsCard(accounts) {
         const tied = accounts.filter(a => a.kind !== 'mcp' && a.kind !== 'ssh').flatMap(a => a.sites || []); if (!tied.length) return null;
@@ -3062,6 +3074,12 @@
                     muted('It must be exactly the same as the line the server printed for the ssh-keygen command above (the part starting SHA256:). If it is, pin it.'), el('p', {}, smallButton('They match: pin this key', 'ssh-pin', t.dataset.id, 'btn-primary')));
                 document.getElementById('ssh-fp-' + t.dataset.id).dataset.fp = r.fingerprint;
             } catch (e) { showToast(e.message, 'error'); } finally { t.disabled = false; t.textContent = label; }
+        },
+        'ssh-ctr-save': async t => { const v = document.getElementById('ssh-ctr-' + t.dataset.id).value; try { await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/container', { name: v || null }); showToast('Saved'); loadHosting(); } catch (e) { showToast(e.message, 'error'); } },
+        'ssh-ctr-log': async t => {
+            const box = document.getElementById('ssh-log-' + t.dataset.id); t.disabled = true; const label = t.textContent; t.textContent = 'Reading…';
+            try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/container/logs', {}); setContent(box, muted('Newest lines of ' + r.container + ' (' + r.lines + ' lines, read just now, not stored). Anything in it is shown as it is.'), copyBox(r.text, 'Container log')); const ta = box.querySelector('textarea'); ta.rows = '16'; }
+            catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); } finally { t.disabled = false; t.textContent = label; }
         },
         'ssh-pin-paste': async t => {
             const v = document.getElementById('ssh-paste-' + t.dataset.id).value.trim(); if (!v) { showToast('Paste the line the server printed first', 'error'); return; } t.disabled = true;

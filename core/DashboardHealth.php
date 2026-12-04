@@ -20,13 +20,14 @@ final class DashboardHealth
     public static function all(?int $now = null): array
     {
         $now ??= time(); $db = Database::getInstance(); $items = []; $sites = [];
-        $rows = $db->fetchAll('SELECT s.id, s.name, s.last_status, s.last_error, a.name AS host_account FROM `' . $db->t('sites') . '` s LEFT JOIN `' . $db->t('hosting_accounts') . '` a ON a.id = s.hosting_account_id ORDER BY s.name');
+        $rows = $db->fetchAll('SELECT s.id, s.name, s.last_status, s.last_error, a.name AS host_account, s.ssh_container, a.id AS acct_id, a.kind AS acct_kind, a.ssh_facts, a.ssh_facts_at FROM `' . $db->t('sites') . '` s LEFT JOIN `' . $db->t('hosting_accounts') . '` a ON a.id = s.hosting_account_id ORDER BY s.name');
         $add = static function (array $s, string $level, string $kind, string $text, string $go) use (&$items): void { $items[] = ['site_id' => (int)$s['id'], 'name' => (string)$s['name'], 'level' => $level, 'kind' => $kind, 'text' => $text, 'go' => $go]; };
         $facts = []; foreach ($db->fetchAll('SELECT site_id, kind, data_json, read_at FROM `' . $db->t('site_hosting_facts') . '`') as $f) { $facts[(int)$f['site_id']][(string)$f['kind']] = ['d' => (array)json_decode((string)$f['data_json'], true), 'at' => (string)$f['read_at']]; }
         $snap = []; foreach ($db->fetchAll('SELECT site_id, area, data, fetched_at FROM `' . $db->t('cloudflare_snapshot') . "` WHERE area IN ('zone', 'workers')") as $r) { $snap[(int)$r['site_id']][(string)$r['area']] = ['d' => $r['data'] === null ? null : json_decode((string)$r['data'], true), 'at' => (string)$r['fetched_at']]; }
         $cf = array_column(CloudflareReview::overview(), null, 'site_id'); $upd = OverviewController::updates();
         $down = []; foreach ($db->fetchAll('SELECT project_id, COUNT(*) n FROM `' . $db->t('watch_items') . "` WHERE enabled = 1 AND last_status = 'down' AND project_id > 0 GROUP BY project_id") as $r) { $down[(int)$r['project_id']] = (int)$r['n']; }
         $old = static fn (?string $at): bool => $at === null || ($now - (int)strtotime($at . ' UTC')) > self::STALE_DAYS * 86400;
+        $mapped = []; foreach ($rows as $s) { if ((string)$s['ssh_container'] !== '') { $mapped[(int)$s['acct_id']][(string)$s['ssh_container']] = true; } }
         foreach ($rows as $s) {
             $id = (int)$s['id']; $n0 = count($items); $F = $facts[$id] ?? []; $C = $snap[$id] ?? [];
             if (($down[$id] ?? 0) > 0) { $add($s, 'bad', 'down', $down[$id] . ' watched page' . ($down[$id] === 1 ? ' is' : 's are') . ' down', 'watchlist'); }
@@ -40,8 +41,14 @@ final class DashboardHealth
             }
             $hi = (int)($cf[$id]['counts']['high'] ?? 0); if ($hi > 0) { $add($s, 'warn', 'cloudflare', $hi . ' high-priority Cloudflare finding' . ($hi === 1 ? '' : 's'), 'cloudflare'); }
             $u = $upd[$id] ?? []; if ($u) { $add($s, 'warn', 'updates', 'Updates waiting: ' . implode(', ', array_map('strval', $u)), 'sites'); }
+            $box = null;   // ponytail: one container per site; a tunnel container such as cloudflared is not covered, add a list if that matters
+            if ($s['acct_kind'] === 'ssh' && (string)$s['ssh_container'] !== '' && !$old((string)$s['ssh_facts_at'])) {
+                $cs = (array)(json_decode((string)$s['ssh_facts'], true)['containers'] ?? []); $c = null; foreach ($cs as $x) { if (($x['name'] ?? '') === $s['ssh_container']) { $c = $x; } }
+                if ($c === null) { $add($s, 'warn', 'container', 'Its container ' . $s['ssh_container'] . ' is not on the server any more', 'hosting'); }
+                else { $box = ['name' => (string)$c['name'], 'state' => (string)($c['state'] ?? ''), 'status' => (string)($c['status'] ?? '')]; if ($box['state'] !== 'running') { $add($s, 'bad', 'container', 'Its container ' . $box['name'] . ' is not running (' . $box['status'] . ')', 'hosting'); } }
+            }
             $z = $C['zone']['d'] ?? null; $w = $C['workers']['d'] ?? null;
-            $sites[$id] = ['host' => $s['host_account'], 'cf_plan' => is_array($z) ? ($z['plan'] ?? null) : null, 'on_cloudflare' => is_array($z),
+            $sites[$id] = ['host' => $s['host_account'], 'container' => $box, 'cf_plan' => is_array($z) ? ($z['plan'] ?? null) : null, 'on_cloudflare' => is_array($z),
                 'runs' => $w ? array_map(static fn ($x) => (string)$x['name'], (array)($w['scripts'] ?? [])) : [], 'databases' => $w ? array_map(static fn ($x) => (string)$x['name'], (array)($w['databases'] ?? [])) : [],
                 'cert_days' => isset($F['ssl']) && !$old($F['ssl']['at']) ? ($F['ssl']['d']['days_left'] ?? null) : null, 'problems' => count($items) - $n0,
                 'read' => ['host' => $F ? max(array_map(static fn ($x) => $x['at'], $F)) : null, 'cloudflare' => $C ? max(array_map(static fn ($x) => $x['at'], $C)) : null]];
@@ -50,8 +57,8 @@ final class DashboardHealth
             if ($a['site_id'] === null || $old((string)$a['ssh_facts_at'])) { continue; }
             $f = (array)json_decode((string)$a['ssh_facts'], true); $s = ['id' => $a['site_id'], 'name' => $a['site_name']]; $pre = 'Server ' . $a['name'] . ': ';
             foreach ((array)($f['disks'] ?? []) as $d) { if ((int)($d['percent'] ?? 0) >= self::DISK_WARN) { $add($s, (int)$d['percent'] >= self::DISK_BAD ? 'bad' : 'warn', 'disk', $pre . $d['mount'] . ' is ' . (int)$d['percent'] . '% full', 'hosting'); } }
-            $cs = (array)($f['containers'] ?? []); $stopped = array_filter($cs, static fn ($c) => ($c['state'] ?? '') !== 'running');
-            if ($stopped) { $add($s, 'warn', 'containers', $pre . count($stopped) . ' of ' . count($cs) . ' containers not running (' . implode(', ', array_slice(array_map(static fn ($c) => (string)$c['name'], $stopped), 0, 4)) . ')', 'hosting'); }
+            $cs = (array)($f['containers'] ?? []); $stopped = array_filter($cs, static fn ($c) => ($c['state'] ?? '') !== 'running' && !isset($mapped[(int)$a['id']][(string)($c['name'] ?? '')]));
+            if ($stopped) { $add($s, 'warn', 'containers', $pre . count($stopped) . ' of ' . count($cs) . ' containers not running, not tied to a site (' . implode(', ', array_slice(array_map(static fn ($c) => (string)$c['name'], $stopped), 0, 4)) . ')', 'hosting'); }
         }
         usort($items, static fn ($a, $b) => [self::RANK[$a['level']], $a['name']] <=> [self::RANK[$b['level']], $b['name']]);
         return ['items' => $items, 'sites' => $sites];

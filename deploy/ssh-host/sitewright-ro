@@ -1,11 +1,11 @@
 #!/bin/sh
-# sitewright-ro: the only thing Sitewright's SSH key may run on this host. It takes a word, never arguments, and only reads.
+# sitewright-ro: the only thing Sitewright's SSH key may run on this host. It takes a word (or "logs <plain container name>"), and only reads.
 # Installed as /usr/local/bin/sitewright-ro (root-owned, mode 0755) and named in the key's authorized_keys line (command="...").
 set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 case "${SSH_ORIGINAL_COMMAND:-}" in
   facts)
-    echo "sitewright-ro 1"
+    echo "sitewright-ro 2"
     echo "== uptime"; cat /proc/uptime
     echo "== load"; cat /proc/loadavg
     echo "== os"; ( . /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-unknown}" ); uname -r
@@ -16,6 +16,13 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
   containers)
     # written every two minutes by the root timer (sitewright-containers.timer): one JSON object per line, names, images, status and ports only
     cat /var/lib/sitewright/containers.jsonl 2>/dev/null || true
+    ;;
+  logs\ *)
+    # "logs <container name>": only a plain name, then a file the root timer wrote; nothing else is ever opened
+    n="${SSH_ORIGINAL_COMMAND#logs }"
+    case "$n" in ''|.*|-*|*[!A-Za-z0-9_.-]*) echo "not allowed" >&2; exit 2 ;; esac
+    [ "${#n}" -le 100 ] || { echo "not allowed" >&2; exit 2; }
+    [ -f "/var/lib/sitewright/logs/$n.log" ] && cat "/var/lib/sitewright/logs/$n.log" || true
     ;;
   *)
     echo "not allowed" >&2; exit 2 ;;

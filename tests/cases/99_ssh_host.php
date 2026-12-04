@@ -12,7 +12,8 @@ SshHost::$exec = function (array $argv, ?string $in, int $t) use (&$log, $KEY, $
     if ($c === 'ssh-keygen') { return ['code' => 0, 'out' => "256 SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP+ [100.64.1.2]:22 (ED25519)\n", 'err' => '']; }
     if ($c === 'ssh-keyscan') { return ['code' => 0, 'out' => "# 100.64.1.2:22 SSH-2.0-OpenSSH\n$HK\n", 'err' => '']; }
     if ($c === 'tailscale') { return ['code' => 0, 'out' => "100.100.0.9\n", 'err' => '']; }
-    if ($c === 'ssh') { $w = end($argv); return $w === 'facts' ? ['code' => 0, 'out' => "sitewright-ro 1\n== uptime\n864000.5 1\n== load\n0.10 0.20 0.30 1/200 99\n== os\nDebian GNU/Linux 12\n6.1.0\n== memory\n              total        used\nMem:           2000         500        100\n== disk\nFilesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 1000 900 100 90% /\n== reboot\nyes\n", 'err' => ''] : ['code' => 0, 'out' => "{\"Names\":\"web\",\"Image\":\"discourse\",\"State\":\"running\",\"Status\":\"Up 3 days\"}\n{\"Names\":\"db\",\"Image\":\"pg\",\"State\":\"exited\",\"Status\":\"Exited (1)\"}\n", 'err' => '']; }
+    if ($c === 'ssh' && str_starts_with((string)end($argv), 'logs ')) { return ['code' => 0, 'out' => "2026-12-04 error for bob@example.com\nline2\n", 'err' => '']; }
+    if ($c === 'ssh') { $w = end($argv); return $w === 'facts' ? ['code' => 0, 'out' => "sitewright-ro 2\n== uptime\n864000.5 1\n== load\n0.10 0.20 0.30 1/200 99\n== os\nDebian GNU/Linux 12\n6.1.0\n== memory\n              total        used\nMem:           2000         500        100\n== disk\nFilesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 1000 900 100 90% /\n== reboot\nyes\n", 'err' => ''] : ['code' => 0, 'out' => "{\"Names\":\"web\",\"Image\":\"discourse\",\"State\":\"running\",\"Status\":\"Up 3 days\"}\n{\"Names\":\"db\",\"Image\":\"pg\",\"State\":\"exited\",\"Status\":\"Exited (1)\"}\n", 'err' => '']; }
     return ['code' => 1, 'out' => '', 'err' => 'unexpected'];
 };
 $reset = function () use ($db) { $db->query('TRUNCATE sw_hosting_accounts'); $db->query('TRUNCATE sw_audit_log'); };
@@ -67,4 +68,28 @@ test('a pasted ssh-keygen line pins when it matches; a changed host key and a re
     SshHost::$exec = function (array $a, ?string $i, int $t) use ($keep): array { return $a[0] === 'ssh-keyscan' ? ['code' => 1, 'out' => '', 'err' => 'connect: Connection refused'] : $keep($a, $i, $t); };
     try { SshHost::scan($id); ok(false); } catch (JobFailedException $e) { ok(str_contains($e->getMessage(), 'firewall')); }
     SshHost::$exec = $keep;
+});
+
+test('a site is tied to a container from the server list, its log is read live (e-mail addresses kept unless the setting is on), the name is never taken from the request, and an old wrapper is explained', function () use ($reset, $ed, $db, &$log) {
+    $reset(); $db->query('TRUNCATE sw_sites'); $id = SshHost::create('Mail', '100.64.1.2', 22, 'sitewright', $ed)['id']; SshHost::pin($id, 'x ' . 'SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP+', $ed);
+    $site = (int)$db->insert('sites', ['name' => 'Forum', 'base_url' => 'https://f.example', 'secret_enc' => '', 'sync_enabled' => 0, 'hosting_account_id' => $id]);
+    SshHost::read($id); $db->query("UPDATE sw_hosting_accounts SET ssh_facts = '" . json_encode(['containers' => [['name' => 'forum1', 'state' => 'running']]]) . "'");
+    foreach (['nope', '../x', 'a;id', ''] as $bad) { if ($bad === '') { continue; } try { SshHost::setContainer($site, $bad, $ed); ok(false, $bad); } catch (JobFailedException $e) { eq($e->httpStatus, 400); } }
+    try { SshHost::logs($site); ok(false); } catch (JobFailedException $e) { eq($e->httpStatus, 409); }
+    SshHost::setContainer($site, 'forum1', $ed); $log = []; $r = SshHost::logs($site); ok(str_contains($r['text'], 'bob@example.com')); eq(end($log)[count(end($log)) - 1], 'logs forum1');
+    Config::set('ssh', ['logs_hide_emails' => true]); $r = SshHost::logs($site); ok(!str_contains($r['text'], 'bob@') && str_contains($r['text'], '[email]')); Config::set('ssh', ['logs_hide_emails' => false]);
+    $keep = SshHost::$exec; SshHost::$exec = function (array $a, ?string $i, int $t) use ($keep): array { return $a[0] === 'ssh' && str_starts_with(end($a), 'logs ') ? ['code' => 2, 'out' => '', 'err' => 'not allowed'] : $keep($a, $i, $t); };
+    try { SshHost::logs($site); ok(false); } catch (JobFailedException $e) { ok(str_contains($e->getMessage(), 'too old')); } SshHost::$exec = $keep;
+    HostingAccounts::link($site, null, $ed); eq($db->fetchOne('SELECT ssh_container FROM sw_sites')['ssh_container'], null);
+});
+test('the server read refreshes by itself, only pinned servers, not more often than every 30 minutes', function () use ($reset, $ed, $db) {
+    $reset(); $id = SshHost::create('Mail', '100.64.1.2', 22, 'sitewright', $ed)['id']; eq(SshHost::refreshDue(), 0);
+    SshHost::pin($id, 'SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP+', $ed); eq(SshHost::refreshDue(), 1); ok($db->fetchOne('SELECT ssh_facts_at FROM sw_hosting_accounts')['ssh_facts_at'] !== null); eq(SshHost::refreshDue(), 0);
+});
+test('the real sitewright-ro answers its words and refuses hostile logs requests with no output', function () {
+    $w = __DIR__ . '/../../deploy/ssh-host/sitewright-ro';
+    foreach (['logs ../x', 'logs a;id', 'logs -n', 'logs $(id)', 'logs', 'logs ', 'logs .hidden', "logs a\nb", 'logs a b', 'shell', ''] as $cmd) {
+        $o = []; $code = 0; exec('SSH_ORIGINAL_COMMAND=' . escapeshellarg($cmd) . ' sh ' . escapeshellarg($w) . ' 2>/dev/null', $o, $code); eq($code, 2, $cmd); eq($o, [], $cmd);
+    }
+    $o = []; exec('SSH_ORIGINAL_COMMAND=' . escapeshellarg('logs nothere') . ' sh ' . escapeshellarg($w) . ' 2>&1', $o, $code); eq($code, 0); eq($o, []);
 });

@@ -139,6 +139,12 @@ final class SshHost
     public static function word(int $id, string $word): string
     {
         if (!in_array($word, self::WORDS, true)) { throw new JobFailedException('Not an allowed word.', 400); }
+        return self::remote($id, $word);
+    }
+
+    /** Sends one command string (an allowed word, or "logs <container name>") through the pinned, key-only connection. */
+    private static function remote(int $id, string $word): string
+    {
         $a = self::account($id); if ((string)$a['ssh_hostkey'] === '') { throw new JobFailedException('Confirm the server\'s host key first.', 409); }
         if (!self::tailnet((string)$a['host'])) { throw new JobFailedException('This address is not a Tailscale address.', 400); }
         $key = HostingAccounts::token($id);
@@ -148,8 +154,60 @@ final class SshHost
                 '-o', 'ControlMaster=no', '-o', 'ProxyCommand=none', '-o', 'ConnectTimeout=10', '-o', 'LogLevel=ERROR', '-p', (string)(int)$a['port'], '--', $a['username'] . '@' . $a['host'], $word], null, 25);
         });
         if ($r['code'] !== 0 && (stripos($r['err'], 'host key verification failed') !== false || stripos($r['err'], 'identification has changed') !== false)) { throw new JobFailedException('The server\'s host key is no longer the one that was pinned. Nothing was sent. If you reinstalled that server, press Check host key and pin the new one; if you did not, treat it as a problem.', 409); }
-        if ($r['code'] !== 0) { throw new JobFailedException('The server did not answer "' . $word . '"' . ($r['code'] === 124 ? ' in time' : '') . ': ' . ($r['err'] !== '' ? $r['err'] : 'exit ' . $r['code']), 502); }
+        if ($r['code'] !== 0) { throw new JobFailedException('The server did not answer "' . (str_starts_with($word, 'logs ') ? 'logs' : $word) . '"' . ($r['code'] === 124 ? ' in time' : '') . ': ' . ($r['err'] !== '' ? $r['err'] : 'exit ' . $r['code']), 502); }
         return $r['out'];
+    }
+
+    public const CONTAINER = '/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/D';
+
+    /** Chooses which container on the site's server serves the site (null clears it). The name must be in the server's last container list. */
+    public static function setContainer(int $siteId, ?string $name, array $actor): void
+    {
+        $db = Database::getInstance(); $s = self::siteAccount($siteId);
+        if ($name !== null && $name !== '') {
+            $f = (array)json_decode((string)$s['ssh_facts'], true); $names = array_column((array)($f['containers'] ?? []), 'name');
+            if (preg_match(self::CONTAINER, $name) !== 1 || !in_array($name, $names, true)) { throw new JobFailedException('That container is not in the server\'s list. Press Read the server now first.', 400); }
+        } else { $name = null; }
+        $db->update('sites', ['ssh_container' => $name], ['id' => $siteId]);
+        Audit::log('hosting_edit', isset($actor['id']) ? (int)$actor['id'] : null, (string)($actor['username'] ?? ''), $s['site_name'] . ' runs in container ' . ($name ?? '(none)'));
+    }
+
+    /** @return array<string,mixed> */
+    private static function siteAccount(int $siteId): array
+    {
+        $db = Database::getInstance();
+        $s = $db->fetchOne('SELECT s.id, s.name AS site_name, s.ssh_container, a.id AS account_id, a.ssh_facts FROM `' . $db->t('sites') . '` s JOIN `' . $db->t('hosting_accounts') . '` a ON a.id = s.hosting_account_id WHERE s.id = :i AND a.kind = \'ssh\'', ['i' => $siteId]);
+        return $s ?? throw new JobFailedException('This site is not on one of your own servers.', 404);
+    }
+
+    /** The newest lines of the site's container log, read live and not stored. The container name comes from the saved choice, never from the request. @return array{container:string,text:string,lines:int} */
+    public static function logs(int $siteId): array
+    {
+        $s = self::siteAccount($siteId); $c = (string)$s['ssh_container'];
+        if ($c === '' || preg_match(self::CONTAINER, $c) !== 1) { throw new JobFailedException('Choose which container serves this site first.', 409); }
+        try { $t = self::remote((int)$s['account_id'], 'logs ' . $c); }
+        catch (JobFailedException $e) {
+            if (str_contains($e->getMessage(), 'not allowed')) { throw new JobFailedException('This server\'s sitewright-ro is too old to send logs. Update it (see the commands on the card).', 409); }
+            throw $e;
+        }
+        if (trim($t) === '') { throw new JobFailedException('No log has been written for that container yet. Update sitewright-containers on the server and wait two minutes (see the commands on the card).', 409); }
+        if (Config::get('ssh.logs_hide_emails')) { $t = preg_replace('/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/', '[email]', $t) ?? $t; }
+        return ['container' => $c, 'text' => $t, 'lines' => substr_count($t, "\n")];
+    }
+
+    /** Reads every pinned server whose last attempt is older than 30 minutes, so the dashboard's picture never goes stale. Called by the worker once a minute. */
+    public static function refreshDue(): int
+    {
+        $db = Database::getInstance(); $n = 0;
+        $rows = $db->fetchAll('SELECT id FROM `' . $db->t('hosting_accounts') . "` WHERE kind = 'ssh' AND CHAR_LENGTH(ssh_hostkey) > 0 AND (last_test_at IS NULL OR last_test_at < :c) LIMIT 3", ['c' => gmdate('Y-m-d H:i:s', time() - 1800)]);
+        foreach ($rows as $r) {
+            $ok = 0; $note = 'The automatic read failed';
+            try { $f = self::read((int)$r['id']); $ok = 1; $note = 'Read the server (automatic): ' . count((array)($f['containers'] ?? [])) . ' containers'; }
+            catch (JobFailedException $e) { $note = mb_substr($e->getMessage(), 0, 250); }
+            catch (\Throwable $e) { Logger::error('ssh_refresh', ['account' => (int)$r['id'], 'error' => $e->getMessage()]); }   // whatever happens, the time below is written, so one bad account neither repeats every minute nor stops the worker's other tasks
+            $db->update('hosting_accounts', ['last_test_at' => gmdate('Y-m-d H:i:s'), 'last_test_ok' => $ok, 'last_test_note' => $note], ['id' => (int)$r['id']]); $n++;
+        }
+        return $n;
     }
 
     /** Reads facts and containers, keeps the shaped result. @return array<string,mixed> */
@@ -167,7 +225,7 @@ final class SshHost
         $up = (float)(explode(' ', $sec['uptime'][0] ?? '0')[0]); $ld = array_map('floatval', array_slice(explode(' ', $sec['load'][0] ?? ''), 0, 3));
         $mem = null; foreach ($sec['memory'] ?? [] as $l) { if (preg_match('/^Mem:\s+(\d+)\s+(\d+)/', $l, $m) === 1 && (int)$m[1] > 0) { $mem = ['total_mb' => (int)$m[1], 'used_percent' => (int)round((int)$m[2] / (int)$m[1] * 100)]; } }
         $disks = []; foreach (array_slice($sec['disk'] ?? [], 1) as $l) { if (preg_match('/^\S+\s+\d+\s+\d+\s+\d+\s+(\d+)%\s+(\S+)$/', $l, $m) === 1 && count($disks) < 12) { $disks[] = ['mount' => mb_substr($m[2], 0, 80), 'percent' => (int)$m[1]]; } }
-        return ['uptime_days' => (int)floor($up / 86400), 'load' => $ld, 'os' => mb_substr(($sec['os'][0] ?? '') . (isset($sec['os'][1]) ? ' (kernel ' . $sec['os'][1] . ')' : ''), 0, 120), 'memory' => $mem, 'disks' => $disks, 'reboot' => ($sec['reboot'][0] ?? '') === 'yes'];
+        return ['wrapper' => (int)(preg_match('/^sitewright-ro (\d+)/', ltrim($t), $w) === 1 ? $w[1] : 1), 'uptime_days' => (int)floor($up / 86400), 'load' => $ld, 'os' => mb_substr(($sec['os'][0] ?? '') . (isset($sec['os'][1]) ? ' (kernel ' . $sec['os'][1] . ')' : ''), 0, 120), 'memory' => $mem, 'disks' => $disks, 'reboot' => ($sec['reboot'][0] ?? '') === 'yes'];
     }
 
     /** @return list<array<string,string>> */

@@ -1,8 +1,26 @@
 #!/bin/sh
 # Run by sitewright-containers.service (root, every two minutes): writes only the four fields Sitewright shows to a file the sitewright user can read.
-# Installed as /usr/local/bin/sitewright-containers (root-owned, mode 0755). Labels, commands, mounts and networks are never written.
+# It also writes the newest lines of each container's log (and a Discourse container's rails log, found through its /shared mount) to files only the sitewright group can read: those logs can contain
+# e-mail addresses and IPs, so they are not world-readable. Installed as /usr/local/bin/sitewright-containers (root-owned, mode 0755). Labels, commands, mounts and networks are never written.
 set -eu
 mkdir -p /var/lib/sitewright
 docker ps -a --format '{"Names":{{json .Names}},"Image":{{json .Image}},"State":{{json .State}},"Status":{{json .Status}}}' > /var/lib/sitewright/containers.tmp
 chmod 0644 /var/lib/sitewright/containers.tmp
 mv /var/lib/sitewright/containers.tmp /var/lib/sitewright/containers.jsonl
+
+# newest log lines per container, for the "logs <name>" word of sitewright-ro
+d=/var/lib/sitewright/logs
+install -d -m 0750 -o root -g sitewright "$d"
+names=$(docker ps -a --format '{{.Names}}')
+for n in $names; do
+  case "$n" in ''|.*|-*|*[!A-Za-z0-9_.-]*) continue ;; esac
+  {
+    docker logs --tail 300 --timestamps "$n" 2>&1 || true
+    sh_dir=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/shared"}}{{.Source}}{{end}}{{end}}' "$n" 2>/dev/null || true)
+    r="$sh_dir/log/rails/production.log"
+    if [ -n "$sh_dir" ] && [ -f "$r" ]; then echo "== rails production.log"; tail -n 150 "$r" || true; fi
+  } | tail -c 200000 > "$d/$n.log.tmp" || true
+  chown root:sitewright "$d/$n.log.tmp"; chmod 0640 "$d/$n.log.tmp"; mv "$d/$n.log.tmp" "$d/$n.log"
+done
+# forget the logs of containers that are gone
+for f in "$d"/*.log; do [ -e "$f" ] || continue; b=$(basename "$f" .log); printf '%s\n' "$names" | grep -qx -- "$b" || rm -f -- "$f"; done

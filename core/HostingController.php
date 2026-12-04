@@ -51,6 +51,10 @@ final class HostingController
         Response::success('Server added. Add the key line to the server, then confirm its host key.', $r);
     }
 
+    public function siteContainer(array $params): never { $in = Request::json(); self::guard(fn () => SshHost::setContainer(Validator::id($params['id'] ?? null), isset($in['name']) ? (string)$in['name'] : null, $this->user())); Response::success('Saved', []); }
+
+    public function siteContainerLogs(array $params): never { Response::success('Container log', self::guard(fn () => SshHost::logs(Validator::id($params['id'] ?? null)))); }
+
     public function sshRenew(array $params): never { Response::success('A new key was made. Run the new command on the server.', self::guard(fn () => SshHost::renew(Validator::id($params['id'] ?? null), $this->user()))); }
 
     public function sshScan(array $params): never { Response::success('Host key', self::guard(fn () => SshHost::scan(Validator::id($params['id'] ?? null)))); }
