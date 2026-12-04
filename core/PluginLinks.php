@@ -13,8 +13,8 @@ final class PluginLinks
     {
         $root = dirname(__DIR__) . '/agent';
         return [
-            'wordpress' => self::one('Sitewright Agent for WordPress', $root . '/wordpress/sitewright-agent.php', 'plugin-v', 'sitewright-agent.zip', 'plugin-v', 'Upload it in Plugins, Add New, Upload Plugin (or put the file in wp-content/mu-plugins/), then add the site here.'),
-            'piwigo' => self::one('Sitewright for Piwigo', $root . '/piwigo/sitewright/main.inc.php', 'piwigo-plugin-v', 'sitewright-piwigo-plugin.zip', 'piwigo-plugin-v', 'Unzip it and copy the sitewright folder into the gallery\'s plugins folder (PHP 8.0 or newer), switch it on in the gallery\'s admin, then pair it from the Piwigo panel.'),
+            'wordpress' => self::one('Sitewright Agent for WordPress', $root . '/wordpress/sitewright-agent.php', 'plugin-v', 'sitewright-agent.zip', 'Upload it in Plugins, Add New, Upload Plugin (or put the file in wp-content/mu-plugins/), then add the site here.'),
+            'piwigo' => self::one('Sitewright for Piwigo', $root . '/piwigo/sitewright/main.inc.php', 'piwigo-plugin-v', 'sitewright-piwigo-plugin.zip', 'Unzip it and copy the sitewright folder into the gallery\'s plugins folder (PHP 8.0 or newer), switch it on in the gallery\'s admin, then pair it from the Piwigo panel.'),
         ];
     }
 
@@ -24,9 +24,9 @@ final class PluginLinks
         return preg_match('/^\s*\*?\s*Version:\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$/mi', $head, $m) === 1 ? $m[1] : null;
     }
 
-    private static function one(string $name, string $file, string $tag, string $zip, string $query, string $install): array
+    private static function one(string $name, string $file, string $tag, string $zip, string $install): array
     {
         $v = self::version($file);
-        return ['name' => $name, 'version' => $v, 'zip' => $v === null ? null : self::REPO . '/download/' . $tag . $v . '/' . $zip, 'page' => self::REPO . '?q=' . rawurlencode($query), 'install' => $install];
+        return ['name' => $name, 'version' => $v, 'zip' => $v === null ? null : self::REPO . '/download/' . $tag . $v . '/' . $zip, 'page' => self::REPO, 'install' => $install];
     }
 }

@@ -92,5 +92,5 @@ test('sites API: what runs the site decides whether a plugin secret is made; the
     $db->insert('cloudflare_snapshot', ['site_id' => (int)$db->fetchOne('SELECT id FROM sw_sites WHERE name = "W"')['id'], 'area' => 'zone', 'zone_id' => str_repeat('a', 32), 'zone_name' => 'w.example', 'data' => null, 'error' => null, 'fetched_at' => '2026-12-01 00:00:00']);
     $rows = array_column($a->api('GET', '/api/sites')['json']['data']['sites'], null, 'name'); eq($rows['other']['host_account'], 'Main'); eq($rows['W']['host_account'], null); eq([$rows['W']['on_cloudflare'], $rows['other']['on_cloudflare']], [true, false]);
     $p = $a->api('GET', '/api/sites/plugins')['json']['data'];
-    foreach (['wordpress' => 'plugin-v', 'piwigo' => 'piwigo-plugin-v'] as $k => $tag) { ok(preg_match('/^\d+\.\d+\.\d+$/D', (string)$p[$k]['version']) === 1, "$k version read"); ok(str_contains($p[$k]['zip'], "/download/$tag{$p[$k]['version']}/"), "$k zip link built from the version"); ok(str_contains($p[$k]['page'], 'releases?q=')); }
+    foreach (['wordpress' => 'plugin-v', 'piwigo' => 'piwigo-plugin-v'] as $k => $tag) { ok(preg_match('/^\d+\.\d+\.\d+$/D', (string)$p[$k]['version']) === 1, "$k version read"); ok(str_contains($p[$k]['zip'], "/download/$tag{$p[$k]['version']}/"), "$k zip link built from the version"); ok(str_ends_with($p[$k]['page'], '/releases')); }
 });
