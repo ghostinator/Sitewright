@@ -67,3 +67,11 @@ test('a Pages site with an API Worker that has no route: the Pages project and t
     CloudflareSnapshot::refresh($id); $w = CloudflareSnapshot::get($id)['areas']['workers']['data'];
     eq(array_column($w['scripts'], 'name'), ['shop-site (Pages)', 'shop-api']); eq(array_column($w['databases'], 'name'), ['shop-db']); ok(!str_contains(json_encode($w), 'NO"'));
 });
+test('a Worker named after the site joins the list only when the site\'s name is long enough to mean something, and a zone nothing points at costs no per-Worker reads', function () use ($reset, $pages, $ok, $Z, $API) {
+    $A = str_repeat('a', 32); $acct = ["$API/zones/$Z" => $ok(['status' => 'active', 'account' => ['id' => $A], 'name_servers' => []]), "$API/accounts/$A/workers/scripts" => $ok([['id' => 'shop-extras'], ['id' => 'longshopname-api']]), "$API/accounts/$A/workers/scripts/longshopname-api/settings" => $ok(['bindings' => [['type' => 'kv_namespace', 'name' => 'KV']]])];
+    $id = $reset(); fakeWeb($pages($acct)); CloudflareSnapshot::refresh($id); ok(!isset(CloudflareSnapshot::get($id)['areas']['workers']), 'shop (4 letters) must not pick up shop-extras');
+    $calls = array_filter($GLOBALS['__calls'], fn ($c) => str_contains($c['url'], '/settings') && str_contains($c['url'], '/workers/scripts/')); eq(count($calls), 0);
+    $db = \Sitewright\Core\Database::getInstance(); $db->query("UPDATE sw_sites SET base_url = 'https://longshopname.example' WHERE id = $id");
+    fakeWeb($pages(["$API/zones?per_page=1&name=longshopname.example" => $ok([['id' => $Z, 'name' => 'longshopname.example']]), "$API/zones/$Z" => $ok(['status' => 'active', 'name' => 'longshopname.example', 'account' => ['id' => $A], 'name_servers' => []])] + $acct)); CloudflareSnapshot::refresh($id);
+    eq(array_column(CloudflareSnapshot::get($id)['areas']['workers']['data']['scripts'] ?? [], 'name'), ['longshopname-api']);
+});

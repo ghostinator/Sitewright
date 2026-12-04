@@ -175,8 +175,9 @@ final class CloudflareSnapshot
             $rows['pages:' . strtolower($m[1])] = ['name' => strtolower($m[1]) . ' (Pages)', 'serves' => [mb_substr((string)($r['name'] ?? ''), 0, 200)], 'modified_on' => ((array)($p['latest_deployment'] ?? []))['created_on'] ?? null, 'bindings' => $bindings($list)];
         }
         $mod = []; $all = (array)self::soft(fn () => $cf->read($A . '/workers/scripts')); foreach ($all as $sc) { if (isset($sc['id'])) { $mod[(string)$sc['id']] = $sc['modified_on'] ?? null; } }
-        $cfgOf = []; foreach (array_slice($all, 0, 30) as $sc) { if ($name($sc['id'] ?? '')) { $cfgOf[(string)$sc['id']] = (array)(((array)self::soft(fn () => $cf->read($A . '/workers/scripts/' . $sc['id'] . '/settings')))['bindings'] ?? []); } }
-        if (strlen($label) >= 5) { foreach (array_keys($cfgOf) as $n) { if (stripos($n, $label) !== false) { $names[$n] = true; } } }   // a Worker named after the site
+        if (strlen($label) >= 5) { foreach ($all as $sc) { if (is_string($sc['id'] ?? null) && $name($sc['id']) && stripos($sc['id'], $label) !== false) { $names[$sc['id']] = true; } } }   // a Worker named after the site
+        // nothing points at a Worker or database: no per-Worker reads
+        $cfgOf = []; foreach ($names || $dbs ? array_slice($all, 0, 30) : [] as $sc) { if ($name($sc['id'] ?? '')) { $cfgOf[(string)$sc['id']] = (array)(((array)self::soft(fn () => $cf->read($A . '/workers/scripts/' . $sc['id'] . '/settings')))['bindings'] ?? []); } }
         foreach ($names as $n => $_) { foreach ($d1Of($cfgOf[$n] ?? []) as $id) { $dbs[$id] = true; } }
         foreach ($cfgOf as $n => $list) { if (isset($names[$n]) || array_intersect($d1Of($list), array_keys($dbs))) { $names[$n] = true; } }   // same database: part of this site
         foreach (array_slice(array_keys($names), 0, 10) as $n) { foreach ($d1Of($cfgOf[$n] ?? []) as $id) { $dbs[$id] = true; } $rows['w:' . $n] = ['name' => (string)$n, 'serves' => array_values(array_unique($where[$n] ?? [])), 'modified_on' => $mod[$n] ?? null, 'bindings' => $bindings($cfgOf[$n] ?? [])]; }
