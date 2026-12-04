@@ -56,3 +56,14 @@ test('a zone that runs a Worker keeps its name, where it answers, what it is bou
     ok(!str_contains((string)$db->fetchOne("SELECT data FROM sw_cloudflare_snapshot WHERE area = 'workers'")['data'], 'SHOULD-NEVER'));
     fakeWeb($pages()); CloudflareSnapshot::refresh($id); ok(!isset(CloudflareSnapshot::get($id)['areas']['workers']));
 });
+test('a Pages site with an API Worker that has no route: the Pages project and the Worker sharing its D1 database are both shown, an unrelated Worker is not', function () use ($reset, $pages, $ok, $Z, $API) {
+    $A = str_repeat('a', 32); $D = '11111111-2222-3333-4444-555555555555'; $O = '99999999-2222-3333-4444-555555555555';
+    $id = $reset(); fakeWeb($pages(["$API/zones/$Z" => $ok(['status' => 'active', 'account' => ['id' => $A], 'name_servers' => []]),
+        "$API/zones/$Z/dns_records?type=CNAME&per_page=100" => $ok([['type' => 'CNAME', 'name' => 'shop.example', 'content' => 'shop-site.pages.dev']]),
+        "$API/accounts/$A/pages/projects/shop-site" => $ok(['latest_deployment' => ['created_on' => '2026-03-01T00:00:00Z'], 'deployment_configs' => ['production' => ['d1_databases' => ['DB' => ['id' => $D]], 'env_vars' => ['KEY' => ['type' => 'secret_text', 'value' => 'NO']]]]]),
+        "$API/accounts/$A/workers/scripts" => $ok([['id' => 'shop-api', 'modified_on' => '2026-03-02T00:00:00Z'], ['id' => 'elsewhere', 'modified_on' => '2026-03-03T00:00:00Z']]),
+        "$API/accounts/$A/workers/scripts/shop-api/settings" => $ok(['bindings' => [['type' => 'd1', 'name' => 'DB', 'id' => $D]]]), "$API/accounts/$A/workers/scripts/elsewhere/settings" => $ok(['bindings' => [['type' => 'd1', 'name' => 'DB', 'id' => $O]]]),
+        "$API/accounts/$A/d1/database/$D" => $ok(['name' => 'shop-db', 'num_tables' => 2, 'file_size' => 10])]));
+    CloudflareSnapshot::refresh($id); $w = CloudflareSnapshot::get($id)['areas']['workers']['data'];
+    eq(array_column($w['scripts'], 'name'), ['shop-site (Pages)', 'shop-api']); eq(array_column($w['databases'], 'name'), ['shop-db']); ok(!str_contains(json_encode($w), 'NO"'));
+});

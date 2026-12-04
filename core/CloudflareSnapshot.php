@@ -146,32 +146,42 @@ final class CloudflareSnapshot
     }
 
     /**
-     * The Workers that answer for this zone (routes and custom domains), their last change, and what each is bound to (names and kinds only, never values), with each D1 database's name, tables and size.
-     * Null when the zone runs no Worker or the token cannot read them.
+     * What runs at Cloudflare for this zone: Workers that answer for it (routes, custom domains), a Pages project its DNS points at (a CNAME to NAME.pages.dev), and every other Worker of the account bound to the same D1 databases
+     * (an API for a Pages site has no route). Names, kinds and last-change dates only, never values; each D1 database's name, tables and size. Null when nothing is found or the token cannot read it.
      * @return ?array{scripts:list<array<string,mixed>>,databases:list<array<string,mixed>>}
      */
     private static function readWorkers(CloudflareEdit $cf, string $z): ?array
     {
         $acct = (string)(((array)$cf->read('/zones/' . $z))['account']['id'] ?? ''); if (preg_match('/^[a-f0-9]{32}$/D', $acct) !== 1) { return null; }
+        $A = '/accounts/' . $acct; $name = static fn ($n): bool => preg_match('/^[A-Za-z0-9_-]{1,63}$/D', (string)$n) === 1;
         $routes = (array)$cf->read('/zones/' . $z . '/workers/routes'); $names = []; $where = [];
-        foreach ($routes as $r) { if (is_string($r['script'] ?? null) && $r['script'] !== '') { $names[$r['script']] = true; $where[$r['script']][] = mb_substr((string)($r['pattern'] ?? ''), 0, 200); } }
-        foreach ((array)self::soft(fn () => $cf->read('/accounts/' . $acct . '/workers/domains')) as $d) {
-            if (($d['zone_id'] ?? '') === $z && is_string($d['service'] ?? null)) { $names[$d['service']] = true; $where[$d['service']][] = mb_substr((string)($d['hostname'] ?? ''), 0, 200); }
+        foreach ($routes as $r) { if (is_string($r['script'] ?? null) && $name($r['script'])) { $names[$r['script']] = true; $where[$r['script']][] = mb_substr((string)($r['pattern'] ?? ''), 0, 200); } }
+        foreach ((array)self::soft(fn () => $cf->read($A . '/workers/domains')) as $d) {
+            if (($d['zone_id'] ?? '') === $z && is_string($d['service'] ?? null) && $name($d['service'])) { $names[$d['service']] = true; $where[$d['service']][] = mb_substr((string)($d['hostname'] ?? ''), 0, 200); }
         }
-        if (!$names) { return null; }
-        $mod = []; foreach ((array)self::soft(fn () => $cf->read('/accounts/' . $acct . '/workers/scripts')) as $sc) { if (isset($sc['id'])) { $mod[(string)$sc['id']] = $sc['modified_on'] ?? null; } }
-        $scripts = []; $dbs = [];
-        foreach (array_slice(array_keys($names), 0, 10) as $n) {
-            if (preg_match('/^[A-Za-z0-9_-]{1,63}$/D', (string)$n) !== 1) { continue; }
-            $b = []; foreach ((array)(((array)self::soft(fn () => $cf->read('/accounts/' . $acct . '/workers/scripts/' . $n . '/settings')))['bindings'] ?? []) as $x) {
-                $t = (string)($x['type'] ?? ''); if ($t === '') { continue; }
-                $b[] = ['type' => $t, 'name' => mb_substr((string)($x['name'] ?? ''), 0, 60)]; if ($t === 'd1' && preg_match('/^[a-f0-9-]{36}$/D', (string)($x['id'] ?? '')) === 1) { $dbs[(string)$x['id']] = true; }
-            }
-            $scripts[] = ['name' => (string)$n, 'serves' => array_values(array_unique($where[$n] ?? [])), 'modified_on' => $mod[$n] ?? null, 'bindings' => array_slice($b, 0, 20)];
+        $dbs = []; $rows = [];   // $dbs: D1 id => true
+        $bindings = function (array $list) use (&$dbs): array {
+            $b = []; foreach ($list as $x) { $t = (string)($x['type'] ?? ''); if ($t === '') { continue; } $b[] = ['type' => $t, 'name' => mb_substr((string)($x['name'] ?? ''), 0, 60)]; }
+            return array_slice($b, 0, 20);
+        };
+        $d1Of = static fn (array $list): array => array_values(array_filter(array_map(static fn ($x) => ($x['type'] ?? '') === 'd1' && preg_match('/^[a-f0-9-]{36}$/D', (string)($x['id'] ?? '')) === 1 ? (string)$x['id'] : null, $list)));
+        foreach ((array)self::soft(fn () => $cf->read('/zones/' . $z . '/dns_records?type=CNAME&per_page=100')) as $r) {   // a Pages project the zone's names point at
+            if (preg_match('/^([a-z0-9-]{1,58})\.pages\.dev$/Di', (string)($r['content'] ?? ''), $m) !== 1 || isset($rows['pages:' . strtolower($m[1])])) { continue; }
+            $p = (array)self::soft(fn () => $cf->read($A . '/pages/projects/' . strtolower($m[1]))); $cfg = (array)(($p['deployment_configs'] ?? [])['production'] ?? []); $list = [];
+            foreach ((array)($cfg['d1_databases'] ?? []) as $k => $v) { $list[] = ['type' => 'd1', 'name' => (string)$k, 'id' => (string)($v['id'] ?? '')]; }
+            foreach (array_keys((array)($cfg['env_vars'] ?? [])) as $k) { $list[] = ['type' => (string)(((array)$cfg['env_vars'][$k])['type'] ?? 'variable'), 'name' => (string)$k]; }
+            foreach ($d1Of($list) as $id) { $dbs[$id] = true; }
+            $rows['pages:' . strtolower($m[1])] = ['name' => strtolower($m[1]) . ' (Pages)', 'serves' => [mb_substr((string)($r['name'] ?? ''), 0, 200)], 'modified_on' => ((array)($p['latest_deployment'] ?? []))['created_on'] ?? null, 'bindings' => $bindings($list)];
         }
+        $mod = []; $all = (array)self::soft(fn () => $cf->read($A . '/workers/scripts')); foreach ($all as $sc) { if (isset($sc['id'])) { $mod[(string)$sc['id']] = $sc['modified_on'] ?? null; } }
+        $cfgOf = []; foreach (array_slice($all, 0, 30) as $sc) { if ($name($sc['id'] ?? '')) { $cfgOf[(string)$sc['id']] = (array)(((array)self::soft(fn () => $cf->read($A . '/workers/scripts/' . $sc['id'] . '/settings')))['bindings'] ?? []); } }
+        foreach ($names as $n => $_) { foreach ($d1Of($cfgOf[$n] ?? []) as $id) { $dbs[$id] = true; } }
+        foreach ($cfgOf as $n => $list) { if (isset($names[$n]) || array_intersect($d1Of($list), array_keys($dbs))) { $names[$n] = true; } }   // same database: part of this site
+        foreach (array_slice(array_keys($names), 0, 10) as $n) { foreach ($d1Of($cfgOf[$n] ?? []) as $id) { $dbs[$id] = true; } $rows['w:' . $n] = ['name' => (string)$n, 'serves' => array_values(array_unique($where[$n] ?? [])), 'modified_on' => $mod[$n] ?? null, 'bindings' => $bindings($cfgOf[$n] ?? [])]; }
+        if (!$rows) { return null; }
         $out = [];
-        foreach (array_slice(array_keys($dbs), 0, 10) as $id) { $r = (array)self::soft(fn () => $cf->read('/accounts/' . $acct . '/d1/database/' . $id)); $out[] = ['name' => mb_substr((string)($r['name'] ?? $id), 0, 80), 'tables' => $r['num_tables'] ?? null, 'bytes' => $r['file_size'] ?? null, 'created_on' => $r['created_at'] ?? null]; }
-        return ['scripts' => $scripts, 'databases' => $out];
+        foreach (array_slice(array_keys($dbs), 0, 10) as $id) { $r = (array)self::soft(fn () => $cf->read($A . '/d1/database/' . $id)); $out[] = ['name' => mb_substr((string)($r['name'] ?? $id), 0, 80), 'tables' => $r['num_tables'] ?? null, 'bytes' => $r['file_size'] ?? null, 'created_on' => $r['created_at'] ?? null]; }
+        return ['scripts' => array_values($rows), 'databases' => $out];
     }
 
     /** A read whose failure is not the area's failure (a side detail). */
