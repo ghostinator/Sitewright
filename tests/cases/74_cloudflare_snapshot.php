@@ -43,3 +43,16 @@ test('the timer queues the site that was read longest ago (or never), not twice,
     eq(CloudflareSnapshot::scheduleDue(), 0, 'already queued'); $db->query('UPDATE sw_cloudflare_snapshot SET fetched_at = fetched_at - INTERVAL 7 HOUR'); eq(CloudflareSnapshot::scheduleDue(), 1);
     Config::set('cloudflare.refresh_hours', 0); $db->query('TRUNCATE sw_jobs'); eq(CloudflareSnapshot::scheduleDue(), 0); Config::set('cloudflare.refresh_hours', 6); Config::set('cloudflare.write_token', ''); eq(CloudflareSnapshot::scheduleDue(), 0);
 });
+test('a zone that runs a Worker keeps its name, where it answers, what it is bound to (kinds and names only) and the D1 database; a zone without one keeps nothing', function () use ($reset, $pages, $ok, $db, $Z, $API) {
+    $A = str_repeat('a', 32); $D = '11111111-2222-3333-4444-555555555555';
+    $id = $reset(); fakeWeb($pages(["$API/zones/$Z" => $ok(['status' => 'active', 'account' => ['id' => $A], 'name_servers' => []]), "$API/zones/$Z/workers/routes" => $ok([['pattern' => 'shop.example/*', 'script' => 'shop-worker']]),
+        "$API/accounts/$A/workers/domains" => $ok([['hostname' => 'www.shop.example', 'service' => 'shop-worker', 'zone_id' => $Z], ['hostname' => 'other.example', 'service' => 'not-mine', 'zone_id' => str_repeat('d', 32)]]),
+        "$API/accounts/$A/workers/scripts" => $ok([['id' => 'shop-worker', 'modified_on' => '2026-11-02T10:00:00Z']]),
+        "$API/accounts/$A/workers/scripts/shop-worker/settings" => $ok(['bindings' => [['type' => 'd1', 'name' => 'DB', 'id' => $D], ['type' => 'secret_text', 'name' => 'API_KEY', 'text' => 'SHOULD-NEVER-BE-KEPT']]]),
+        "$API/accounts/$A/d1/database/$D" => $ok(['name' => 'shop-db', 'num_tables' => 4, 'file_size' => 2048, 'created_at' => '2026-01-05T00:00:00Z'])]));
+    CloudflareSnapshot::refresh($id); $w = CloudflareSnapshot::get($id)['areas']['workers']['data'];
+    eq([count($w['scripts']), $w['scripts'][0]['name'], $w['scripts'][0]['serves'], $w['databases'][0]['name'], $w['databases'][0]['tables']], [1, 'shop-worker', ['shop.example/*', 'www.shop.example'], 'shop-db', 4]);
+    eq($w['scripts'][0]['bindings'], [['type' => 'd1', 'name' => 'DB'], ['type' => 'secret_text', 'name' => 'API_KEY']]);
+    ok(!str_contains((string)$db->fetchOne("SELECT data FROM sw_cloudflare_snapshot WHERE area = 'workers'")['data'], 'SHOULD-NEVER'));
+    fakeWeb($pages()); CloudflareSnapshot::refresh($id); ok(!isset(CloudflareSnapshot::get($id)['areas']['workers']));
+});

@@ -1576,3 +1576,10 @@ test('Add site form: the choice shows the plugin download from the server, no ha
   const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../public/assets/js/app.js'), 'utf8');
   assert.equal(/releases\/download\/piwigo-plugin-v/.test(src), false); assert.equal(/id: 'site-wordpress'|#site-wordpress/.test(src), false);
 });
+
+test('Cloudflare Workers: the zone card lists each Worker with where it answers, what it is bound to and each D1 database; nothing for a zone without one; hostile text stays text', () => {
+  const { SW } = load();
+  assert.equal(SW.workersInfo(null), null); assert.equal(SW.workersInfo({ scripts: [] }), null);
+  const p = '<img src=x onerror=alert(1)>'; const n = SW.workersInfo({ scripts: [{ name: 'site-worker', serves: ['example.org/*'], modified_on: '2026-11-02T10:00:00Z', bindings: [{ type: 'd1', name: 'DB' }, { type: 'plain_text', name: p }] }], databases: [{ name: 'site-db', tables: 4, bytes: 2048, created_on: '2026-01-05T00:00:00Z' }] });
+  const t = n.textContent; assert.match(t, /site-worker/); assert.match(t, /example\.org\/\*/); assert.match(t, /2026-11-02/); assert.match(t, /DB \(d1\)/); assert.match(t, /site-db/); assert.match(t, /2\.0 KB/); assert.equal(n.querySelectorAll('img').length, 0);
+});

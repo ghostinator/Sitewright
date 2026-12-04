@@ -32,6 +32,8 @@ final class CloudflareSnapshot
             try { $data = call_user_func([self::class, 'read' . ucfirst($area)], $cf, $z, $zone); $err = null; } catch (CloudflareException $e) { $data = null; $err = $e->getMessage(); $errors++; }
             self::store($siteId, $area, $z, $zone['name'], $data, $err, $now);
         }
+        try { $w = self::readWorkers($cf, $z); } catch (CloudflareException) { $w = null; }   // a side detail: only sites that run a Worker keep this row
+        if ($w !== null) { self::store($siteId, 'workers', $z, $zone['name'], $w, null, $now); } else { $db->query('DELETE FROM `' . $db->t('cloudflare_snapshot') . '` WHERE site_id = :s AND area = :a', ['s' => $siteId, 'a' => 'workers']); }
         CloudflareReview::alert($siteId);
         return ['ok' => true, 'message' => 'Read ' . count(self::AREAS) . ' areas of ' . $zone['name'] . ($errors ? ' (' . $errors . ' could not be read)' : '') . '.', 'areas' => count(self::AREAS), 'errors' => $errors];
     }
@@ -141,6 +143,35 @@ final class CloudflareSnapshot
     {
         $r = $cf->read('/zones/' . $z . '/ai-audit/robots');
         return ['robots' => is_array($r) ? ['user_agents' => $r['userAgents'] ?? [], 'sitemaps' => $r['sitemaps'] ?? [], 'content_signals' => $r['contentSignals'] ?? null] : null];
+    }
+
+    /**
+     * The Workers that answer for this zone (routes and custom domains), their last change, and what each is bound to (names and kinds only, never values), with each D1 database's name, tables and size.
+     * Null when the zone runs no Worker or the token cannot read them.
+     * @return ?array{scripts:list<array<string,mixed>>,databases:list<array<string,mixed>>}
+     */
+    private static function readWorkers(CloudflareEdit $cf, string $z): ?array
+    {
+        $acct = (string)(((array)$cf->read('/zones/' . $z))['account']['id'] ?? ''); if (preg_match('/^[a-f0-9]{32}$/D', $acct) !== 1) { return null; }
+        $routes = (array)$cf->read('/zones/' . $z . '/workers/routes'); $names = []; $where = [];
+        foreach ($routes as $r) { if (is_string($r['script'] ?? null) && $r['script'] !== '') { $names[$r['script']] = true; $where[$r['script']][] = mb_substr((string)($r['pattern'] ?? ''), 0, 200); } }
+        foreach ((array)self::soft(fn () => $cf->read('/accounts/' . $acct . '/workers/domains')) as $d) {
+            if (($d['zone_id'] ?? '') === $z && is_string($d['service'] ?? null)) { $names[$d['service']] = true; $where[$d['service']][] = mb_substr((string)($d['hostname'] ?? ''), 0, 200); }
+        }
+        if (!$names) { return null; }
+        $mod = []; foreach ((array)self::soft(fn () => $cf->read('/accounts/' . $acct . '/workers/scripts')) as $sc) { if (isset($sc['id'])) { $mod[(string)$sc['id']] = $sc['modified_on'] ?? null; } }
+        $scripts = []; $dbs = [];
+        foreach (array_slice(array_keys($names), 0, 10) as $n) {
+            if (preg_match('/^[A-Za-z0-9_-]{1,63}$/D', (string)$n) !== 1) { continue; }
+            $b = []; foreach ((array)(((array)self::soft(fn () => $cf->read('/accounts/' . $acct . '/workers/scripts/' . $n . '/settings')))['bindings'] ?? []) as $x) {
+                $t = (string)($x['type'] ?? ''); if ($t === '') { continue; }
+                $b[] = ['type' => $t, 'name' => mb_substr((string)($x['name'] ?? ''), 0, 60)]; if ($t === 'd1' && preg_match('/^[a-f0-9-]{36}$/D', (string)($x['id'] ?? '')) === 1) { $dbs[(string)$x['id']] = true; }
+            }
+            $scripts[] = ['name' => (string)$n, 'serves' => array_values(array_unique($where[$n] ?? [])), 'modified_on' => $mod[$n] ?? null, 'bindings' => array_slice($b, 0, 20)];
+        }
+        $out = [];
+        foreach (array_slice(array_keys($dbs), 0, 10) as $id) { $r = (array)self::soft(fn () => $cf->read('/accounts/' . $acct . '/d1/database/' . $id)); $out[] = ['name' => mb_substr((string)($r['name'] ?? $id), 0, 80), 'tables' => $r['num_tables'] ?? null, 'bytes' => $r['file_size'] ?? null, 'created_on' => $r['created_at'] ?? null]; }
+        return ['scripts' => $scripts, 'databases' => $out];
     }
 
     /** A read whose failure is not the area's failure (a side detail). */
