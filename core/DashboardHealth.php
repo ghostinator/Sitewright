@@ -1,0 +1,52 @@
+<?php
+declare(strict_types=1);
+
+namespace Sitewright\Core;
+
+/**
+ * What needs attention across the sites, and what each site runs on, from what Sitewright already keeps (no call to a host or to Cloudflare). Administrators only: it carries host and Cloudflare details.
+ * A reading older than STALE_DAYS counts as "not read recently", never as fine.
+ * Each item: site_id, name, level (bad|warn), kind, text, go (the page that fixes it).
+ */
+final class DashboardHealth
+{
+    public const STALE_DAYS = 7;
+    public const DISK_WARN = 85;
+    public const DISK_BAD = 95;
+    public const BACKUP_DAYS = 7;
+    private const RANK = ['bad' => 0, 'warn' => 1];
+
+    /** @return array{items:list<array<string,mixed>>,sites:array<int,array<string,mixed>>} */
+    public static function all(?int $now = null): array
+    {
+        $now ??= time(); $db = Database::getInstance(); $items = []; $sites = [];
+        $rows = $db->fetchAll('SELECT s.id, s.name, s.last_status, s.last_error, a.name AS host_account FROM `' . $db->t('sites') . '` s LEFT JOIN `' . $db->t('hosting_accounts') . '` a ON a.id = s.hosting_account_id ORDER BY s.name');
+        $add = static function (array $s, string $level, string $kind, string $text, string $go) use (&$items): void { $items[] = ['site_id' => (int)$s['id'], 'name' => (string)$s['name'], 'level' => $level, 'kind' => $kind, 'text' => $text, 'go' => $go]; };
+        $facts = []; foreach ($db->fetchAll('SELECT site_id, kind, data_json, read_at FROM `' . $db->t('site_hosting_facts') . '`') as $f) { $facts[(int)$f['site_id']][(string)$f['kind']] = ['d' => (array)json_decode((string)$f['data_json'], true), 'at' => (string)$f['read_at']]; }
+        $snap = []; foreach ($db->fetchAll('SELECT site_id, area, data, fetched_at FROM `' . $db->t('cloudflare_snapshot') . "` WHERE area IN ('zone', 'workers')") as $r) { $snap[(int)$r['site_id']][(string)$r['area']] = ['d' => $r['data'] === null ? null : json_decode((string)$r['data'], true), 'at' => (string)$r['fetched_at']]; }
+        $cf = array_column(CloudflareReview::overview(), null, 'site_id'); $upd = OverviewController::updates();
+        $down = []; foreach ($db->fetchAll('SELECT project_id, COUNT(*) n FROM `' . $db->t('watch_items') . "` WHERE enabled = 1 AND last_status = 'down' AND project_id > 0 GROUP BY project_id") as $r) { $down[(int)$r['project_id']] = (int)$r['n']; }
+        $old = static fn (?string $at): bool => $at === null || ($now - (int)strtotime($at . ' UTC')) > self::STALE_DAYS * 86400;
+        foreach ($rows as $s) {
+            $id = (int)$s['id']; $n0 = count($items); $F = $facts[$id] ?? []; $C = $snap[$id] ?? [];
+            if (($down[$id] ?? 0) > 0) { $add($s, 'bad', 'down', $down[$id] . ' watched page' . ($down[$id] === 1 ? ' is' : 's are') . ' down', 'watchlist'); }
+            if (!empty($s['last_error']) || ($s['last_status'] ?? '') === 'error') { $add($s, 'warn', 'sync', 'The site could not be read: ' . mb_substr((string)$s['last_error'], 0, 120), 'sites'); }
+            if (isset($F['ssl']) && !$old($F['ssl']['at'])) { $v = (array)($F['ssl']['d']['verdict'] ?? []); if (in_array($v['level'] ?? '', ['bad', 'warn'], true)) { $add($s, (string)$v['level'], 'certificate', mb_substr((string)$v['text'], 0, 160), 'certificates'); } }
+            $disk = $F['usage']['d']['disk']['percent'] ?? null;
+            if ($disk !== null && isset($F['usage']) && !$old($F['usage']['at']) && (int)$disk >= self::DISK_WARN) { $add($s, (int)$disk >= self::DISK_BAD ? 'bad' : 'warn', 'disk', 'The hosting account is ' . (int)$disk . '% full', 'hosting'); }
+            if (isset($F['account']) && !$old($F['account']['at'])) {
+                $b = (array)($F['account']['d']['backups'] ?? []); $days = array_filter(array_map(static fn ($x) => $x['newest_days'] ?? null, (array)($b['folders'] ?? [])), static fn ($x) => $x !== null);
+                if ($days && min($days) > self::BACKUP_DAYS) { $add($s, 'warn', 'backup', 'The newest backup is ' . min($days) . ' days old', 'hosting'); }
+            }
+            $hi = (int)($cf[$id]['counts']['high'] ?? 0); if ($hi > 0) { $add($s, 'warn', 'cloudflare', $hi . ' high-priority Cloudflare finding' . ($hi === 1 ? '' : 's'), 'cloudflare'); }
+            $u = $upd[$id] ?? []; if ($u) { $add($s, 'warn', 'updates', 'Updates waiting: ' . implode(', ', array_map('strval', $u)), 'sites'); }
+            $z = $C['zone']['d'] ?? null; $w = $C['workers']['d'] ?? null;
+            $sites[$id] = ['host' => $s['host_account'], 'cf_plan' => is_array($z) ? ($z['plan'] ?? null) : null, 'on_cloudflare' => is_array($z),
+                'runs' => $w ? array_map(static fn ($x) => (string)$x['name'], (array)($w['scripts'] ?? [])) : [], 'databases' => $w ? array_map(static fn ($x) => (string)$x['name'], (array)($w['databases'] ?? [])) : [],
+                'cert_days' => isset($F['ssl']) && !$old($F['ssl']['at']) ? ($F['ssl']['d']['days_left'] ?? null) : null, 'problems' => count($items) - $n0,
+                'read' => ['host' => $F ? max(array_map(static fn ($x) => $x['at'], $F)) : null, 'cloudflare' => $C ? max(array_map(static fn ($x) => $x['at'], $C)) : null]];
+        }
+        usort($items, static fn ($a, $b) => [self::RANK[$a['level']], $a['name']] <=> [self::RANK[$b['level']], $b['name']]);
+        return ['items' => $items, 'sites' => $sites];
+    }
+}

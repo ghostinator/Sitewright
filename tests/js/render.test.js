@@ -1590,3 +1590,19 @@ test('Cloudflare page: a zone that runs Workers shows "Runs at Cloudflare" insid
   SW.renderCloudflareConsole(box, { id: 3, name: 'X' }, d);
   const card = [...box.querySelectorAll('.card')].find(c => c.querySelector('h4') && c.querySelector('h4').textContent === 'Zone'); assert.ok(card, 'Zone card'); assert.match(card.textContent, /Runs at Cloudflare/); assert.match(card.textContent, /main-db/);
 });
+
+test('Dashboard: Needs attention lists problems worst first with an Open button each, says so when there are none, and falls back to Quick Actions without health data; hostile text stays text', () => {
+  const { dom, SW } = load(); const doc = dom.window.document;
+  doc.body.insertAdjacentHTML('beforeend', '<h3 id="attention-title">Quick Actions</h3><div id="attention-list" class="hidden"></div><div id="site-runs" class="card hidden"></div>');
+  SW.healthState.data = null; SW.renderAttention(); assert.equal(doc.getElementById('attention-title').textContent, 'Quick Actions'); assert.ok(doc.getElementById('attention-list').classList.contains('hidden'));
+  const bad = '<img src=x onerror=alert(1)>';
+  SW.healthState.data = { items: [{ site_id: 4, name: 'Shop', level: 'bad', kind: 'down', text: '2 watched pages are down', go: 'watchlist' }, { site_id: 7, name: bad, level: 'warn', kind: 'disk', text: 'The hosting account is 90% full', go: 'hosting' }], sites: {} };
+  SW.renderAttention(); const box = doc.getElementById('attention-list'); assert.equal(doc.getElementById('attention-title').textContent, 'Needs attention'); assert.equal(box.querySelectorAll('li').length, 2);
+  assert.match(box.querySelector('li').textContent, /urgent.*Shop: 2 watched pages are down/); assert.equal(box.querySelectorAll('img').length, 0);
+  const b = box.querySelector('[data-action="attention-go"]'); assert.equal(b.dataset.id, '4'); assert.equal(b.dataset.go, 'watchlist');
+  SW.healthState.data = { items: [], sites: {} }; SW.renderAttention(); assert.match(box.textContent, /Nothing needs attention/);
+});
+test('Dashboard: one site shows where it runs and when that was read; a site with no health data shows nothing', () => {
+  const { dom, SW } = load(); const doc = dom.window.document; doc.body.insertAdjacentHTML('beforeend', '<div id="site-runs" class="card hidden"></div>');
+  SW.renderSiteRuns(); assert.ok(doc.getElementById('site-runs').classList.contains('hidden'));
+});

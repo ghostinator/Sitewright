@@ -829,3 +829,8 @@ details.how-to ol { margin: 6px 0 0; padding-left: 20px; } details.how-to li { m
 .hst-tools { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
 .hst-tools > .card { margin-bottom: 0; min-width: 0; overflow-x: auto; }
 @media (max-width: 1000px) { .hst-tools { grid-template-columns: minmax(0, 1fr); } }
+
+/* Dashboard: Needs attention */
+.attn-list { list-style: none; margin: 0 0 16px; padding: 0; border-top: 1px solid var(--border); }
+.attn-list li { padding: 10px 0; border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.attn-list .btn { margin-left: auto; }

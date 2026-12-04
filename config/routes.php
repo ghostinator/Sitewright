@@ -43,6 +43,7 @@ return [
     ['POST',   '/api/traffic/link',             $C . 'TrafficController@link',    ['role' => 'admin', 'limit' => 'media']],
     ['POST',   '/api/traffic/sync',             $C . 'TrafficController@sync',    ['role' => 'admin', 'limit' => 'media']],
     ['GET',    '/api/overview',                 $C . 'OverviewController@sites', ['role' => 'viewer']],
+    ['GET',    '/api/dashboard/health',         $C . 'OverviewController@health', ['role' => 'admin']],
     ['GET',    '/api/sites',                    $C . 'SiteController@list',      ['role' => 'admin']],
     ['POST',   '/api/sites',                    $C . 'SiteController@create',    ['role' => 'admin']],
     ['POST',   '/api/sites/bulk',               $C . 'SiteBulkController@run',    ['role' => 'admin', 'limit' => 'media']],

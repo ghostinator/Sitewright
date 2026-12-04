@@ -14,6 +14,9 @@ final class OverviewController
         Response::success('Overview', ['sites' => self::rows()]);
     }
 
+    /** What needs attention and what each site runs on (administrators only: it carries host and Cloudflare details). */
+    public function health(array $params): never { Response::success('Health', DashboardHealth::all()); }
+
     /** @return array<int,array<string,mixed>> */
     public static function rows(): array
     {

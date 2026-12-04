@@ -283,6 +283,26 @@
     // what the person chose to see in the list; kept across reloads, and per browser in localStorage (when it lets us)
     const siteView = (() => { let v = {}; try { v = JSON.parse(localStorage.getItem('sw-site-view') || '{}') || {}; } catch (e) { v = {}; } return Object.assign({ sort: 'name', built: '', plugin: '', status: '', host: '', cf: '' }, v); })();
     const siteCache = { sites: [], cf: false };
+    const healthState = { data: null };   // /dashboard/health (administrators): what needs attention and what each site runs on
+    const healthSite = id => (healthState.data && healthState.data.sites && healthState.data.sites[id]) || null;
+    const runsOn = h => h ? [h.host, h.on_cloudflare ? 'Cloudflare' + (h.cf_plan ? ' ' + h.cf_plan : '') : null].concat(h.runs || []).filter(Boolean).join(', ') : '';
+    /** The Needs attention list (replaces what Quick Actions was for administrators): one line per problem, worst first, for the chosen site or all of them. */
+    function renderAttention() {
+        const box = document.getElementById('attention-list'), title = document.getElementById('attention-title'); if (!box) return;
+        if (!healthState.data) { box.classList.add('hidden'); if (title) title.textContent = 'Quick Actions'; return; }
+        const items = (healthState.data.items || []).filter(i => !siteId || i.site_id === siteId); box.classList.remove('hidden'); if (title) title.textContent = 'Needs attention';
+        setContent(box, items.length ? el('ul', { class: 'attn-list' }, ...items.map(i => el('li', {}, el('span', { class: 'badge ' + (i.level === 'bad' ? 'badge-bad' : ''), text: i.level === 'bad' ? 'urgent' : 'look' }), ' ',
+            siteId ? null : el('strong', { text: i.name + ': ' }), i.text, ' ', el('button', { class: 'btn btn-sm btn-secondary', text: 'Open', attrs: { type: 'button' }, data: { action: 'attention-go', id: i.site_id, go: i.go } })))) : muted('Nothing needs attention in what Sitewright has read. A site with no readings yet is not listed.'));
+    }
+    /** One site's header on the dashboard: where it runs (host, Cloudflare, Workers, Pages, databases) and when that was read. */
+    function renderSiteRuns() {
+        const box = document.getElementById('site-runs'); if (!box) return; const h = siteId ? healthSite(siteId) : null;
+        if (!h) { box.classList.add('hidden'); return; }
+        const line = (k, v) => el('p', {}, el('strong', { text: k + ': ' }), v);
+        box.classList.remove('hidden'); setContent(box, line('Host', h.host || 'not tied to a hosting account'), line('Cloudflare', h.on_cloudflare ? 'on Cloudflare' + (h.cf_plan ? ' (' + h.cf_plan + ')' : '') : 'not read, or not on Cloudflare'),
+            (h.runs || []).length ? line('Runs at Cloudflare', h.runs.join(', ') + ((h.databases || []).length ? ' | databases: ' + h.databases.join(', ') : '')) : null,
+            el('small', { class: 'text-muted', text: 'Host read ' + (h.read.host || 'never') + ' | Cloudflare read ' + (h.read.cloudflare || 'never') }));
+    }
     const siteBuilt = s => /WordPress/i.test(s.platform || '') ? 'WordPress' : (s.piwigo || /Piwigo/i.test(s.platform || '')) ? 'Piwigo' : (s.discourse || /Discourse/i.test(s.platform || '')) ? 'Discourse' : s.platform ? 'Other' : 'Not read yet';
     const sitePlugin = s => Number(s.sync_enabled) === 1 ? 'WordPress plugin' : s.piwigo_plugin ? 'Piwigo plugin' : 'No plugin';
     const siteAttention = s => !!(s.last_error || s.last_status === 'error');
@@ -1702,6 +1722,8 @@
             if (s.forum && (s.forum.behind > 0 || s.forum.problems > 0)) flags.push(el('span', { class: 'badge badge-bad', text: 'Forum needs attention' }));
             if (s.gallery && s.gallery.update) flags.push(el('span', { class: 'badge badge-bad', text: 'Gallery update waiting' }));
             if (!Number(s.plugin)) flags.push(el('span', { class: 'badge', text: 'no plugin' }));
+            if (healthSite(s.id) && healthSite(s.id).problems) flags.push(el('span', { class: 'badge badge-bad', text: healthSite(s.id).problems + ' to look at' }));
+            if (runsOn(healthSite(s.id))) flags.push(el('span', { class: 'badge', text: 'Runs on: ' + runsOn(healthSite(s.id)) }));
             return el('div', { class: 'site-card' + (needsAttention(s) ? ' site-card-attn' : '') },
                 el('div', { class: 'site-card-head' }, el('button', { class: 'btn-link', text: s.name, attrs: { type: 'button' }, data: { pickSite: s.id } }), el('small', { class: 'text-muted break-all', text: s.base_url })),
                 el('div', { class: 'metrics' }, metric('Score', s.last_score === null || s.last_score === undefined ? '–' : String(s.last_score)),
@@ -1719,14 +1741,15 @@
         const toggle = el('span', { class: 'view-toggle no-print', attrs: { role: 'group', 'aria-label': 'How to show the sites' } }, ...[['table', 'Table'], ['cards', 'Cards']].map(([m, l]) => el('button', { class: 'btn btn-sm ' + (m === mode ? 'btn-primary' : 'btn-secondary'), text: l, attrs: { type: 'button', 'aria-pressed': m === mode ? 'true' : 'false' }, data: { action: 'overview-view', mode: m } })));
         const bar = el('p', { class: 'no-print' }, toggle, ' ', exportLink('/overview', 'Download CSV'), ' ', printButton('All sites overview'));
         if (mode === 'cards') return setContent(container, bar, overviewCards(sites));
-        const head = el('thead', {}, el('tr', {}, ...['Site', 'Latest score', 'Watched pages', 'Updates waiting', 'Visits (GA, 7d)', 'Impressions (28d)', 'Clicks (28d)', '404s (30d)'].map(h => el('th', { text: h, attrs: { scope: 'col' } }))));
+        const head = el('thead', {}, el('tr', {}, ...['Site', 'Latest score', 'Watched pages', 'Updates waiting', 'Visits (GA, 7d)', 'Impressions (28d)', 'Clicks (28d)', '404s (30d)'].concat(healthState.data ? ['Runs on', 'Health'] : []).map(h => el('th', { text: h, attrs: { scope: 'col' } }))));
         const body = el('tbody', {}, ...sites.map(s => el('tr', {},
             el('td', {}, el('button', { class: 'btn-link', text: s.name, attrs: { type: 'button' }, data: { pickSite: s.id } }), ' ', Number(s.plugin) ? null : el('span', { class: 'badge', text: 'no plugin' }), el('br'),
                 el('small', { class: 'text-muted break-all', text: s.base_url + (s.last_analyzed_at ? ' | analysed ' + s.last_analyzed_at : '') })),
             el('td', { text: s.last_score === null || s.last_score === undefined ? '–' : String(s.last_score) }),
             el('td', {}, s.watched ? String(s.watched) : '–', ...(Number(s.down) > 0 ? [' ', el('span', { class: 'badge badge-bad', text: s.down + ' down' })] : [])),
             el('td', {}, s.updates === null || s.updates === undefined ? '–' : s.updates.length ? el('span', { class: 'badge badge-bad', text: s.updates.join(', ') }) : el('span', { class: 'badge badge-ok', text: 'none' })),
-            el('td', { text: num(s.sessions) }), el('td', { text: num(s.impressions) }), el('td', { text: num(s.clicks) }), el('td', { text: num(s.not_found) }))));
+            el('td', { text: num(s.sessions) }), el('td', { text: num(s.impressions) }), el('td', { text: num(s.clicks) }), el('td', { text: num(s.not_found) }),
+            ...(healthState.data ? [el('td', { text: runsOn(healthSite(s.id)) }), el('td', {}, healthSite(s.id) && healthSite(s.id).problems ? el('span', { class: 'badge badge-bad', text: healthSite(s.id).problems + ' to look at' }) : el('span', { class: 'badge badge-ok', text: 'fine so far' }))] : []))));
         setContent(container, bar, el('div', { class: 'table-wrap scroll-box scroll-tall' }, el('table', { class: 'data-table' }, head, body)));
     }
 
@@ -1993,7 +2016,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderHosting, renderFoundSites, setSiteView, renderHostTraffic, renderHostCert, renderHostUsage, renderHostLog, renderHostAccessLog, renderHostForm, renderCloudflareConsole, workersInfo, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, aiSettings, renderRedirectAll, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderHosting, renderFoundSites, setSiteView, renderHostTraffic, renderHostCert, renderHostUsage, renderHostLog, renderHostAccessLog, renderHostForm, renderCloudflareConsole, workersInfo, renderAttention, renderSiteRuns, healthState, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, aiSettings, renderRedirectAll, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -2160,6 +2183,8 @@
 
     async function loadDashboard() {
         document.querySelectorAll('.all-sites-only').forEach(n => n.classList.toggle('hidden', siteId > 0));
+        if (isAdmin()) { try { healthState.data = await apiRequest('GET', '/dashboard/health'); } catch (e) { healthState.data = null; } } else healthState.data = null;
+        renderAttention(); renderSiteRuns();
         try { renderDashboard(await apiRequest('GET', '/dashboard/stats' + siteQuery('?'))); } catch (e) { showToast(e.message, 'error'); }
         if (siteId === 0 && document.getElementById('overview-list')) loadInto('overview-list', '/overview', renderOverview, 'the site overview');
     }
@@ -2983,6 +3008,7 @@
                 else showToast(c.reason || 'Nothing to do here.', c.installed ? undefined : 'error');
             } catch (e) { showToast(e.message, 'error'); } finally { t.disabled = false; t.textContent = label; }
         },
+        'attention-go': t => { setSite(t.dataset.id, false); switchView(t.dataset.go, true); },
         'hosting-find': async t => {
             t.disabled = true; const label = t.textContent; t.textContent = 'Asking the host…';
             try {
