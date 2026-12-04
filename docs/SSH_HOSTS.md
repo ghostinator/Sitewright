@@ -1,0 +1,21 @@
+# Preparing a server for Sitewright's read-only SSH access
+
+Sitewright reads a few facts from your own servers over SSH, through Tailscale only. It gets no shell: its key can run two words, `facts` and `containers`, and nothing else.
+
+Do this on each server (as root):
+
+1. **A user with no sudo and no docker group**
+   `adduser --disabled-password --gecos "" sitewright`
+2. **The read-only wrapper**
+   Copy `deploy/ssh-host/sitewright-ro` to `/usr/local/bin/sitewright-ro` (owner root, mode 0755).
+3. **The container list (only if the server runs Docker)**
+   Copy `sitewright-containers.service` and `sitewright-containers.timer` to `/etc/systemd/system/`, then `systemctl daemon-reload && systemctl enable --now sitewright-containers.timer`.
+   A root timer writes `docker ps` output to a file that the `sitewright` user can read, so the key never needs the docker group (which is root in all but name).
+4. **The key line (later)**
+   When you add the server under Hosting (kind: SSH), Sitewright creates its key and shows one line to paste into `/home/sitewright/.ssh/authorized_keys`:
+   `restrict,from="<the Tailscale address of the Sitewright server>",command="/usr/local/bin/sitewright-ro" ssh-ed25519 AAAA… sitewright`
+5. **Keep sshd on Tailscale.** Sitewright refuses any address outside Tailscale's ranges.
+
+Sitewright shows the host key fingerprint on first connect; compare it with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` before confirming.
+
+To take access away: delete the line from `authorized_keys` (or the user), and remove the account in Hosting.

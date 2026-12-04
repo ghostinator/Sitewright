@@ -1,0 +1,22 @@
+#!/bin/sh
+# sitewright-ro: the only thing Sitewright's SSH key may run on this host. It takes a word, never arguments, and only reads.
+# Installed as /usr/local/bin/sitewright-ro (root-owned, mode 0755) and named in the key's authorized_keys line (command="...").
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+case "${SSH_ORIGINAL_COMMAND:-}" in
+  facts)
+    echo "sitewright-ro 1"
+    echo "== uptime"; cat /proc/uptime
+    echo "== load"; cat /proc/loadavg
+    echo "== os"; ( . /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-unknown}" ); uname -r
+    echo "== memory"; free -m | sed -n '1,3p'
+    echo "== disk"; df -P -x tmpfs -x devtmpfs -x overlay -x squashfs 2>/dev/null || true
+    echo "== reboot"; if [ -f /var/run/reboot-required ]; then echo yes; else echo no; fi
+    ;;
+  containers)
+    # written every two minutes by the root timer (sitewright-containers.timer): one JSON object per line, names, images, status and ports only
+    cat /var/lib/sitewright/containers.jsonl 2>/dev/null || true
+    ;;
+  *)
+    echo "not allowed" >&2; exit 2 ;;
+esac

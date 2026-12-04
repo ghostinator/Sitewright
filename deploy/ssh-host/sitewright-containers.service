@@ -1,0 +1,6 @@
+[Unit]
+Description=Write the list of Docker containers where the Sitewright read-only user can read it
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'mkdir -p /var/lib/sitewright && docker ps -a --format "{{json .}}" > /var/lib/sitewright/containers.tmp && chmod 0644 /var/lib/sitewright/containers.tmp && mv /var/lib/sitewright/containers.tmp /var/lib/sitewright/containers.jsonl'
