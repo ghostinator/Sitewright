@@ -653,6 +653,18 @@ test('alerts page: plain-words summary of the last 24 hours, what is waiting, ac
   box.replaceChildren(); SW.renderAlertSummary(box, alertData({ mutes: [], waiting: { batch: 0, digest: 0 }, settings: { max_per_hour: 0, batch_minutes: 15, digest_time: '08:00', quiet_start: '', quiet_end: '', timezone: 'UTC', cooldown: 300 } }), []);
   assert.equal(box.querySelector('[data-action="alerts-resume"]'), null); assert.doesNotMatch(box.textContent, /Quiet hours/); assert.doesNotMatch(box.textContent, /waiting/);
 });
+test('alerts page: Rules in effect and Presets are folds; an open one stays open when the list is drawn again with new counts', () => {
+  const { SW, box } = load();
+  SW.renderAlertSummary(box, alertData(), []);
+  const names = [...box.querySelectorAll('details > summary')].map(x => x.firstChild.textContent.trim());
+  assert.deepEqual(names, ['Rules in effect', 'Presets']);
+  assert.ok(box.querySelector('[data-action="alerts-pause"]').closest('details') === null, 'the pause buttons are not inside a fold');
+  assert.ok(box.querySelector('[data-action="alerts-resume"]').closest('details') === null, 'an active pause is not inside a fold');
+  assert.match(box.querySelector('details summary').textContent, /5 waiting/);
+  box.querySelector('details').open = true;
+  SW.renderAlertSummary(box, alertData({ waiting: { batch: 1, digest: 0 } }), []);
+  assert.equal(box.querySelector('details').open, true); assert.match(box.querySelector('details summary').textContent, /1 waiting/); assert.equal(box.querySelectorAll('details')[1].open, false);
+});
 test('alert history: each row says what was decided and why, in words', () => {
   const { SW, box } = load();
   SW.renderAlertLog(box, { rows: [

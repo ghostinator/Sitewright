@@ -190,7 +190,7 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
 
                 <div class="view" id="view-watchlist"><div class="card">
                     <h3>Watchlist</h3>
-                    <p class="text-muted">Pages that are re-checked on a schedule. You are alerted when a page's score drops, it gains <code>noindex</code> or loses its title, goes down, and when it recovers. The site chosen in the header decides which pages are listed and which site a new page belongs to.</p>
+                    <details class="fold"><summary>How the watchlist works</summary><p class="text-muted">Pages that are re-checked on a schedule. You are alerted when a page's score drops, it gains <code>noindex</code> or loses its title, goes down, and when it recovers. The site chosen in the header decides which pages are listed and which site a new page belongs to.</p></details>
                     <?php if ($user && $user['role'] !== 'viewer'): ?>
                     <form id="watch-form" class="form form-inline" autocomplete="off">
                         <div class="form-group"><label for="watch-url">Page address</label><input type="url" id="watch-url" placeholder="https://example.com/important-page" required maxlength="500"></div>
@@ -206,14 +206,13 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
 
                 <div class="view cols" id="view-site-audit"><div class="card">
                     <h3>Site audit</h3>
-                    <p class="text-muted">Crawls a whole site politely, checks every page and lists what to fix: broken links, missing titles and descriptions, duplicates, thin pages, slow pages, pages nothing links to. Each audit is compared with the previous one, and new high-priority problems raise an alert. Every problem type has a How to fix list of exact steps, and a button that makes the change for you where that is safe (redirects, or fixes through the WordPress plugin).</p>
+                    <details class="fold"><summary>How audits work</summary><p class="text-muted">Crawls a whole site politely, checks every page and lists what to fix: broken links, missing titles and descriptions, duplicates, thin pages, slow pages, pages nothing links to. Each audit is compared with the previous one, and new high-priority problems raise an alert. Every problem type has a How to fix list of exact steps, and a button that makes the change for you where that is safe (redirects, or fixes through the WordPress plugin).</p><p class="text-muted">With a site chosen in the header its address is used. A site is audited by one run at a time. A limited number of audits run at once (Settings, Monitoring); the rest wait in line and the list below shows each one's place.</p></details>
                     <?php if ($user && $user['role'] !== 'viewer'): ?>
                     <form id="audit-form" class="form form-inline" autocomplete="off">
                         <div class="form-group"><label for="audit-url">Site address</label><input type="url" id="audit-url" placeholder="https://example.com" required maxlength="500"></div>
                         <button type="submit" class="btn btn-primary">Run audit</button>
                         <?php if ($user['role'] === 'admin'): ?><button type="button" class="btn btn-secondary" data-action="audit-all">Audit all sites</button><?php endif; ?>
                     </form>
-                    <p class="text-muted"><small>With a site chosen in the header its address is used. A site is audited by one run at a time. A limited number of audits run at once (Settings, Monitoring); the rest wait in line and the list below shows each one's place.</small></p>
                     <?php endif; ?>
                 </div>
                 <div class="card" id="audit-history-card">
@@ -229,7 +228,7 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
 
                 <div class="view" id="view-opportunities"><div class="card">
                     <h3>Search opportunities</h3>
-                    <p class="text-muted">Found in your Search Console data (last 28 days): results people see but rarely click, queries just below page one, pages competing for the same query, and keywords losing clicks. The site chosen in the header decides which data is used.</p>
+                    <details class="fold"><summary>How these are found</summary><p class="text-muted">Found in your Search Console data (last 28 days): results people see but rarely click, queries just below page one, pages competing for the same query, and keywords losing clicks. The site chosen in the header decides which data is used.</p></details>
                     <label class="inline-label" for="opp-type">Show</label>
                     <select id="opp-type"><option value="">All types</option><option value="ctr_gap">Low click-through</option><option value="striking_distance">Within reach of page one</option><option value="cannibalisation">Pages competing</option><option value="falling">Losing clicks</option></select>
                     <div id="opp-list" class="list-area"></div>
@@ -238,17 +237,17 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
 
                 <div class="view" id="view-traffic"><div class="card">
                     <h3>Website traffic</h3>
-                    <p class="text-muted">How many people reach each site, as counted by Cloudflare at its edge, so ad blockers cannot hide them. These are estimates, they include bots, and numbers from different sources are shown side by side and never added together. Sitewright keeps its own daily copy, because Cloudflare keeps only about a month.</p>
+                    <details class="fold"><summary>About these numbers</summary><p class="text-muted">How many people reach each site, as counted by Cloudflare at its edge, so ad blockers cannot hide them. These are estimates, they include bots, and numbers from different sources are shown side by side and never added together. Sitewright keeps its own daily copy, because Cloudflare keeps only about a month.</p></details>
                     <div id="traffic-view" class="list-area"></div>
                 </div>
                 <div class="card" id="ga-card">
                     <h3>Google Analytics</h3>
-                    <p class="text-muted">The same sites as Google Analytics counts them. Google's tag runs in the browser, so ad blockers hide some visitors from it: expect lower numbers than Cloudflare's, and treat the two as two views, not one total.</p>
+                    <details class="fold"><summary>About these numbers</summary><p class="text-muted">The same sites as Google Analytics counts them. Google's tag runs in the browser, so ad blockers hide some visitors from it: expect lower numbers than Cloudflare's, and treat the two as two views, not one total.</p></details>
                     <div id="ga-view" class="list-area"></div>
                 </div>
                 <div class="card" id="visits-card">
                     <h3>Counted on the site itself</h3>
-                    <p class="text-muted">Page views counted by the WordPress plugin (with no tag from anyone else and no cookie; only the owner of each site turns it on, in the plugin's settings), and for administrators the requests the site's own web server logged, read from the host. The host log counts everything, bots included, and works for sites without a plugin.</p>
+                    <details class="fold"><summary>How these are counted</summary><p class="text-muted">Page views counted by the WordPress plugin (with no tag from anyone else and no cookie; only the owner of each site turns it on, in the plugin's settings), and for administrators the requests the site's own web server logged, read from the host. The host log counts everything, bots included, and works for sites without a plugin.</p></details>
                     <div id="visits-view" class="list-area"></div>
                     <div id="host-traffic" class="list-area"></div>
                 </div>
@@ -470,7 +469,7 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
 
                 <div class="view" id="view-alerts"><div class="card">
                     <h3>Alerts</h3>
-                    <p class="text-muted">Everything Sitewright wanted to tell you, and what it did about each one. Use this page to see why you got (or did not get) a message, pause alerts while you work on a site, or switch to a calmer setup.</p>
+                    <details class="fold"><summary>How alerts work</summary><p class="text-muted">Everything Sitewright wanted to tell you, and what it did about each one. Use this page to see why you got (or did not get) a message, pause alerts while you work on a site, or switch to a calmer setup.</p></details>
                     <div id="alerts-summary" class="list-area"></div>
                     <h4>History</h4>
                     <label class="inline-label" for="alert-outcome">Show</label>

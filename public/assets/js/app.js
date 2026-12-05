@@ -1420,21 +1420,26 @@
     /** Alerts page, top part: what happened lately, what is waiting, pauses and presets. */
     function renderAlertSummary(container, data, sites) {
         const s = data.summary || {}, w = data.waiting || {}, set = data.settings || {};
-        const lines = [el('p', {}, el('strong', { text: 'Last 24 hours: ' }), (s.sent || 0) + ' sent, ' + (s.suppressed || 0) + ' held back (cooldown, limits or not enabled), ' + (s.batched || 0) + ' batched, ' + (s.digest || 0) + ' for the daily digest, ' + (s.muted || 0) + ' paused.')];
-        if (w.batch) lines.push(muted(w.batch + ' alert' + (w.batch === 1 ? ' is' : 's are') + ' waiting for the next batch (every ' + set.batch_minutes + ' minutes).'));
-        if (w.digest) lines.push(muted(w.digest + ' alert' + (w.digest === 1 ? ' is' : 's are') + ' waiting for the daily digest at ' + set.digest_time + ' (' + set.timezone + ').'));
-        lines.push(muted('Channels set up: ' + ((data.channels || []).join(', ').replace('email', 'e-mail') || 'none') + '. At most ' + (set.max_per_hour || 'unlimited') + ' alerts an hour per channel. The same alert about the same item is held back for ' + (set.cooldown >= 3600 ? (set.cooldown / 3600) + ' hours' : Math.round(set.cooldown / 60) + ' minutes') + '.'
-            + (set.quiet_start && set.quiet_end ? ' Quiet hours ' + set.quiet_start + ' to ' + set.quiet_end + ' (' + set.timezone + '): only errors get through.' : '')));
+        const head = el('p', {}, el('strong', { text: 'Last 24 hours: ' }), (s.sent || 0) + ' sent, ' + (s.suppressed || 0) + ' held back (cooldown, limits or not enabled), ' + (s.batched || 0) + ' batched, ' + (s.digest || 0) + ' for the daily digest, ' + (s.muted || 0) + ' paused.');
         const mutes = (data.mutes || []).map(m => el('div', { class: 'list-item' }, el('div', {}, el('strong', { text: m.site ? 'Paused: ' + m.site : 'Paused: everything' }), ' until ' + m.until + ' UTC' + (m.reason ? ' (' + m.reason + ')' : '')),
             el('div', {}, smallButton('Resume', 'alerts-resume', m.id))));
         const siteSel = el('select', { attrs: { id: 'alerts-pause-site', 'aria-label': 'What to pause' } }, el('option', { text: 'Everything', attrs: { value: '0' } }), ...(sites || []).map(x => el('option', { text: x.name, attrs: { value: String(x.id) } })));
         const pause = el('div', { class: 'form-inline' }, el('label', { class: 'inline-label', text: 'Pause alerts for', attrs: { for: 'alerts-pause-site' } }), siteSel,
             ...[1, 4, 24].flatMap(h => [' ', el('button', { class: 'btn btn-secondary btn-sm', text: h + (h === 1 ? ' hour' : ' hours'), attrs: { type: 'button' }, data: { action: 'alerts-pause', hours: h } })]));
-        const presets = el('div', {}, el('p', { class: 'text-muted', text: 'Too many alerts? Calm sends only real problems at once, batches the rest, puts notices in one daily digest and keeps nights quiet. Everything goes back to one message per event.' }),
+        // The fold's label stays the same while the count after it changes, so an open fold stays open when the list is redrawn.
+        const lines = [];
+        if (w.batch) lines.push(muted(w.batch + ' alert' + (w.batch === 1 ? ' is' : 's are') + ' waiting for the next batch (every ' + set.batch_minutes + ' minutes).'));
+        if (w.digest) lines.push(muted(w.digest + ' alert' + (w.digest === 1 ? ' is' : 's are') + ' waiting for the daily digest at ' + set.digest_time + ' (' + set.timezone + ').'));
+        lines.push(muted('Channels set up: ' + ((data.channels || []).join(', ').replace('email', 'e-mail') || 'none') + '. At most ' + (set.max_per_hour || 'unlimited') + ' alerts an hour per channel. The same alert about the same item is held back for ' + (set.cooldown >= 3600 ? (set.cooldown / 3600) + ' hours' : Math.round(set.cooldown / 60) + ' minutes') + '.'
+            + (set.quiet_start && set.quiet_end ? ' Quiet hours ' + set.quiet_start + ' to ' + set.quiet_end + ' (' + set.timezone + '): only errors get through.' : '')));
+        const waiting = (w.batch || 0) + (w.digest || 0);
+        const rules = el('details', { class: 'fold' }, el('summary', {}, 'Rules in effect', waiting ? ' ' : null, waiting ? el('span', { class: 'badge', text: waiting + ' waiting' }) : null), ...lines);
+        const presets = el('details', { class: 'fold' }, el('summary', { text: 'Presets' }),
+            el('p', { class: 'text-muted', text: 'Too many alerts? Calm sends only real problems at once, batches the rest, puts notices in one daily digest and keeps nights quiet. Everything goes back to one message per event.' }),
             el('button', { class: 'btn btn-primary btn-sm', text: 'Calm', attrs: { type: 'button' }, data: { action: 'alerts-preset', name: 'calm' } }), ' ',
             el('button', { class: 'btn btn-secondary btn-sm', text: 'Everything', attrs: { type: 'button' }, data: { action: 'alerts-preset', name: 'everything' } }),
             el('p', { class: 'text-muted' }, 'Fine-tune every rule under ', el('button', { class: 'btn-link', text: 'Settings, Alert controls', attrs: { type: 'button' }, data: { goto: 'settings' } }), '.'));
-        setContent(container, ...lines, ...mutes, pause, el('h4', { text: 'Presets' }), presets);
+        setContent(container, head, ...mutes, pause, rules, presets);
     }
 
     function renderAlertLog(container, data) {
