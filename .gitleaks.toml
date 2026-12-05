@@ -3,4 +3,5 @@
 useDefault = true
 [allowlist]
 description = "synthetic test credentials"
-paths = ['''tests/docker/wordpress-e2e\.sh''', '''tests/cases/12_jobs_mail_alerts\.php''', '''tests/cases/17_settings_api\.php''', '''tests/cases/16_settings_core\.php''']
+paths = ['''tests/docker/wordpress-e2e\.sh''', '''tests/cases/12_jobs_mail_alerts\.php''', '''tests/cases/17_settings_api\.php''', '''tests/cases/16_settings_core\.php''',
+  '''tests/cases/38_dns_providers\.php''', '''tests/cases/40_dns_more_providers\.php''', '''tests/cases/43_namecheap\.php''', '''tests/cases/47_discourse\.php''', '''tests/cases/56_clarity\.php''', '''tests/cases/72_discourse_seo\.php''', '''tests/cases/82_hosting_status\.php''', '''tests/cases/96_hosting_discover\.php''', '''tests/cases/99_ssh_host\.php''']
