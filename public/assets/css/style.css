@@ -941,3 +941,6 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--primary-c
 .list-item .btn-primary, .card .card .btn-primary, .hst-tools .btn-primary, .cf-grid .btn-primary, .site-card .btn-primary {
     background: var(--surface); color: var(--text); border-color: var(--border-strong); }
 .list-item .btn-primary:hover, .card .card .btn-primary:hover, .hst-tools .btn-primary:hover, .cf-grid .btn-primary:hover, .site-card .btn-primary:hover { background: var(--light); color: var(--text); }
+.result-tile .result-item span:last-child { white-space: nowrap; }
+.result-tile .result-item.stack { flex-direction: column; gap: 2px; }
+.result-tile .result-item.stack span:last-child { max-width: none; text-align: left; white-space: normal; overflow-wrap: anywhere; color: var(--text-2, inherit); }

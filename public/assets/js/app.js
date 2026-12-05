@@ -83,7 +83,7 @@
     // ------------------------------------------------------------------ renderers (exported for tests)
 
     function resultRow(label, value) {
-        return el('div', { class: 'result-item' }, el('span', { text: label }), el('span', { text: value }));
+        return el('div', { class: 'result-item' + (String(label).length > 30 || String(value).length > 24 ? ' stack' : '') }, el('span', { text: label }), el('span', { text: value }));
     }
 
     function section(title, ...nodes) {
@@ -194,9 +194,7 @@
     const loadPageRules = async () => {
         const box = document.getElementById('page-rules'), card = document.getElementById('page-rules-card'); if (!box) return;
         if (!siteId || !isAdmin()) { if (card) card.classList.add('hidden'); return; }
-        // the site list may not have arrived yet on a first visit: the site menu already knows the name
-        const opt = document.querySelector('#site-switch option:checked');
-        const site = siteList.find(s => s.id === Number(siteId)) || { id: Number(siteId), name: opt ? opt.textContent : 'this site' };
+        const site = siteList.find(s => s.id === Number(siteId)); if (!site) return;   // the site list is still on its way: loadSiteOptions asks again
         try { renderPageRules(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/page-rules')); if (card) card.classList.remove('hidden'); } catch (e) { if (card) card.classList.remove('hidden'); setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
     };
 
@@ -2354,7 +2352,7 @@
             sel.replaceChildren(el('option', { text: 'All sites', attrs: { value: '0' } }), ...siteList.map(s => el('option', { text: s.name, attrs: { value: String(s.id) } })));
             sel.value = String(siteId);
         }
-        prefillForms();
+        prefillForms(); if (siteId > 0 && document.getElementById('page-rules') && viewFromLocation() === 'site-audit') loadPageRules();
         const rb = document.getElementById('robots-manager'); if (rb && rb.textContent.startsWith('Loading')) loadRobots(); const cb = document.getElementById('cloudflare-console'); if (cb && cb.textContent.startsWith('Loading')) loadCloudflareConsole();   // opened with a site already chosen: the list was not there yet when the page first asked
     }
     /** Results of the last analysis belong to the site that was chosen when it ran, so they go when the site changes (they would otherwise sit under another site's name). */
