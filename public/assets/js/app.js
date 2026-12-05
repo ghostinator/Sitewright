@@ -319,6 +319,11 @@
     }
     const setSiteView = (key, value) => { siteView[key] = value; try { localStorage.setItem('sw-site-view', JSON.stringify(siteView)); } catch (x) { /* private window: the choice lasts until the page reloads */ } rerenderSites(); };
     const rerenderSites = () => { const box = siteCache.box || document.getElementById('sites-list'); if (box) renderSites(box, siteCache.sites, siteCache.cf); };
+    /** A site row keeps Setup guide and Sync now in view; the rest (connectors, secrets, Delete) sit behind "More". */
+    function rowActions(btns) {
+        const keep = b => ['site-profile', 'site-sync'].includes(b.dataset.action), rest = btns.filter(b => !keep(b));
+        return btns.filter(keep).concat(rest.length ? [el('details', { class: 'row-more' }, el('summary', { text: 'More' }), el('div', { class: 'row-more-body' }, ...rest))] : []);
+    }
     function renderSites(container, sites, cloudflareReady) {
         siteCache.sites = sites; siteCache.cf = cloudflareReady; siteCache.box = container;
         if (!sites.length) return setContent(container, muted('No sites connected yet.'));
@@ -328,7 +333,7 @@
             el('small', { class: 'text-muted break-all', text: Number(s.sync_enabled) === 0 ? s.base_url + (s.piwigo_plugin ? ' | Sitewright plugin for Piwigo' + (s.piwigo_plugin.version ? ' ' + s.piwigo_plugin.version : '') : ' | analysed and monitored from here, no plugin') + (s.platform ? ' | built with ' + s.platform : '')
                 : s.base_url + ' | last sync: ' + (s.last_sync_at || 'never') + (s.plugin_version ? ' | plugin ' + s.plugin_version : '') }),
             s.last_error ? el('div', { class: 'alert alert-error', text: s.last_error }) : null],
-            [smallButton('Setup guide', 'site-profile', s.id, 'btn-primary')].concat(Number(s.sync_enabled) === 0 ? [].concat(s.discourse ? [smallButton('Discourse', 'discourse-open', s.id)] : [], s.piwigo ? [smallButton('Piwigo', 'piwigo-open', s.id)] : [], /WordPress/i.test(s.platform || '') ? [smallButton('Connect plugin', 'site-enable-plugin', s.id)] : []) : [smallButton('Sync now', 'site-sync', s.id), smallButton('New secret', 'site-rotate', s.id)]).concat(s.host_account && s.host_kind !== 'ssh' ? [smallButton('Plugin on host', 'host-plugin', s.id)] : []).concat(cloudflareReady ? [smallButton('Cloudflare', 'cloudflare-open', s.id)] : []).concat([smallButton('Clarity', 'clarity-open', s.id)]).concat([deleteButton('delete-site', s.id)]))));
+            rowActions([smallButton('Setup guide', 'site-profile', s.id, 'btn-primary')].concat(Number(s.sync_enabled) === 0 ? [].concat(s.discourse ? [smallButton('Discourse', 'discourse-open', s.id)] : [], s.piwigo ? [smallButton('Piwigo', 'piwigo-open', s.id)] : [], /WordPress/i.test(s.platform || '') ? [smallButton('Connect plugin', 'site-enable-plugin', s.id)] : []) : [smallButton('Sync now', 'site-sync', s.id), smallButton('New secret', 'site-rotate', s.id)]).concat(s.host_account && s.host_kind !== 'ssh' ? [smallButton('Plugin on host', 'host-plugin', s.id)] : []).concat(cloudflareReady ? [smallButton('Cloudflare', 'cloudflare-open', s.id)] : []).concat([smallButton('Clarity', 'clarity-open', s.id)]).concat([deleteButton('delete-site', s.id)])))));
     }
 
     const DISCOURSE_STATS = [['topics_count', 'Topics'], ['posts_count', 'Posts'], ['users_count', 'Members'], ['active_users_30_days', 'Active in 30 days'], ['topics_7_days', 'New topics in 7 days'], ['posts_7_days', 'New posts in 7 days'], ['likes_count', 'Likes']];

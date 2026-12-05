@@ -383,6 +383,8 @@ test('sites list: a site without the plugin says so and offers no Sync or New se
     { id: 2, name: 'Shop', base_url: 'https://s.example', last_status: 'never', last_sync_at: null, plugin_version: null, last_error: null, sync_enabled: 0 }]);
   const items = [...box.querySelectorAll('.list-item')];
   assert.ok(items[0].querySelector('[data-action="site-sync"]') && items[0].querySelector('[data-action="site-rotate"]'));
+  assert.ok(!items[0].querySelector('details.row-more [data-action="site-sync"]') && !items[0].querySelector('details.row-more [data-action="site-profile"]'), 'Setup guide and Sync now stay in view');
+  assert.ok(items[0].querySelector('details.row-more [data-action="site-rotate"]') && items[0].querySelector('details.row-more [data-action="delete-site"]'), 'the rest is behind More');
   assert.ok(!items[1].querySelector('[data-action="site-sync"]') && !items[1].querySelector('[data-action="site-rotate"]'));
   assert.ok(items[1].querySelector('[data-action="delete-site"]'), 'it can still be removed');
   assert.match(items[1].textContent, /no plugin/i);

@@ -467,7 +467,7 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
                     <div id="cloudflare-panel" class="list-area site-panel hidden"></div>
                     <div id="clarity-panel" class="list-area site-panel hidden"></div>
                     </div>
-                <div class="card"><h3>Import sites</h3><div id="site-import" class="list-area"></div></div></div>
+                <details class="fold card"><summary>Import sites</summary><div id="site-import" class="list-area"></div></details></div>
 
                 <div class="view" id="view-certificates"><div class="card">
                     <h3>Certificates</h3>

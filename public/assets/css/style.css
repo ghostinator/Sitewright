@@ -909,3 +909,9 @@ details.fold > summary { cursor: pointer; font-weight: 600; min-height: 32px; }
 details.fold[open] > summary { margin-bottom: 12px; }
 details.fine-sites { margin-top: 12px; }
 details.fine-sites > summary { cursor: pointer; color: var(--text-2, inherit); min-height: 32px; }
+
+/* Sites: secondary row actions fold under More */
+details.row-more { display: inline-block; vertical-align: top; }
+details.row-more > summary { cursor: pointer; display: inline-block; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: .85em; }
+.row-more-body { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.list-item-actions { align-items: flex-start; }
