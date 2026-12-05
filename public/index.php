@@ -215,12 +215,12 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
                     </form>
                     <?php endif; ?>
                 </div>
+                <div class="card hidden" id="page-rules-card"><div id="page-rules" class="list-area"></div></div>
                 <div class="card card-wide" id="audit-history-card">
                     <h3>Audit history</h3>
                     <p class="text-muted">Every audit, newest first, with its place in line while it waits. Choose <strong>View</strong> to open one; its details appear in the next section.</p>
                     <div id="audit-runs" class="list-area"></div>
                 </div>
-                <div class="card hidden" id="page-rules-card"><div id="page-rules" class="list-area"></div></div>
                 <div class="card card-wide" id="audit-details-card">
                     <h3>Audit details</h3>
                     <div id="audit-report" class="list-area"></div>
