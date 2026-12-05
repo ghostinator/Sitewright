@@ -917,13 +917,14 @@ details.row-more > summary { cursor: pointer; display: inline-block; padding: 4p
 .list-item-actions { align-items: flex-start; }
 
 /* SEO and competitor results: one small card per topic */
-.result-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 16px; align-items: start; }
-.result-grid > .result-card { margin: 0; min-width: 0; background: var(--surface); border: 1px solid var(--border); padding: 16px; }
+.result-grid { columns: 320px; column-gap: 16px; }   /* cards flow down the columns, so a short card never leaves a hole beside a tall one */
+.result-grid > .result-card { margin: 0 0 16px; break-inside: avoid; min-width: 0; background: var(--surface); border: 1px solid var(--border); padding: 16px; }
 .result-tile h3, .result-tile h4 { margin: 0 0 10px; }
 .result-head .result-score { margin: 8px 0; }
-.result-wide { grid-column: 1 / -1; }
+.result-wide { column-span: all; }
 .result-tile .result-item { gap: 16px; overflow-wrap: anywhere; }
-.result-tile .result-item span:last-child { flex: none; color: var(--text-2, inherit); }
+.result-tile .result-item span:first-child { flex: 1 1 auto; min-width: 6em; }
+.result-tile .result-item span:last-child { flex: 0 1 auto; max-width: 65%; text-align: right; color: var(--text-2, inherit); }
 /* Charts: value scale, dates, tooltips */
 .trend { display: block; width: 100%; max-width: 640px; height: auto; }
 .trend-grid { stroke: var(--border); stroke-width: 1; }
@@ -935,3 +936,8 @@ details.row-more > summary { cursor: pointer; display: inline-block; padding: 4p
 input:not([type]), input[type="text"], input[type="url"], input[type="email"], input[type="password"], input[type="search"], input[type="number"], input[type="time"], input[type="date"], textarea {
     background: var(--surface-2, var(--surface)); color: var(--text, inherit); border: 1px solid var(--border-strong, var(--border)); border-radius: 6px; }
 input:focus-visible, textarea:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+
+/* One loud button per view: the same action repeated on every row or inside a nested box is quiet */
+.list-item .btn-primary, .card .card .btn-primary, .hst-tools .btn-primary, .cf-grid .btn-primary, .site-card .btn-primary {
+    background: var(--surface); color: var(--text); border-color: var(--border-strong); }
+.list-item .btn-primary:hover, .card .card .btn-primary:hover, .hst-tools .btn-primary:hover, .cf-grid .btn-primary:hover, .site-card .btn-primary:hover { background: var(--light); color: var(--text); }

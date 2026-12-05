@@ -104,9 +104,9 @@
             muted('Heuristic checks based on one server-side fetch.'),
             el('p', { class: 'no-print' }, printButton('SEO analysis: ' + data.url)),
             opts && opts.canWatch ? el('p', {}, el('button', { class: 'btn btn-secondary', text: 'Watch this page', attrs: { type: 'button' }, data: { action: 'watch-add', url: data.url } }),
-                ' ', el('small', { class: 'text-muted', text: 'Re-checks it on a schedule and alerts you if it gets worse or goes down.' })) : null,
+                el('br'), el('small', { class: 'text-muted', text: 'Re-checks it on a schedule and alerts you if it gets worse or goes down.' })) : null,
             opts && opts.canPsi ? el('p', {}, el('button', { class: 'btn btn-secondary', text: 'Measure Core Web Vitals', attrs: { type: 'button' }, data: { action: 'psi-run', url: data.url } }),
-                ' ', el('small', { class: 'text-muted', text: 'The address is sent to Google, which loads the page itself (about a minute).' })) : null,
+                el('br'), el('small', { class: 'text-muted', text: 'The address is sent to Google, which loads the page itself (about a minute).' })) : null,
             opts && opts.canPsi ? el('div', { attrs: { id: 'psi-result' } }) : null);
         setContent(container, el('div', { class: 'result-grid' }, head,
             tile('Title', resultRow(r.basic.title || 'No title found', r.basic.title_length + ' chars'),
@@ -194,9 +194,10 @@
     const loadPageRules = async () => {
         const box = document.getElementById('page-rules'), card = document.getElementById('page-rules-card'); if (!box) return;
         if (!siteId || !isAdmin()) { if (card) card.classList.add('hidden'); return; }
-        if (card) card.classList.remove('hidden');
-        const site = siteList.find(s => s.id === Number(siteId)); if (!site) return;
-        try { renderPageRules(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/page-rules')); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
+        // the site list may not have arrived yet on a first visit: the site menu already knows the name
+        const opt = document.querySelector('#site-switch option:checked');
+        const site = siteList.find(s => s.id === Number(siteId)) || { id: Number(siteId), name: opt ? opt.textContent : 'this site' };
+        try { renderPageRules(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/page-rules')); if (card) card.classList.remove('hidden'); } catch (e) { if (card) card.classList.remove('hidden'); setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
     };
 
     const CONF_WORDS = { good: 'from the page or product', fair: 'from the file name: check it', none: 'needs a person' };
