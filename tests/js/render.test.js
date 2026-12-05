@@ -1078,7 +1078,7 @@ test('discourse: before connecting it explains what is needed and shows only the
   assert.match(box.textContent, /Discourse 3\.4\.1.*3\.5\.0 is available \(2 versions behind\).*read 2026-11-28 10:00:00 UTC/s); assert.match(box.textContent, /Tag Icons \(component\), 1 commit/);
   assert.match(box.textContent, /Email is not working/); assert.ok(box.querySelector('.badge-bad')); assert.match(box.textContent, /Topics1,200/); assert.match(box.textContent, /Members340/); assert.ok(!/bogus/i.test(box.textContent));
   assert.match(box.textContent, /1 of 2 plugins enabled: solved 0\.1/); assert.equal(box.querySelector('#discourse-user').value, 'adm'); assert.equal(box.querySelector('#discourse-key').value, '');
-  assert.deepEqual([...box.querySelectorAll('[data-action]')].map(b => b.dataset.action), ['discourse-check', 'discourse-disconnect']); assert.equal(box.querySelector('details').hasAttribute('open'), false);
+  assert.deepEqual([...box.querySelectorAll('[data-action]')].map(b => b.dataset.action), ['discourse-check', 'discourse-disconnect', 'discourse-plugin-pair']); assert.equal(box.querySelector('details').hasAttribute('open'), false);
   box.replaceChildren(); SW.renderDiscourse(box, site, { connected: true, api_user: 'adm', state: 'error', error: 'The forum refused the key.', fetched_at: null, data: null }); assert.match(box.querySelector('.alert-error').textContent, /refused the key/); assert.match(box.textContent, /Nothing read yet/);
   box.replaceChildren(); SW.renderDiscourse(box, site, { connected: true, api_user: 'adm', state: 'ok', error: null, fetched_at: 'x', data: { ...data, behind: 0, latest: '3.4.1', themes_behind: [], problems: [] } }); assert.match(box.textContent, /Up to date/); assert.match(box.textContent, /None\./);
   for (const p of PAYLOADS) { box.replaceChildren(); SW.renderDiscourse(box, { id: 5, name: p }, { connected: true, api_user: 'a', state: 'ok', error: p, fetched_at: p, data: { ...data, installed: p, themes_behind: [{ name: p, component: false, commits_behind: 1 }], problems: [{ priority: 'high', message: p }], plugins: [{ name: p, version: p, enabled: true }] } });
@@ -1670,4 +1670,13 @@ test('Server card: a site picks services from the saved scans, with a hint befor
   SW.renderHosting(box, [mk(['nginx', 'php8.3-fpm'], 'nginx,gone-one')], []);
   const cbs = [...box.querySelectorAll('input[data-svc-site="7"]')]; assert.deepEqual(cbs.map(c => c.value), ['gone-one', 'nginx', 'php8.3-fpm']); assert.deepEqual(cbs.filter(c => c.checked).map(c => c.value), ['gone-one', 'nginx']);
   assert.ok(box.querySelector('[data-action="ssh-run-save"]'));
+});
+
+test('Discourse: the Sitewright plugin card offers Connect until paired, then shows version, switches and Check', () => {
+  const { SW, box } = load(); const site = { id: 7, name: 'Forum', base_url: 'https://forum.example' };
+  SW.renderDiscourse(box, site, { connected: true, api_user: 'adm', state: 'unknown', error: null, fetched_at: null, data: null, plugin: { paired: false, features: {} } });
+  assert.ok(box.textContent.includes('Sitewright plugin in the forum') && box.querySelector('[data-action="discourse-plugin-pair"]') && !box.querySelector('[data-action="discourse-plugin-check"]') && box.querySelector('#dp-secret'));
+  box.replaceChildren(); SW.renderDiscourse(box, site, { connected: true, api_user: 'adm', state: 'unknown', error: null, fetched_at: null, data: null, plugin: { paired: true, version: '1.0.0', discourse_version: '2026.12.0-latest', features: { read: true, noindex: false }, last_status: 'error', last_error: 'Bad <b>secret</b>', fetched_at: '2026-12-05 10:00:00' } });
+  assert.ok(box.textContent.includes('Plugin 1.0.0') && box.textContent.includes('404 log: on') && box.textContent.includes('do-not-index: off') && box.textContent.includes('Bad <b>secret</b>'));
+  assert.equal(box.querySelectorAll('b').length, 0); assert.ok(box.querySelector('[data-action="discourse-plugin-check"]') && box.querySelector('[data-action="discourse-plugin-unpair"]'));
 });

@@ -21,7 +21,29 @@ final class DiscourseController
 
     public function show(array $params): never
     {
-        Response::success('Discourse', Discourse::status($this->site($params)));
+        $id = $this->site($params); Response::success('Discourse', Discourse::status($id) + ['plugin' => DiscoursePlugin::status($id)]);
+    }
+
+    public function pluginPair(array $params): never
+    {
+        $id = $this->site($params); $secret = DiscoursePlugin::pair($id);
+        Audit::log('discourse_plugin_paired', null, '', 'site #' . $id);
+        Response::success('Made. Paste the secret into the forum now: it is not shown again.', ['secret' => $secret], 201);
+    }
+
+    public function pluginCheck(array $params): never
+    {
+        $id = $this->site($params);
+        if (!DiscoursePlugin::status($id)['paired']) { Response::error('Press Connect first', 409); }
+        Response::success('Asking the plugin', ['job_id' => DiscoursePlugin::queueUnlessOpen($id, self::uid())], 202);
+    }
+
+    public function pluginUnpair(array $params): never
+    {
+        $id = $this->site($params);
+        DiscoursePlugin::unpair($id);
+        Audit::log('discourse_plugin_unpaired', null, '', 'site #' . $id);
+        Response::success('Disconnected. The stored secret is deleted.');
     }
 
     public function connect(array $params): never

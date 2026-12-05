@@ -336,6 +336,21 @@
      * A site's Discourse forum connection. d = {connected, api_user, state, error, fetched_at, data} from /sites/{id}/discourse; data = {installed, latest, behind, plugins:[{name,version,enabled}],
      * themes_behind:[{name,component,commits_behind}], themes_total, problems:[{priority,message}], stats:{}, title}. The key is never shown; the form only ever sends it.
      */
+    /** The Sitewright plugin inside the forum (github.com/ghostinator/sitewright-discourse): optional, and it only answers signed questions. p = DiscoursePlugin::status. */
+    function discoursePluginNodes(site, p) {
+        const nodes = [el('h5', { text: 'Sitewright plugin in the forum (optional)' })];
+        if (!p.paired) nodes.push(muted('Adds what the admin API cannot give: the forum\'s not-found pages on the 404 Log, and "do not index" pages from Site Audit. It is installed in the forum\'s app.yml (see the plugin\'s README on GitHub) and answers only Sitewright\'s signed questions; every feature is a switch in the forum\'s settings, off after install.'));
+        else {
+            nodes.push(el('p', {}, el('strong', { text: 'Plugin ' + (p.version || 'not read yet') }), p.discourse_version ? el('small', { class: 'text-muted', text: ' in Discourse ' + p.discourse_version }) : null, ' ', el('span', { class: 'badge' + (p.last_status === 'ok' ? ' badge-ok' : p.last_status === 'error' ? ' badge-bad' : ''), text: p.last_status === 'ok' ? 'Working' : p.last_status === 'error' ? 'Problem' : 'Waiting' }),
+                p.fetched_at ? el('small', { class: 'text-muted', text: ' checked ' + p.fetched_at + ' UTC' }) : null));
+            if (p.last_status === 'error' && p.last_error) nodes.push(el('div', { class: 'alert alert-error', text: p.last_error }));
+            nodes.push(el('p', {}, ...[['read', '404 log'], ['noindex', 'do-not-index']].flatMap(([k, l], n) => [n ? ' ' : null, el('span', { class: 'badge' + (p.features && p.features[k] ? ' badge-ok' : ''), text: l + ': ' + (p.features && p.features[k] ? 'on' : 'off') })])));
+            nodes.push(muted('These switches are turned on in the forum (Admin, Settings, search "sitewright"), never from here.'));
+        }
+        nodes.push(el('div', { attrs: { id: 'dp-secret' } }));
+        nodes.push(el('p', {}, smallButton(p.paired ? 'New secret' : 'Connect the plugin', 'discourse-plugin-pair', site.id, p.paired ? 'btn-secondary' : 'btn-primary'), ...(p.paired ? [' ', smallButton('Check the plugin now', 'discourse-plugin-check', site.id, 'btn-primary'), ' ', smallButton('Disconnect', 'discourse-plugin-unpair', site.id)] : [])));
+        return nodes;
+    }
     function renderDiscourse(container, site, d) {
         const nodes = [el('h4', { text: 'Discourse forum: ' + site.name })];
         if (!d.connected) nodes.push(muted('Connect the forum\'s admin API (no plugin to install) and Sitewright reads (a key that may also write unlocks the SEO tools, and nothing is changed unless an administrator presses its button): the Discourse version and whether a newer one exists, plugins, themes and components that are behind, the problems Discourse lists on its admin dashboard, and the public community counts. In Discourse: Admin, API, New API Key, User level "Single User" (an administrator). Scope "Read-only" is enough for reading; to use the SEO tools (settings, robots.txt, permalinks) make the key "Global" or give it write access to those, and connect it again.'));
@@ -360,6 +375,7 @@
                 el('label', { text: 'API key ', attrs: { for: 'discourse-key' } }, el('input', { attrs: { id: 'discourse-key', type: 'password', required: 'required', maxlength: '128', autocomplete: 'new-password' } }))),
             muted('The key is stored encrypted and never shown again. Saving it replaces any key stored before.'), el('button', { class: 'btn btn-primary', text: d.connected ? 'Replace the key' : 'Connect', attrs: { type: 'submit' } }));
         if (d.connected && d.api_user) form.querySelector('#discourse-user').value = d.api_user;
+        if (d.connected) nodes.push(...discoursePluginNodes(site, d.plugin || { paired: false, features: {} }));
         if (d.connected) nodes.push(el('div', { attrs: { id: 'dt-settings' } }), el('div', { attrs: { id: 'dt-changes' } }), muted('Permalinks are on Redirect Rules, what members search for is on Search Opportunities, and robots.txt has its own page for every site.'));
         nodes.push(el('details', {}, el('summary', { text: d.connected ? 'Change the key' : 'Connect' }), form));
         if (!d.connected) form.parentNode.setAttribute('open', 'open');
@@ -3194,6 +3210,16 @@
             loadDiscourseTool('reports');
         },
         'discourse-open': t => { discourseSiteId = t.dataset.id; loadDiscourse().then(() => { const b = document.getElementById('discourse-panel'); if (b && b.scrollIntoView) b.scrollIntoView({ block: 'nearest' }); }); },
+        'discourse-plugin-pair': async t => {
+            if (t.textContent === 'New secret' && !confirm('Make a new secret? The plugin stops answering until you paste the new one into the forum\'s sitewright_secret setting.')) return;
+            try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/discourse/plugin', {}); setContent(document.getElementById('dp-secret'), muted('Paste this into the forum: Admin, Settings, search "sitewright_secret". It is shown once. Then turn on sitewright_enabled there and press Check the plugin now.'), copyBox(r.secret, 'Secret')); showToast('Secret made'); }
+            catch (e) { showToast(e.message, 'error'); }
+        },
+        'discourse-plugin-check': async t => {
+            try { await runJob('/sites/' + encodeURIComponent(t.dataset.id) + '/discourse/plugin/check', {}, document.getElementById('dp-secret'), 'Asking the plugin'); showToast('Plugin checked'); } catch (e) { showToast(e.message, 'error'); }
+            loadDiscourse();
+        },
+        'discourse-plugin-unpair': async t => { if (!confirm('Disconnect the plugin? The stored secret is deleted; the plugin stays installed in the forum.')) return; await apiRequest('DELETE', '/sites/' + encodeURIComponent(t.dataset.id) + '/discourse/plugin'); showToast('Disconnected'); loadDiscourse(); },
         'discourse-check': async t => {
             const box = document.getElementById('discourse-panel');
             try { await runJob('/sites/' + encodeURIComponent(t.dataset.id) + '/discourse/check', {}, box, 'Reading the forum'); showToast('Forum read'); } catch (e) { showToast(e.message, 'error'); }
