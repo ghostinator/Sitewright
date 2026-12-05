@@ -28,7 +28,7 @@ If your administrator has required two-step verification for administrators, an 
 ## Pages
 
 ### The site switcher
-The **Site** menu in the top bar chooses which of your websites every page shows: *All sites*, or one. It is remembered in your browser. With *All sites* the dashboard starts with a table of every site: latest score, watched pages (and how many are down), search impressions and clicks over 28 days, and recent 404s. Click a site's name to switch to it. A site added without the WordPress plugin (see **Sites**) is analysed and monitored from here; it just has no 404 collection or redirect enforcement.
+The left menu has six entries (Overview, Sites, Servers, Search & content, Alerts, Settings & admin); the pages inside an entry are the tabs under the page title, and every page keeps its own web address. The **Theme** menu in the top bar switches the colours (six themes, remembered in this browser). The **Site** menu in the top bar chooses which of your websites every page shows: *All sites*, or one. It is remembered in your browser. With *All sites* the dashboard starts with a table of every site: latest score, watched pages (and how many are down), search impressions and clicks over 28 days, and recent 404s. Click a site's name to switch to it. A site added without the WordPress plugin (see **Sites**) is analysed and monitored from here; it just has no 404 collection or redirect enforcement.
 
 ### Dashboard
 Cards for your latest SEO score, tracked keywords, impressions and clicks over the configured window (default 30 days), and recent analyses. An admin can reorder or hide cards and change the window under Settings. Sample data, if any, is labelled.
