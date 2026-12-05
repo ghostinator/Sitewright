@@ -374,9 +374,9 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
                     <h3>Redirect rules</h3>
                     <p class="text-muted">Enforced on a site that has the Sitewright plugin installed (see <strong>Sites</strong>). For other servers, export them.</p>
                     <button type="button" class="btn btn-primary" data-action="toggle-form" data-target="redirection-form">Add rule</button>
-                    <a class="btn btn-secondary export-rules" data-format="apache" href="<?= $h($base) ?>/api/redirections/export?format=apache">Export Apache</a>
-                    <a class="btn btn-secondary export-rules" data-format="nginx" href="<?= $h($base) ?>/api/redirections/export?format=nginx">Export nginx</a>
-                    <a class="btn btn-secondary export-rules" data-format="csv" href="<?= $h($base) ?>/api/redirections/export?format=csv">Export CSV</a>
+                    <a class="btn btn-secondary btn-sm export-rules" data-format="apache" href="<?= $h($base) ?>/api/redirections/export?format=apache">Export Apache</a>
+                    <a class="btn btn-secondary btn-sm export-rules" data-format="nginx" href="<?= $h($base) ?>/api/redirections/export?format=nginx">Export nginx</a>
+                    <a class="btn btn-secondary btn-sm export-rules" data-format="csv" href="<?= $h($base) ?>/api/redirections/export?format=csv">Export CSV</a>
                     <form id="redirection-form" class="form hidden">
                         <div class="form-row">
                             <div class="form-group"><label for="redir-source">Source path</label><input id="redir-source" placeholder="/old-page" required maxlength="1000"></div>

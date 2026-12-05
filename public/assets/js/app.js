@@ -421,7 +421,7 @@
         window.__rbCf = d.cloudflare || {}; const cfn = (d.cloudflare && d.cloudflare.notes) || [];
         setContent(container, el('div', {}, ...cfn.map(n => el('div', { class: 'alert alert-warn' }, n.text, ' ', n.fix ? smallButton(n.label, 'robots-cf', site.id, 'btn-primary') : null)), d.cloudflare && d.cloudflare.error ? muted('Cloudflare settings not read: ' + d.cloudflare.error) : null,
             el('div', { class: 'rb-cards' }, ...settingCards, el('div', { class: 'card' }, el('h4', { text: 'Save' }), muted('Saving updates the file below. Nothing is written to the site until you press Publish or Apply on it.'), el('p', {}, smallButton('Save the choices', 'robots-save', site.id, 'btn-primary')))),
-            el('div', { class: 'rb-cards' }, preview, liveCard, filesCard), cfCard2));
+            el('div', { class: 'rb-cards rb-out' }, preview, liveCard, filesCard), cfCard2));
     }
     // ---- the central Cloudflare page: the saved copy of everything read from the site's zone
     const cfVal = v => v === null || v === undefined ? '-' : (typeof v === 'object' ? JSON.stringify(v) : String(v)).slice(0, 160);

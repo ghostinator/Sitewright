@@ -961,3 +961,4 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--primary-c
 .view.active.cols, .sub-grid, .dt-grid, .cf-grid, .hst-grid, .rb-cards, .result-grid { align-items: stretch; }
 .view.active.cols > .card, .sub-grid > .sub-card, .rb-cards > .card, .cf-grid > .card, .hst-grid > .card { height: auto; }
 .view.active.cols > .card:not(.card-wide) { margin-bottom: 24px; }
+.rb-cards.rb-out { grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
