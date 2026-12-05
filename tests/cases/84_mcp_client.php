@@ -8,7 +8,7 @@ $reset = function () use ($db) { foreach (['hosting_accounts', 'sites', 'audit_l
 $URL = 'https://mcp.host.example/shared/abc';
 $add = fn () => HostingAccounts::save(['kind' => 'mcp', 'name' => 'Space', 'endpoint' => $URL, 'token' => $TOK], null, $ed)['id'];
 $json = fn ($x, array $h = []) => [200, ['Content-Type' => 'application/json'] + $h, json_encode($x)];
-$server = function (bool $sse = false, array $tools = null) use ($URL, $json, &$seen) {
+$server = function (bool $sse = false, ?array $tools = null) use ($URL, $json, &$seen) {
     $seen = [];
     $tools ??= [['name' => 'file_read', 'description' => 'Read a file'], ['name' => 'error_log', 'description' => 'Read the error log']];
     fakeWeb([$URL => function ($r) use ($json, $sse, $tools, &$seen) {

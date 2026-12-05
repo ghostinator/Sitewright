@@ -150,8 +150,8 @@ test('two-step verification: set up in the UI, sign in with a recovery code, the
   await expect(page.locator('#mfa-secret-text')).toHaveText(/^[A-Z2-7]{32}$/);
   const secret = (await page.locator('#mfa-secret-text').textContent()).trim();
   await page.fill('#mfa-code', totp(secret)); await page.click('#mfa-enable-form button[type=submit]');
-  await expect(page.locator('#mfa-codes pre')).toContainText('-');
-  const codes = (await page.locator('#mfa-codes pre').textContent()).trim().split('\n');
+  await expect(page.locator('#mfa-codes textarea')).toHaveValue(/-/);
+  const codes = (await page.locator('#mfa-codes textarea').inputValue()).trim().split('\n');
   expect(codes).toHaveLength(8);
   await expect(page.locator('#mfa-state')).toContainText('ON');
   await signOut(page);
@@ -276,7 +276,7 @@ test('sites: add a site without the plugin, switch to it from the header (rememb
   await page.goto('/sites');
   await page.click('[data-action=toggle-form][data-target=site-create-form]');
   await page.fill('#site-name', 'Corner Shop'); await page.fill('#site-url', 'https://shop.example.com');
-  await page.uncheck('#site-wordpress');
+  await page.selectOption('#site-kind', 'other');
   await page.click('#site-create-form button[type=submit]');
   await expect(page.locator('#sites-list')).toContainText('no plugin');
   await expect(page.locator('#sites-list [data-action=site-sync]')).toHaveCount(0);
@@ -387,7 +387,7 @@ test('setup guide: a new site is read automatically; use, type my own and start 
   await page.goto('/sites');
   await page.click('[data-action=toggle-form][data-target=site-create-form]');
   await page.fill('#site-name', 'Fixture Co'); await page.fill('#site-url', 'http://sw-fixture');
-  await page.uncheck('#site-wordpress');
+  await page.selectOption('#site-kind', 'other');
   await page.click('#site-create-form button[type=submit]');
   const title = page.locator('#site-profile .profile-row', { hasText: 'Home page title' });
   await expect(title).toContainText('Fixture Home - a page with a reasonable title', { timeout: 60000 });     // the worker read the site
@@ -537,7 +537,7 @@ test('image SEO: images behind a lazy-loading placeholder are found; alt text ca
   await page.goto('/image-seo');
   await page.fill('#image-url', 'http://sw-fixture/lazy.html');
   await page.click('#image-bulk-form button[type=submit]');
-  const rows = page.locator('#image-results .list-item');
+  const rows = page.locator('#image-results .img-result');
   await expect(rows.first()).toBeVisible({ timeout: 60000 });
   await expect(page.locator('#image-results')).toContainText('img/pixel.png');                              // the real address in data-src, not the placeholder
   await expect(page.locator('#image-results')).not.toContainText('data:image');
