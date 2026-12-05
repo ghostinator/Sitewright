@@ -43,7 +43,11 @@
     }
 
     function setContent(container, ...nodes) {
+        // Folded sections the person had open stay open when the area is drawn again (matched by the first words of the summary).
+        const key = d => { const s = d.querySelector(':scope > summary'); return s && s.firstChild ? s.firstChild.textContent.trim() : ''; };
+        const was = new Set([...container.querySelectorAll('details[open]')].map(key).filter(Boolean));
         container.replaceChildren(...nodes.filter(n => n !== null && n !== undefined && n !== false));
+        if (was.size) container.querySelectorAll('details').forEach(d => { if (was.has(key(d))) d.open = true; });
     }
 
     // The Site menu (top right) scopes the whole app to one connected site; 0 = everything / not tied to a site. Declared here because the hosting cards read it.

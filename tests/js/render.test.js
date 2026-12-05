@@ -1655,6 +1655,14 @@ test('Hosting: each account is a folded section with its state; one that is not 
   const d = [...box.querySelectorAll('details.fold')].filter(x => /Good|Bad|New/.test(x.querySelector('summary').textContent));
   assert.deepEqual(d.map(x => x.open), [false, true, false]); assert.match(d[0].querySelector('summary').textContent, /Good.*Connected/); assert.match(d[1].querySelector('summary').textContent, /Bad.*Not working/); assert.match(d[2].querySelector('summary').textContent, /not tested/);
 });
+test('a folded section that was open stays open when its area is drawn again', () => {
+  const { SW, box } = load();
+  SW.renderHosting(box, [{ id: 1, name: 'Good', kind: 'cpanel', host: 'h.example', last_test_at: '2026-01-01', last_test_ok: 1, sites: [] }], []);
+  const d = () => [...box.querySelectorAll('details.fold')].find(x => x.querySelector('summary').textContent.startsWith('Good'));
+  assert.equal(d().open, false); d().open = true;
+  SW.renderHosting(box, [{ id: 1, name: 'Good', kind: 'cpanel', host: 'h.example', last_test_at: '2026-01-02', last_test_ok: 1, sites: [] }], []);
+  assert.equal(d().open, true);
+});
 test('Server card: each site picks its container, shows an old-wrapper notice, and log text stays text', async () => {
   const { SW, box } = load();
   const a = { id: 3, name: 'Mail', kind: 'ssh', host: '100.64.1.2', port: 22, username: 'sitewright', ssh_pinned: true, ssh_line: null, ssh_facts: { wrapper: 1, os: 'Debian', uptime_days: 3, load: [0.1], memory: null, disks: [], containers: [{ name: 'forum1', image: 'x', state: 'running', status: 'Up' }, { name: '<img src=x onerror=alert(1)>', image: 'y', state: 'exited', status: 'Exited' }], reboot: false }, ssh_facts_at: '2026-12-04 10:00:00', sites: [{ id: 1, name: 'Forum', ssh_container: 'forum1' }] };
