@@ -15,7 +15,12 @@ function load(site) {
   const dom = new JSDOM('<!doctype html><body><div id="c"></div></body>', { runScripts: 'outside-only', url: 'http://localhost/' });
   if (site) dom.window.localStorage.setItem('sw-site', String(site));
   dom.window.eval(SRC);
-  return { dom, SW: dom.window.SW, box: dom.window.document.getElementById('c') };
+  // Hosting accounts and DNS accounts now draw into their own Settings areas; most tests read them next to the page's own content, so gather them into the test box unless the test supplies the real area.
+  const doc = dom.window.document, SW = dom.window.SW, host = SW.renderHosting, cert = SW.renderCertificates;
+  SW.renderHosting = (box, a, sites) => { if (doc.getElementById('hosting-accounts')) return host(box, a, sites); const acct = doc.createElement('div'); acct.id = 'hosting-accounts'; doc.body.append(acct); host(box, a, sites); acct.remove(); box.append(...acct.childNodes); };
+  SW.renderCertificatesOnly = cert;
+  SW.renderCertificates = (box, d) => { const dns = doc.createElement('div'); SW.renderDnsAccounts(dns, d); cert(box, d); box.prepend(...dns.childNodes); };
+  return { dom, SW, box: dom.window.document.getElementById('c') };
 }
 
 function assertInert(box, payload, where) {
@@ -556,7 +561,7 @@ test('opportunities: a plain-words label per type, what could be gained, the num
 });
 test('opportunities: no data explains how to get some; no findings says so; hostile text stays text', () => {
   const { SW, box } = load();
-  SW.renderOpportunities(box, { has_data: false, items: [], summary: {}, note: '' }); assert.match(box.textContent, /Search Console/); assert.ok(box.querySelector('[data-goto="analytics"]'));
+  SW.renderOpportunities(box, { has_data: false, items: [], summary: {}, note: '' }); assert.match(box.textContent, /Search Console/); assert.ok(box.querySelector('[data-goto="settings"]'));
   box.replaceChildren(); SW.renderOpportunities(box, { has_data: true, items: [], summary: { potential_clicks: 0 }, note: '' }); assert.match(box.textContent, /Nothing stands out/);
   for (const p of PAYLOADS) {
     box.replaceChildren(); SW.renderOpportunities(box, { has_data: true, summary: { ctr_gap: 1, potential_clicks: 1 }, note: p, items: [opp({ query: p, page: p, site: p, advice: p, other_pages: [p], type: 'cannibalisation' })] });
@@ -788,6 +793,12 @@ test('certificates: every certificate shows its state, names, expiry and servers
   const acts = c => [...c.querySelectorAll('[data-action]')].map(b => b.dataset.action).filter(a => !a.startsWith('cert-target'));
   assert.deepEqual(acts(web), ['cert-renew', 'cert-delete']); for (const b of web.querySelectorAll('[data-action="cert-renew"],[data-action="cert-delete"],[data-action="cert-target-add"]')) assert.equal(b.dataset.id, '9');
   assert.ok(web.querySelector('.cert-target-add [data-role="name"]') && web.querySelector('.cert-target-add [data-role="cidrs"]'));
+});
+test('certificates: the DNS account form lives only in the Settings half, and the certificate half still offers the accounts', () => {
+  const { dom, SW } = load(); const doc = dom.window.document, dns = doc.createElement('div'), cert = doc.createElement('div'); doc.body.append(dns, cert);
+  const d = certData(); SW.renderDnsAccounts(dns, d); SW.renderCertificatesOnly(cert, d);
+  assert.ok(dns.querySelector('#dns-create-form')); assert.equal(cert.querySelector('#dns-create-form'), null);
+  assert.ok(cert.querySelector('#cert-dns').options.length > 0, 'the certificate form can still pick an account');
 });
 test('certificates: DNS accounts say whether they were tested; the forms exist, start hidden, and the secret fields are password boxes', () => {
   const { SW, box } = load(); SW.renderCertificates(box, certData());
@@ -1517,14 +1528,12 @@ test('Hosting cards follow the top Site menu: none chosen or an untied one says 
   c = load(9); c.SW.renderHosting(c.box, accts, [{ id: 7, name: 'Shop' }]); assert.match(c.box.textContent, /not tied to a hosting account/); assert.equal(c.box.querySelectorAll('[data-action="hfx-read"]').length, 0);
 });
 
-test('Hosting page: tabs split the site tools (two columns) from the account settings', () => {
-  const { dom, SW, box } = load(7); const accts = [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [{ id: 7, name: 'Shop' }] }];
-  SW.renderHosting(box, accts, [{ id: 7, name: 'Shop' }]);
-  assert.equal(box.querySelectorAll('.tabs [data-action="tab"]').length, 2); assert.equal(box.querySelector('[data-tabpanel="tools"]').classList.contains('hidden'), false); assert.equal(box.querySelector('[data-tabpanel="settings"]').classList.contains('hidden'), true);
-  assert.equal(box.querySelectorAll('.hst-tools > .card').length, 1, 'only the host facts card');
-  assert.equal(box.querySelector('[data-tabpanel="settings"] [data-action="hosting-add"]') !== null, true, 'adding accounts lives under Settings');
-  assert.equal(box.querySelector('[data-tabpanel="tools"] [data-action="hosting-add"]'), null);
-  SW.renderHosting(box, [], []); assert.equal(box.querySelector('[data-tabpanel="settings"]').classList.contains('hidden'), false, 'no accounts yet: start on Settings');
+test('Hosting page: the site tools stay on the page and the account forms are drawn into Settings, Connections', () => {
+  const { dom, SW, box } = load(7); const doc = dom.window.document; doc.body.insertAdjacentHTML('beforeend', '<div id="hosting-accounts"></div>'); const acct = doc.getElementById('hosting-accounts');
+  SW.renderHosting(box, [{ id: 1, name: 'A', kind: 'cpanel', host: 'h.example', sites: [{ id: 7, name: 'Shop' }] }], [{ id: 7, name: 'Shop' }]);
+  assert.equal(box.querySelectorAll('.tabs').length, 0); assert.equal(box.querySelectorAll('.hst-tools > .card').length, 1, 'only the host facts card');
+  assert.equal(box.querySelector('[data-action="hosting-add"]'), null, 'adding accounts is not on the tools page'); assert.ok(acct.querySelector('[data-action="hosting-add"]') && acct.querySelector('#hst-form'));
+  SW.renderHosting(box, [], []); assert.match(box.textContent, /Settings, Connections/); assert.match(acct.textContent, /No hosting accounts yet/);
 });
 
 test('PHP error log card: summary, none-found note, and the readable log is text only', () => {
@@ -1650,15 +1659,15 @@ test('Site tools: a site on an SSH server gets a Server card, and no cPanel tool
 });
 
 test('Hosting: each account is a folded section with its state; one that is not working opens by itself', () => {
-  const { SW, box } = load();
+  const { dom, SW, box } = load(); dom.window.document.body.insertAdjacentHTML('beforeend', '<div id="hosting-accounts"></div>');
   SW.renderHosting(box, [{ id: 1, name: 'Good', kind: 'cpanel', host: 'h.example', last_test_at: '2026-01-01', last_test_ok: 1, sites: [] }, { id: 2, name: 'Bad', kind: 'cpanel', host: 'g.example', last_test_at: '2026-01-01', last_test_ok: 0, sites: [] }, { id: 3, name: 'New', kind: 'cpanel', host: 'n.example', sites: [] }], []);
-  const d = [...box.querySelectorAll('details.fold')].filter(x => /Good|Bad|New/.test(x.querySelector('summary').textContent));
+  const d = [...dom.window.document.querySelectorAll('#hosting-accounts details.fold')].filter(x => /Good|Bad|New/.test(x.querySelector('summary').textContent));
   assert.deepEqual(d.map(x => x.open), [false, true, false]); assert.match(d[0].querySelector('summary').textContent, /Good.*Connected/); assert.match(d[1].querySelector('summary').textContent, /Bad.*Not working/); assert.match(d[2].querySelector('summary').textContent, /not tested/);
 });
 test('a folded section that was open stays open when its area is drawn again', () => {
-  const { SW, box } = load();
+  const { dom, SW, box } = load(); dom.window.document.body.insertAdjacentHTML('beforeend', '<div id="hosting-accounts"></div>');
   SW.renderHosting(box, [{ id: 1, name: 'Good', kind: 'cpanel', host: 'h.example', last_test_at: '2026-01-01', last_test_ok: 1, sites: [] }], []);
-  const d = () => [...box.querySelectorAll('details.fold')].find(x => x.querySelector('summary').textContent.startsWith('Good'));
+  const d = () => [...dom.window.document.querySelectorAll('#hosting-accounts details.fold')].find(x => x.querySelector('summary').textContent.startsWith('Good'));
   assert.equal(d().open, false); d().open = true;
   SW.renderHosting(box, [{ id: 1, name: 'Good', kind: 'cpanel', host: 'h.example', last_test_at: '2026-01-02', last_test_ok: 1, sites: [] }], []);
   assert.equal(d().open, true);

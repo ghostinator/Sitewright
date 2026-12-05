@@ -480,7 +480,7 @@
     }
     // ------------------------------------------------------------------ hosting accounts
     const pluginInfo = { data: null };   // the plugin download links from the server, once asked
-    const hostCtx = { accounts: [], sites: [], tab: '', found: {} };
+    const hostCtx = { accounts: [], sites: [], found: {} };
     const hostLabel = (text, input) => el('label', { class: 'cfd-wide' }, el('span', { text }), input);
     /** Read-only text with a Copy button; copies exactly the plain text, no formatting. Use for anything the owner must run or paste elsewhere. */
     function copyBox(text, label) {
@@ -544,12 +544,9 @@
                 (a.sites || []).length ? el('ul', { class: 'hst-sites' }, ...a.sites.map(s => el('li', {}, el('span', {}, el('strong', { text: s.name }), s.url ? el('small', { class: 'text-muted', text: ' ' + s.url }) : null, s.docroot ? el('div', { class: 'text-muted hst-root' }, 'Folder on the host: ', el('code', { text: s.docroot }), ' ', el('small', { text: '(read ' + s.docroot_at + ' UTC)' })) : null), el('span', {}, (a.kind === 'mcp' ? '' : smallButton('Where is it?', 'hosting-where', s.id)), ' ', smallButton('Untie', 'hosting-untie', s.id)), el('span', { attrs: { id: 'hst-where-' + s.id }, class: 'text-muted hst-where' })))) : muted('No site is tied to this account yet.'),
                 el('p', {}, tie, ' ', smallButton('Tie', 'hosting-tie', a.id))), Number(a.last_test_ok) !== 1 && !!a.last_test_at, a.last_test_at ? el('span', { class: 'badge ' + (Number(a.last_test_ok) === 1 ? 'badge-ok' : 'badge-bad'), text: Number(a.last_test_ok) === 1 ? 'Connected' : 'Not working' }) : el('span', { class: 'badge', text: 'not tested' }));
         });
-        const tools = [hostFactsCard(accounts), ...serverCards(accounts)].filter(Boolean).map(c => foldCard(c, false)), tab = hostCtx.tab || (accounts.length ? 'tools' : 'settings');
-        const tb = (id, label) => el('button', { class: 'tab' + (tab === id ? ' tab-on' : ''), attrs: { type: 'button', role: 'tab', 'aria-selected': tab === id ? 'true' : 'false' }, data: { action: 'tab', group: 'hosting', tab: id }, text: label });
-        const panel = (id, ...kids) => el('div', { class: tab === id ? '' : 'hidden', data: { tabgroup: 'hosting', tabpanel: id } }, ...kids);
-        setContent(box, el('div', { class: 'tabs', attrs: { role: 'tablist', 'aria-label': 'Hosting sections' } }, tb('tools', 'Site tools'), tb('settings', 'Settings: hosting accounts')),
-            panel('tools', tools.length ? el('div', { class: 'hst-tools' }, ...tools) : muted('Tie a site to a hosting account under Settings, then choose that site in the Site menu at the top right to use these tools.')),
-            panel('settings', el('div', { attrs: { id: 'hst-form' } }), el('p', {}, smallButton('Add a cPanel account', 'hosting-add', 'cpanel', 'btn-primary'), ' ', smallButton('Add a Spaceship account (access token)', 'hosting-add', 'spaceship'), ' ', smallButton('Add my own server (SSH over Tailscale)', 'hosting-add', 'ssh')), accounts.length ? el('div', { class: 'hst-grid' }, ...cards) : muted('No hosting accounts yet. Several sites can share one account: add it once, then tie each site to it.')));
+        const tools = [hostFactsCard(accounts), ...serverCards(accounts)].filter(Boolean).map(c => foldCard(c, false)), acctBox = document.getElementById('hosting-accounts');
+        setContent(box, tools.length ? el('div', { class: 'hst-tools' }, ...tools) : muted('Tie a site to a hosting account (Settings, Connections, Hosting accounts), then choose that site in the Site menu at the top right to use these tools.'));
+        if (acctBox) setContent(acctBox, el('div', { attrs: { id: 'hst-form' } }), el('p', {}, smallButton('Add a cPanel account', 'hosting-add', 'cpanel', 'btn-primary'), ' ', smallButton('Add a Spaceship account (access token)', 'hosting-add', 'spaceship'), ' ', smallButton('Add my own server (SSH over Tailscale)', 'hosting-add', 'ssh')), accounts.length ? el('div', { class: 'hst-grid' }, ...cards) : muted('No hosting accounts yet. Several sites can share one account: add it once, then tie each site to it.'));
     }
     const hfxCtx = { box: null, ssl: null, timer: null };
     const hfxCert = async () => {
@@ -642,7 +639,7 @@
     function hostSitePick(tied, id) {
         const s = tied.find(x => x.id === siteId);
         if (s) return { site: s, field: el('input', { attrs: { type: 'hidden', id, value: String(s.id) } }), label: el('strong', { text: s.name }) };
-        return { site: null, msg: muted(siteId > 0 ? 'The site chosen in the Site menu (top right) is not tied to a hosting account. Tie it with the account cards above.' : 'Choose a site in the Site menu at the top right to use this.') };
+        return { site: null, msg: muted(siteId > 0 ? 'The site chosen in the Site menu (top right) is not tied to a hosting account. Tie it under Settings, Connections, Hosting accounts.' : 'Choose a site in the Site menu at the top right to use this.') };
     }
     function renderHostLog(box, d) {
         const lv = el('select', { attrs: { id: 'hfx-lv' } }, ...['', 'Fatal error', 'Parse error', 'Warning', 'Notice', 'Deprecated', 'Other'].map(x => el('option', { text: x || 'All levels', attrs: { value: x } })));
@@ -1303,14 +1300,11 @@
     // ------------------------------------------------------------------ certificates
     const CERT_STATE = { new: 'Waiting to start', issuing: 'Getting it now', issued: 'Issued', failed: 'Failed' };
     const certField = (id, label, input) => el('div', { class: 'form-group' }, el('label', { text: label, attrs: { for: id } }), input);
-    function renderCertificates(container, d) {
+    /** The DNS accounts (Settings, Connections): where the names are hosted, and the form to add one. */
+    function renderDnsAccounts(container, d) {
         const nodes = [];
-        if (!d.encryption_ready) nodes.push(el('div', { class: 'alert alert-error', text: 'Set app_key first (php bin/gen-key.php): it encrypts the API tokens and private keys.' }));
-        if (d.custom_service) nodes.push(el('div', { class: 'alert alert-info', text: 'A custom certificate service is set in the config file.' }));
-        else if (d.environment !== 'production') nodes.push(el('div', { class: 'alert alert-info', text: 'Test mode: certificates are made with the Let\'s Encrypt test service, so browsers do not trust them. Try everything now; when it works, choose "production" under Settings, Certificates and every certificate is made again with the real service.' }));
-
         // DNS accounts
-        nodes.push(el('h4', { text: 'DNS accounts' }), muted('Where your names are hosted. Give each account a token limited to editing DNS records in the zones you need; Sitewright adds a TXT record to prove ownership and removes it again.'));
+        nodes.push(muted('Where your names are hosted. Give each account a token limited to editing DNS records in the zones you need; Sitewright adds a TXT record to prove ownership and removes it again.'));
         const accounts = d.dns_accounts || [];
         nodes.push(...(accounts.length ? accounts.map(a => listItem([
             el('strong', { text: a.name }), ' ', el('span', { class: 'badge', text: a.type_label }), a.dns === false ? el('span', { class: 'badge', text: 'domain lists and expiry only' }) : null, ' ', a.check_ok === null ? el('span', { class: 'badge', text: 'not tested yet' }) : el('span', { class: 'badge ' + (a.check_ok ? 'badge-ok' : 'badge-bad'), text: a.check_ok ? 'works' : 'does not work' }),
@@ -1327,6 +1321,14 @@
         nodes.push(el('button', { class: 'btn btn-secondary btn-sm', text: 'Add DNS account', attrs: { type: 'button' }, data: { action: 'toggle-form', target: 'dns-create-form' } }),
             el('form', { class: 'form hidden', attrs: { id: 'dns-create-form', autocomplete: 'off' } }, el('div', { class: 'form-row' }, certField('dns-name', 'Name', el('input', { attrs: { id: 'dns-name', required: 'required', maxlength: '100' } })), certField('dns-type', 'Provider', typeSel)),
                 muted('Secrets are stored encrypted and never shown again. Give the key only the permissions needed to edit DNS records.'), ...secretFields, el('button', { class: 'btn btn-primary', text: 'Save DNS account', attrs: { type: 'submit' } })));
+
+        setContent(container, ...nodes);
+    }
+    function renderCertificates(container, d) {
+        const nodes = [];
+        if (!d.encryption_ready) nodes.push(el('div', { class: 'alert alert-error', text: 'Set app_key first (php bin/gen-key.php): it encrypts the API tokens and private keys.' }));
+        if (d.custom_service) nodes.push(el('div', { class: 'alert alert-info', text: 'A custom certificate service is set in the config file.' }));
+        else if (d.environment !== 'production') nodes.push(el('div', { class: 'alert alert-info', text: 'Test mode: certificates are made with the Let\'s Encrypt test service, so browsers do not trust them. Try everything now; when it works, choose "production" under Settings, Certificates and every certificate is made again with the real service.' }));
 
         // certificates
         nodes.push(el('h4', { text: 'Certificates' }));
@@ -1347,9 +1349,9 @@
                 el('input', { attrs: { type: 'text', placeholder: 'only from these addresses (optional)', 'aria-label': 'Allowed addresses for ' + c.name, maxlength: '480' }, data: { role: 'cidrs' } }), smallButton('Add server', 'cert-target-add', c.id, 'btn-primary'));
             return listItem([...body, ...servers, add], [smallButton('Renew now', 'cert-renew', c.id), deleteButton('cert-delete', c.id)]);
         }) : [muted('No certificate yet.')]));
-        const sel = el('select', { attrs: { id: 'cert-dns' } }, ...accounts.filter(a => a.dns !== false).map(a => el('option', { text: a.name + ' (' + a.type_label + ')', attrs: { value: String(a.id) } })));
+        const accounts = d.dns_accounts || [], sel = el('select', { attrs: { id: 'cert-dns' } }, ...accounts.filter(a => a.dns !== false).map(a => el('option', { text: a.name + ' (' + a.type_label + ')', attrs: { value: String(a.id) } })));
         nodes.push(el('button', { class: 'btn btn-primary btn-sm', text: 'Add certificate', attrs: { type: 'button' }, data: { action: 'toggle-form', target: 'cert-create-form' } }),
-            el('form', { class: 'form hidden', attrs: { id: 'cert-create-form', autocomplete: 'off' } }, accounts.some(a => a.dns !== false) ? null : muted('Add a DNS account first (a registrar-only account such as Namecheap cannot be used for a certificate).'),
+            el('form', { class: 'form hidden', attrs: { id: 'cert-create-form', autocomplete: 'off' } }, accounts.some(a => a.dns !== false) ? null : muted('Add a DNS account first (Settings, Connections, DNS accounts; a registrar-only account such as Namecheap cannot be used for a certificate).'),
                 el('div', { class: 'form-row' }, certField('cert-name', 'Name', el('input', { attrs: { id: 'cert-name', required: 'required', maxlength: '100' } })), certField('cert-dns', 'DNS account', sel)),
                 certField('cert-names', 'Domain names, one per line (a wildcard such as *.example.com is fine; they must be in a domain this DNS account manages)', el('textarea', { attrs: { id: 'cert-names', required: 'required', rows: '3', maxlength: '2000', spellcheck: 'false' } })),
                 el('button', { class: 'btn btn-primary', text: 'Get the certificate', attrs: { type: 'submit' } })));
@@ -1753,8 +1755,8 @@
     const OPP_LABELS = { ctr_gap: 'Low click-through', striking_distance: 'Within reach of page one', cannibalisation: 'Pages competing', falling: 'Losing clicks' };
     /** Search opportunities: what to fix first, ranked by the clicks it could win back (a rough estimate). */
     function renderOpportunities(container, data) {
-        if (!data.has_data) return setContent(container, muted('No Search Console data for this view yet. Connect Search Console on the Analytics page and choose which site each connection belongs to; the first import runs within a day (or press Sync now there).'),
-            el('p', {}, el('button', { class: 'btn btn-secondary btn-sm', text: 'Go to Analytics', attrs: { type: 'button' }, data: { goto: 'analytics' } })));
+        if (!data.has_data) return setContent(container, muted('No Search Console data for this view yet. Connect Search Console under Settings, Connections, Google and choose which site each connection belongs to; the first import runs within a day (or press Sync now there).'),
+            el('p', {}, el('button', { class: 'btn btn-secondary btn-sm', text: 'Go to Settings', attrs: { type: 'button' }, data: { goto: 'settings' } })));
         const items = data.items || [];
         if (!items.length) return setContent(container, muted('Nothing stands out right now. Opportunities need at least the minimum number of impressions set under Settings.'));
         const lead = el('p', {}, el('strong', { text: items.length + ' opportunit' + (items.length === 1 ? 'y' : 'ies') }), ' worth roughly ' + fmtInt((data.summary && data.summary.potential_clicks) || 0) + ' more clicks over 28 days.' + (data.last_sync_at ? ' Data from ' + data.last_sync_at + '.' : ''));
@@ -1788,7 +1790,7 @@
         const attn = sites.filter(needsAttention).length;
         const gal = sites.filter(s => s.gallery && s.gallery.scanned);
         const photos = gal.reduce((n, s) => n + Number(s.gallery.no_title || 0), 0);
-        setContent(box, tile('Visits, Google Analytics (7 days)', ga, 'Link a site on the Traffic page'), tile('Visits, Cloudflare (7 days)', cf, 'Link a site on the Traffic page'),
+        setContent(box, tile('Visits, Google Analytics (7 days)', ga, 'Link a property under Settings, Connections, Google'), tile('Visits, Cloudflare (7 days)', cf, 'Connect an account under Settings, Connections, Traffic'),
             own ? tile('Page views counted on the sites (7 days)', own, '') : null,
             el('div', { class: 'stat-card' }, el('div', { class: 'stat-info' }, el('h3', { text: 'Sites that need you' }), el('p', { class: 'stat-value', text: String(attn) }), el('p', { class: 'text-muted', text: attn ? 'a page down, an update waiting or a problem reported' : 'nothing is waiting' }))),
             gal.length ? el('div', { class: 'stat-card' }, el('div', { class: 'stat-info' }, el('h3', { text: 'Photos without a real title' }), el('p', { class: 'stat-value', text: fmtInt(photos) }), el('p', { class: 'text-muted', text: 'across ' + gal.length + (gal.length === 1 ? ' gallery' : ' galleries') }))) : null);
@@ -2128,7 +2130,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderScan, renderHosting, renderFoundSites, setSiteView, renderHostTraffic, renderHostCert, renderHostUsage, renderHostLog, renderHostAccessLog, renderHostForm, renderCloudflareConsole, workersInfo, sshCard, copyBox, renderAttention, renderSiteRuns, healthState, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, aiSettings, renderRedirectAll, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { el, renderScan, renderHosting, renderDnsAccounts, renderFoundSites, setSiteView, renderHostTraffic, renderHostCert, renderHostUsage, renderHostLog, renderHostAccessLog, renderHostForm, renderCloudflareConsole, workersInfo, sshCard, copyBox, renderAttention, renderSiteRuns, healthState, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, aiSettings, renderRedirectAll, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -2287,7 +2289,7 @@
         document.getElementById('page-title').textContent = TITLES[view];
         document.title = 'Sitewright - ' + TITLES[view];
         if (push) history.pushState({ view }, '', viewUrl(view));
-        const loaders = { opportunities: () => { loadOpportunities(); loadForumSearches(); }, robots: loadRobots, cloudflare: loadCloudflareConsole, hosting: loadHosting, 'image-seo': () => { loadImageSeo(); }, dashboard: loadDashboard, watchlist: loadWatchlist, alerts: loadAlerts, 'site-audit': () => { loadSiteAudits(); loadPageRules(); }, analytics: () => { loadAnalytics(); loadGsc(); loadGaLinks(); }, traffic: () => { loadTraffic(); loadTrafficSources(); loadGa(); loadVisits(); }, 'content-ai': loadAiStatus, 'local-seo': loadLocations, '404-monitor': load404, redirections: () => { loadRedirections(); loadRedirectCf(); loadRedirectAll(); }, sitemaps: loadSitemaps, account: loadAccount, sites: loadSites, certificates: loadCertificates, users: loadUsers, audit: () => loadAudit(false), settings: loadSettings };
+        const loaders = { opportunities: () => { loadOpportunities(); loadForumSearches(); }, robots: loadRobots, cloudflare: loadCloudflareConsole, hosting: loadHosting, 'image-seo': () => { loadImageSeo(); }, dashboard: loadDashboard, watchlist: loadWatchlist, alerts: loadAlerts, 'site-audit': () => { loadSiteAudits(); loadPageRules(); }, analytics: loadAnalytics, traffic: () => { loadTraffic(); loadGa(); loadVisits(); }, 'content-ai': loadAiStatus, 'local-seo': loadLocations, '404-monitor': load404, redirections: () => { loadRedirections(); loadRedirectCf(); loadRedirectAll(); }, sitemaps: loadSitemaps, account: loadAccount, sites: loadSites, certificates: loadCertificates, users: loadUsers, audit: () => loadAudit(false), settings: () => { loadSettings(); loadGsc(); loadGaLinks(); loadHosting(); loadTrafficSources(); loadCertData(); } };
         syncExportLinks();
         if (loaders[view]) loaders[view]();
         loadAllSitesSummary(view);
@@ -2541,7 +2543,11 @@
         else setContent(box, muted(k === 'discourse' ? 'No plugin to install yet. After adding, the Discourse panel opens so you can connect the forum\'s admin API.' : 'No plugin. Sitewright analyses and monitors the site from here.'));
     }
     const loadSites = () => loadInto('sites-list', '/sites', (box, d) => { renderSites(box, d.sites, d.cloudflare_ready); const imp = document.getElementById('site-import'); if (imp && !imp.querySelector('#import-list .import-grid')) renderSiteImport(imp, d.dns_accounts); showKindHelp(); }, 'sites');
-    const loadCertificates = () => { loadHostCert(); return loadInto('cert-area', '/certificates', renderCertificates, 'certificates'); };
+    const loadCertData = async () => {
+        const area = document.getElementById('cert-area'), dns = document.getElementById('dns-accounts'); if (!area && !dns) return;
+        try { const d = await apiRequest('GET', '/certificates'); if (area) renderCertificates(area, d); if (dns) renderDnsAccounts(dns, d); syncExportLinks(); } catch (e) { if (area) showError(area, 'Could not load certificates: ' + e.message); if (dns) showError(dns, 'Could not load DNS accounts: ' + e.message); }
+    };
+    const loadCertificates = () => { loadHostCert(); return loadCertData(); };
     let profileSiteId = 0, profilePoll = null;
     /** Show the setup guide of one site; while the first read is still queued, look again every 2 seconds (at most 10 times). */
     async function openProfile(id, attempt) {
@@ -2944,7 +2950,7 @@
     };
     const clickActions = {
         'tab': t => {
-            const g = t.dataset.group; if (g === 'hosting') hostCtx.tab = t.dataset.tab;
+            const g = t.dataset.group;
             document.querySelectorAll('[data-action="tab"][data-group="' + g + '"]').forEach(b => { const on = b === t; b.classList.toggle('tab-on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });
             document.querySelectorAll('[data-tabgroup="' + g + '"]').forEach(p => p.classList.toggle('hidden', p.dataset.tabpanel !== t.dataset.tab));
         },
@@ -3485,7 +3491,7 @@
     });
 
     const gscResult = new URLSearchParams(window.location.search).get('gsc');
-    if (gscResult) { showToast(gscResult === 'connected' ? 'Google account saved. Choose a property next.' : 'Could not connect Google Search Console. Try again.', gscResult === 'connected' ? 'success' : 'error'); history.replaceState({}, '', window.location.pathname); }
+    if (gscResult) { showToast(gscResult === 'connected' ? 'Google account saved. Choose a property next.' : 'Could not connect Google Search Console. Try again.', gscResult === 'connected' ? 'success' : 'error'); history.replaceState({}, '', window.location.pathname); const g = document.getElementById('conn-google'); if (g) g.open = true; }
     loadSiteOptions();
     window.addEventListener('popstate', () => switchView(viewFromLocation(), false));
     switchView(viewFromLocation(), false);

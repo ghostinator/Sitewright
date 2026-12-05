@@ -252,30 +252,14 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
                     <div id="visits-view" class="list-area"></div>
                     <div id="host-traffic" class="list-area"></div>
                 </div>
-                <?php if ($user && $user['role'] === 'admin'): ?>
-                <div class="card" id="traffic-sources-card">
-                    <h3>Traffic sources</h3>
-                    <div id="traffic-sources" class="list-area"></div>
                 </div>
-                <?php endif; ?></div>
 
                 <div class="view" id="view-analytics"><div class="card">
                     <h3>Keyword Analytics</h3>
-                    <?php if ($user && $user['role'] === 'admin'): ?>
-                    <div class="tabs no-print" role="tablist" aria-label="Analytics sections">
-                        <button type="button" class="tab tab-on" role="tab" aria-selected="true" data-action="tab" data-group="analytics" data-tab="dashboard">Dashboard</button>
-                        <button type="button" class="tab" role="tab" aria-selected="false" data-action="tab" data-group="analytics" data-tab="accounts">Google accounts and links</button>
-                    </div>
-                    <?php endif; ?>
-                    <div data-tabgroup="analytics" data-tabpanel="dashboard">
-                        <p class="text-muted">Keyword data comes from Google Search Console (read-only; connect it under <em>Google accounts and links</em>) and from anything you add or import through the API.</p>
+                    <div>
+                        <p class="text-muted">Keyword data comes from Google Search Console (read-only; connect it under <em>Settings, Connections, Google</em>) and from anything you add or import through the API.</p>
                         <p class="no-print"><a class="btn btn-secondary btn-sm export-link" data-export="/keywords" data-scoped="1" href="<?= $h($base) ?>/api/export/keywords">Download keywords (CSV, last 28 days)</a></p>
                         <div id="analytics-dashboard"></div>
-                    </div>
-                    <div data-tabgroup="analytics" data-tabpanel="accounts" class="hidden">
-                        <p class="text-muted">The Google sign-ins and the service account Sitewright reads with, and which Search Console and Analytics property each site uses.</p>
-                        <div id="gsc-box" class="list-area"></div>
-                        <?php if ($user && $user['role'] === 'admin'): ?><h4>Google Analytics properties</h4><div id="ga-links" class="list-area"></div><?php endif; ?>
                     </div>
                 </div></div>
 
@@ -472,6 +456,7 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
                 <div class="view" id="view-certificates"><div class="card">
                     <h3>Certificates</h3>
                     <p class="text-muted">Sitewright gets and renews free certificates from Let's Encrypt for names in your own DNS, proving ownership with a short-lived DNS record (so nothing has to be reachable from the internet). It keeps the private keys encrypted and never logs in to your servers: each server runs a small script that fetches its certificate with its own token, installs it, reloads the web server and reports back. Sites that sit behind Cloudflare or a tunnel need no certificate of their own.</p>
+                    <p class="text-muted"><small>DNS accounts are under Settings, Connections.</small></p>
                     <div id="cert-host"></div>
                     <div id="cert-secret" class="hidden"></div>
                     <div id="cert-area" class="list-area"></div>
@@ -503,6 +488,15 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
                     <div id="settings-root"></div>
                     <div id="settings-bar" class="settings-bar hidden" role="region" aria-label="Unsaved changes"></div>
                     <dialog id="settings-dialog" aria-labelledby="settings-dialog-title"></dialog>
+                </div>
+                <div class="card" id="connections"><h3>Connections</h3>
+                    <p class="text-muted">The accounts and tokens Sitewright reads with. Each opens when you need it.</p>
+                    <details class="fold" id="conn-google"><summary>Google: Search Console and Analytics</summary>
+                        <p class="text-muted">The Google sign-ins and the service account Sitewright reads with, and which Search Console and Analytics property each site uses.</p>
+                        <div id="gsc-box" class="list-area"></div><h4>Google Analytics properties</h4><div id="ga-links" class="list-area"></div></details>
+                    <details class="fold" id="conn-hosting"><summary>Hosting accounts</summary><div id="hosting-accounts" class="list-area"></div></details>
+                    <details class="fold" id="conn-traffic"><summary>Traffic: Cloudflare accounts</summary><div id="traffic-sources" class="list-area"></div></details>
+                    <details class="fold" id="conn-dns"><summary>DNS accounts (for certificates)</summary><div id="dns-accounts" class="list-area"></div></details>
                 </div></div>
 
                 <div class="view" id="view-users"><div class="card">

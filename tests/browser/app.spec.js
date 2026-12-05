@@ -497,18 +497,20 @@ test('traffic: the page is in the menu and loads; with no account it says how to
   await login(page, ADMIN);
   await expect(page.locator('.subnav-item[data-view=traffic]')).toHaveCount(1);
   await page.goto('/traffic'); await expect(page.locator('#page-title')).toHaveText('Traffic');
-  await expect(page.locator('#traffic-view')).toContainText('No traffic source is connected yet'); await expect(page.locator('#traffic-sources')).toContainText('Zone: Analytics: Read');
+  await expect(page.locator('#traffic-view')).toContainText('No traffic source is connected yet');
+  await page.goto('/settings'); await page.click('#conn-traffic summary'); await expect(page.locator('#traffic-sources')).toContainText('Zone: Analytics: Read');
   expect(await page.locator('#traffic-token').getAttribute('type')).toBe('password');
   await page.fill('#traffic-name', 'Test'); await page.fill('#traffic-token', 'short'); await page.click('#traffic-add-form button[type=submit]');
   await expect(page.locator('#toast')).toContainText('does not look like a Cloudflare API token'); await expect(page.locator('#traffic-token')).toHaveValue('short');
-  await page.selectOption('#site-switch', { label: 'Corner Shop' }); await expect(page.locator('#traffic-view')).toContainText('not linked to a Cloudflare zone yet'); await page.selectOption('#site-switch', { label: 'All sites' });
-  await signOut(page); await login(page, VIEW); await page.goto('/traffic'); await expect(page.locator('#traffic-view')).toContainText('Ask an administrator'); await expect(page.locator('#traffic-sources')).toHaveCount(0);
+  await page.goto('/traffic'); await page.selectOption('#site-switch', { label: 'Corner Shop' }); await expect(page.locator('#traffic-view')).toContainText('not linked to a Cloudflare zone yet'); await page.selectOption('#site-switch', { label: 'All sites' });
+  await signOut(page); await login(page, VIEW); await page.goto('/traffic'); await expect(page.locator('#traffic-view')).toContainText('Ask an administrator');
 });
 
 test('certificates: add a DNS account (shown untested, secret never shown again), a bad certificate name is refused, the account can be deleted', async ({ page }) => {
   await login(page, ADMIN);
   await page.goto('/certificates');
   await expect(page.locator('#cert-area')).toContainText('Test mode');                                       // the default is the Let's Encrypt test service
+  await page.goto('/settings'); await page.click('#conn-dns summary');
   await page.click('[data-action=toggle-form][data-target=dns-create-form]');
   await page.fill('#dns-name', 'Browser test DNS');
   await page.selectOption('#dns-type', 'route53');                                                          // each provider asks only for its own keys
@@ -516,19 +518,19 @@ test('certificates: add a DNS account (shown untested, secret never shown again)
   await page.selectOption('#dns-type', 'cloudflare'); await expect(page.locator('input[data-type=cloudflare][data-key=token]')).toBeVisible(); await expect(page.locator('input[data-type=route53][data-key=access_key_id]')).toBeHidden();
   await page.fill('input[data-type=cloudflare][data-key=token]', 'cf_' + 'Ab1'.repeat(10));
   await page.click('#dns-create-form button[type=submit]');
-  const acct = page.locator('#cert-area .list-item', { hasText: 'Browser test DNS' });
+  const acct = page.locator('#dns-accounts .list-item', { hasText: 'Browser test DNS' });
   await expect(acct).toContainText('not tested yet');
-  await expect(page.locator('#cert-area')).not.toContainText('Ab1Ab1Ab1');                                  // the token is write-only
-  await page.reload();
-  await expect(page.locator('#cert-area .list-item', { hasText: 'Browser test DNS' })).toContainText('Cloudflare');
-  await page.click('[data-action=toggle-form][data-target=cert-create-form]');
+  await expect(page.locator('#dns-accounts')).not.toContainText('Ab1Ab1Ab1');                                  // the token is write-only
+  await page.reload(); await page.click('#conn-dns summary');
+  await expect(page.locator('#dns-accounts .list-item', { hasText: 'Browser test DNS' })).toContainText('Cloudflare');
+  await page.goto('/certificates'); await page.click('[data-action=toggle-form][data-target=cert-create-form]');
   await page.fill('#cert-name', 'Bad name test'); await page.fill('#cert-names', 'not a domain');
   await page.click('#cert-create-form button[type=submit]');
   await expect(page.locator('#toast')).toContainText('not a valid domain name');
   await expect(page.locator('#cert-area')).toContainText('No certificate yet');                              // nothing was created, so nothing was sent to anyone
-  page.once('dialog', d => d.accept());
-  await page.locator('#cert-area .list-item', { hasText: 'Browser test DNS' }).locator('[data-action=dns-delete]').click();
-  await expect(page.locator('#cert-area')).toContainText('No DNS account yet');
+  await page.goto('/settings'); await page.click('#conn-dns summary'); page.once('dialog', d => d.accept());
+  await page.locator('#dns-accounts .list-item', { hasText: 'Browser test DNS' }).locator('[data-action=dns-delete]').click();
+  await expect(page.locator('#dns-accounts')).toContainText('No DNS account yet');
 });
 
 test('image SEO: images behind a lazy-loading placeholder are found; alt text can be edited and saved; applying to a site without the plugin is refused in plain words', async ({ page }) => {

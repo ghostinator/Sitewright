@@ -64,7 +64,7 @@ final class GscController
     /** Google sends the browser here (top-level GET). Everything is checked against the session-bound state. */
     public function callback(array $params): never
     {
-        $to = App::basePath() . '/analytics';
+        $to = App::basePath() . '/settings';
         try {
             Gsc::handleCallback($_SESSION, Request::allQuery(), (int)Auth::user()['id']);
             $to .= '?gsc=connected';

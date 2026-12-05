@@ -122,7 +122,7 @@ test('gsc over HTTP: admin only; connect returns a Google URL; a callback with a
     $st = $a->api('GET', '/api/gsc'); eq($st['json']['data']['configured'], true);
     $c = $a->api('POST', '/api/gsc/connect', []); eq($c['status'], 200); ok(str_starts_with($c['json']['data']['url'], 'https://accounts.google.com/o/oauth2/v2/auth?'));
     parse_str((string)parse_url($c['json']['data']['url'], PHP_URL_QUERY), $q);
-    $bad = $a->api('GET', '/api/gsc/callback?code=abc&state=wrong'); eq($bad['status'], 302); ok(str_ends_with($bad['headers']['location'], '/analytics?gsc=error'), $bad['headers']['location'] ?? '');
+    $bad = $a->api('GET', '/api/gsc/callback?code=abc&state=wrong'); eq($bad['status'], 302); ok(str_ends_with($bad['headers']['location'], '/settings?gsc=error'), $bad['headers']['location'] ?? '');
     $again = $a->api('GET', '/api/gsc/callback?code=abc&state=' . $q['state']);   // the pending state was consumed by the failed attempt
-    ok(str_ends_with($again['headers']['location'], '/analytics?gsc=error'), 'state is single-use even after a failed attempt');
+    ok(str_ends_with($again['headers']['location'], '/settings?gsc=error'), 'state is single-use even after a failed attempt');
 });
