@@ -73,4 +73,19 @@ final class DashboardHealth
         usort($items, static fn ($a, $b) => [self::RANK[$a['level']], $a['name']] <=> [self::RANK[$b['level']], $b['name']]);
         return ['items' => $items, 'sites' => $sites];
     }
+
+    /** Host kinds that go to the alert channels (the others already have their own event). */
+    private const ALERT_KINDS = ['disk', 'backup', 'container', 'containers', 'service', 'scan'];
+
+    /** About once an hour: sends each open host problem to the alert channels if the owner turned on the "host_problem" event (off by default). The same problem is held back for a day (see AlertPolicy). */
+    public static function alertDue(?int $now = null): int
+    {
+        if (!RateLimiter::hit('hostalerts', 1, 3600)['allowed']) { return 0; }
+        $n = 0;
+        foreach (self::all($now)['items'] as $i) {
+            if (!in_array($i['kind'], self::ALERT_KINDS, true)) { continue; }
+            Alerts::notify('host_problem', $i['name'] . ': ' . $i['text'], $i['level'] === 'bad' ? 'error' : 'warning', $i['kind'] . md5($i['site_id'] . preg_replace('/\d+/', '#', $i['text'])), (int)$i['site_id'], $now); $n++;
+        }
+        return $n;
+    }
 }

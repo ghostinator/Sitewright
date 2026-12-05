@@ -72,7 +72,7 @@ final class AlertPolicy
         foreach ((array)Config::get('alerts.cooldowns') as $line) {
             if (is_string($line) && preg_match('/^([a-z_]+)=(\d+)$/D', $line, $m) && $m[1] === $event) { return (int)$m[2]; }
         }
-        return (int)Config::get('alerts.cooldown');
+        return $event === 'host_problem' ? 86400 : (int)Config::get('alerts.cooldown');   // an open host problem reminds once a day unless a line in Settings says otherwise
     }
 
     private static function muted(int $projectId, int $now): ?string

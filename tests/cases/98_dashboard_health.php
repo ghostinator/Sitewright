@@ -56,3 +56,15 @@ test('a site\'s chosen services: one not in the newest scan is a problem for tha
     $it = DashboardHealth::all($NOW)['items']; eq(array_column($it, 'kind'), ['service']); eq($it[0]['level'], 'bad'); ok(str_contains($it[0]['text'], 'nginx') && !str_contains($it[0]['text'], 'php8.3'));
     eq(DashboardHealth::all(strtotime('2026-12-08 12:00:00 UTC'))['items'], []);
 });
+test('host problems reach the alert channels only when the host_problem event is on, once per problem, and not for kinds that have their own event', function () use ($reset, $db, $NOW) {
+    $id = $reset(); $db->query('TRUNCATE sw_jobs'); $db->query('TRUNCATE sw_rate_limits'); $db->query('TRUNCATE sw_alert_log');
+    $aid = (int)$db->insert('hosting_accounts', ['name' => 'Mail', 'kind' => 'ssh', 'host' => '100.64.1.2', 'port' => 22, 'username' => 'sitewright', 'secret_enc' => '', 'ssh_facts' => json_encode(['disks' => [['mount' => '/', 'percent' => 91]], 'containers' => []]), 'ssh_facts_at' => '2026-12-04 10:00:00']);
+    $db->query("UPDATE sw_sites SET hosting_account_id = $aid WHERE id = $id");
+    $base = ['email_to' => [], 'teams_webhook' => 'https://example.webhook.office.com/x', 'telegram_token' => '', 'telegram_chat_id' => '', 'cooldown' => 0, 'login_failures' => 3];
+    $jobs = fn () => array_map(fn ($r) => (string)json_decode($r['payload'], true)['message'], $db->fetchAll("SELECT payload FROM sw_jobs WHERE type = 'alert' ORDER BY id"));
+    Config::set('alerts', $base + ['events' => ['weekly_summary']]); eq(DashboardHealth::alertDue($NOW), 1); eq($jobs(), []);   // seen, but the event is off
+    $db->query("DELETE FROM sw_rate_limits WHERE bucket = '" . hash('sha256', 'hostalerts') . "'");
+    Config::set('alerts', $base + ['events' => ['host_problem']]); eq(DashboardHealth::alertDue($NOW), 1); eq(count($jobs()), 1); ok(str_contains($jobs()[0], 'Shop: Server Mail: / is 91% full'), $jobs()[0]);
+    eq(DashboardHealth::alertDue($NOW), 0); eq(count($jobs()), 1);   // once an hour
+    $db->query("DELETE FROM sw_rate_limits WHERE bucket = '" . hash('sha256', 'hostalerts') . "'"); eq(DashboardHealth::alertDue($NOW), 1); eq(count($jobs()), 1);   // the same open problem is held back for a day
+});
