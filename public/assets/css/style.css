@@ -944,3 +944,15 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--primary-c
 .result-tile .result-item span:last-child { white-space: nowrap; }
 .result-tile .result-item.stack { flex-direction: column; gap: 2px; }
 .result-tile .result-item.stack span:last-child { max-width: none; text-align: left; white-space: normal; overflow-wrap: anywhere; color: var(--text-2, inherit); }
+
+/* Robots.txt: small topic cards in a grid, the file and its checks below */
+.rb-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 16px; align-items: start; margin: 0 0 16px; }
+.rb-cards > .card { margin: 0; min-width: 0; }
+.rb-cards .rb-field { margin: 0 0 16px; }
+.rb-cards .rb-field:last-child { margin-bottom: 0; }
+.rb-cards .rb-field + .rb-field { padding-top: 14px; border-top: 1px solid var(--border); }
+.rb-cards .rb-opt { padding: 3px 0; }
+.rb-cards textarea { min-height: 0; }
+.rb-save { margin: 0 0 24px; }
+#redirect-cf, #redirect-all { grid-column: 1 / -1; }
+#redirect-cf:empty, #redirect-all:empty { display: none; }

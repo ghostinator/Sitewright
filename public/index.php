@@ -370,10 +370,10 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
                     <div id="redirect-suggestions" class="list-area"></div>
                 </div></div>
 
-                <div class="view" id="view-redirections"><div class="card">
-                    <h3>Redirect Rules</h3>
-                    <p class="text-muted">Rules are enforced on a site that has the Sitewright plugin installed (see <strong>Sites</strong>); for other servers, export them as Apache, nginx or CSV.</p>
-                    <button type="button" class="btn btn-primary" data-action="toggle-form" data-target="redirection-form">Add Rule</button>
+                <div class="view cols" id="view-redirections"><div class="card">
+                    <h3>Redirect rules</h3>
+                    <p class="text-muted">Enforced on a site that has the Sitewright plugin installed (see <strong>Sites</strong>). For other servers, export them.</p>
+                    <button type="button" class="btn btn-primary" data-action="toggle-form" data-target="redirection-form">Add rule</button>
                     <a class="btn btn-secondary export-rules" data-format="apache" href="<?= $h($base) ?>/api/redirections/export?format=apache">Export Apache</a>
                     <a class="btn btn-secondary export-rules" data-format="nginx" href="<?= $h($base) ?>/api/redirections/export?format=nginx">Export nginx</a>
                     <a class="btn btn-secondary export-rules" data-format="csv" href="<?= $h($base) ?>/api/redirections/export?format=csv">Export CSV</a>
@@ -385,11 +385,13 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
                         </div>
                         <button type="submit" class="btn btn-primary">Save Rule</button>
                     </form>
-                    <div id="redirect-cf" class="list-area"></div>
-                    <div id="redirect-all" class="list-area"></div>
+                </div>
+                <div class="card"><h4>Rules in Sitewright</h4>
                     <div id="redirections-list" class="list-area"></div>
                     <div id="forum-redirects" class="list-area"></div>
-                </div></div>
+                </div>
+                <div id="redirect-cf" class="card-wide"></div>
+                <div id="redirect-all" class="card-wide"></div></div>
 
                 <div class="view cols" id="view-account">
 <?php if (Auth::needsMfaEnrolment()): ?>
