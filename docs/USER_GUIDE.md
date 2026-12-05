@@ -74,7 +74,7 @@ Below the 404 list, each address is matched against the live pages of its site (
 Create, list and delete redirect rules (301, 302, 307, 308, 410, 451). For a **connected site**, rules are pushed to the site's plugin and enforced there. For anything else, export the rules as Apache, nginx or CSV. Choose the site in the selector to scope rules to it.
 
 ### Sites (admin)
-Each site row shows **Setup guide** (and **Sync now** for plugin sites); the rest (connectors, new secret, Cloudflare, Clarity, Delete) sit under **More**. **Import sites** is a folded section below the list.
+Each site row shows **Setup guide** (and **Sync now** for plugin sites); the rest (connectors, new secret, Cloudflare, Clarity, Delete) sit under **More**. **Import sites** is a folded section below the list. On **Servers**, each hosting account, server card and Cloudflare section is folded under its name; an account that is not working opens by itself.
 Add every website you want to analyse and monitor. Untick *WordPress with the Sitewright plugin* for a site that does not use it. For a WordPress site, connect it with the plugin: Sitewright calls the site; the site never calls Sitewright, so Sitewright can stay private. Steps: download the plugin, install it, add the site here, copy the one-time secret into `wp-config.php` (`define('SITEWRIGHT_SECRET', '…');`), then press **Sync now**. The plugin records 404s (path and referrer only, no visitor addresses) and enforces your redirect rules even if Sitewright is offline. **New secret** replaces the secret if it was exposed.
 
 #### Site audit: fix once, fixes many

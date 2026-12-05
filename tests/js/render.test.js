@@ -1600,7 +1600,7 @@ test('Cloudflare page: a zone that runs Workers shows "Runs at Cloudflare" insid
   const { SW, box } = load();
   const d = { configured: true, zone: { name: 'x.example' }, fetched_at: '2026-12-01 10:00:00', review: { findings: [], silenced: [] }, areas: { zone: { data: { name: 'x.example', status: 'active', plan: 'Free', name_servers: [] } }, workers: { data: { scripts: [{ name: 'api', serves: [], modified_on: '2026-03-01T00:00:00Z', bindings: [{ type: 'd1', name: 'DB' }] }], databases: [{ name: 'main-db', tables: 3, bytes: 1024 }] } } } };
   SW.renderCloudflareConsole(box, { id: 3, name: 'X' }, d);
-  const card = [...box.querySelectorAll('.card')].find(c => c.querySelector('h4') && c.querySelector('h4').textContent === 'Zone'); assert.ok(card, 'Zone card'); assert.match(card.textContent, /Runs at Cloudflare/); assert.match(card.textContent, /main-db/);
+  const card = [...box.querySelectorAll('.card')].find(c => c.querySelector('summary,h4') && c.querySelector('summary,h4').textContent === 'Zone'); assert.ok(card, 'Zone card'); assert.match(card.textContent, /Runs at Cloudflare/); assert.match(card.textContent, /main-db/);
 });
 
 test('Dashboard: Needs attention lists problems worst first with an Open button each, says so when there are none, and falls back to Quick Actions without health data; hostile text stays text', () => {
@@ -1649,6 +1649,12 @@ test('Site tools: a site on an SSH server gets a Server card, and no cPanel tool
   assert.ok(!box.textContent.includes('Read disk and bandwidth'));
 });
 
+test('Hosting: each account is a folded section with its state; one that is not working opens by itself', () => {
+  const { SW, box } = load();
+  SW.renderHosting(box, [{ id: 1, name: 'Good', kind: 'cpanel', host: 'h.example', last_test_at: '2026-01-01', last_test_ok: 1, sites: [] }, { id: 2, name: 'Bad', kind: 'cpanel', host: 'g.example', last_test_at: '2026-01-01', last_test_ok: 0, sites: [] }, { id: 3, name: 'New', kind: 'cpanel', host: 'n.example', sites: [] }], []);
+  const d = [...box.querySelectorAll('details.fold')].filter(x => /Good|Bad|New/.test(x.querySelector('summary').textContent));
+  assert.deepEqual(d.map(x => x.open), [false, true, false]); assert.match(d[0].querySelector('summary').textContent, /Good.*Connected/); assert.match(d[1].querySelector('summary').textContent, /Bad.*Not working/); assert.match(d[2].querySelector('summary').textContent, /not tested/);
+});
 test('Server card: each site picks its container, shows an old-wrapper notice, and log text stays text', async () => {
   const { SW, box } = load();
   const a = { id: 3, name: 'Mail', kind: 'ssh', host: '100.64.1.2', port: 22, username: 'sitewright', ssh_pinned: true, ssh_line: null, ssh_facts: { wrapper: 1, os: 'Debian', uptime_days: 3, load: [0.1], memory: null, disks: [], containers: [{ name: 'forum1', image: 'x', state: 'running', status: 'Up' }, { name: '<img src=x onerror=alert(1)>', image: 'y', state: 'exited', status: 'Exited' }], reboot: false }, ssh_facts_at: '2026-12-04 10:00:00', sites: [{ id: 1, name: 'Forum', ssh_container: 'forum1' }] };

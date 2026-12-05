@@ -423,6 +423,12 @@
     const cfVal = v => v === null || v === undefined ? '-' : (typeof v === 'object' ? JSON.stringify(v) : String(v)).slice(0, 160);
     const cfTable = (head, rows) => el('div', { class: 'table-wrap cf-wrap' }, el('table', { class: 'table' }, el('thead', {}, el('tr', {}, ...head.map(h => el('th', { text: h })))), el('tbody', {}, ...rows.map(r => el('tr', {}, ...r.map(c => (c instanceof Node ? el('td', {}, c) : el('td', { text: cfVal(c) }))))))));
     const cfCard = (title, area, ...body) => el('div', { class: 'card' + (title === 'Zone' || title.startsWith('DNS') || title.startsWith('Rules') ? ' cf-full' : '') }, el('h4', { text: title }), area && area.error ? el('div', { class: 'alert alert-warn', text: 'Not read: ' + area.error }) : null, ...body);
+    /** A card whose first child is its h4 becomes a folded section: the h4 text (plus an optional status badge) is the summary. Anything else is left alone. */
+    function foldCard(c, open, badge) {
+        const h = c.firstElementChild; if (!h || h.tagName !== 'H4') return c;
+        const d = el('details', { class: c.className.replace(/\bcard\b/, '').trim() + ' fold card' }, el('summary', {}, h.textContent, badge ? ' ' : null, badge || null), ...[...c.childNodes].slice(1));
+        if (open) d.open = true; return d;
+    }
     const DNS_TYPES = ['A', 'AAAA', 'CNAME', 'TXT', 'MX'], dnsCtx = { site: 0, recs: {}, id: '' };
     const dnsFields = () => { const g = k => document.getElementById('cfd-' + k); return { type: g('type').value, name: g('name').value.trim(), content: g('content').value, priority: g('prio').value === '' ? null : Number(g('prio').value), ttl: Number(g('ttl').value || 1), proxied: g('proxied').checked, comment: g('comment').value }; };
     function renderDnsForm(rec) {
@@ -524,7 +530,7 @@
         const cards = accounts.map(a => {
             const free = sites.filter(s => !accounts.some(x => (x.sites || []).some(y => y.id === s.id)));
             const tie = el('select', { attrs: { id: 'hst-tie-' + a.id } }, el('option', { text: 'Tie a site to this account…', attrs: { value: '' } }), ...free.map(s => el('option', { text: s.name, attrs: { value: String(s.id) } })));
-            return el('div', { class: 'card' }, el('h4', { text: a.name }), el('p', { class: 'text-muted', text: a.kind === 'mcp' ? 'Spaceship MCP at ' + a.host + ' (old kind: it does not take the cPanel access token; delete it and add a Spaceship account instead)' : a.kind === 'spaceship' ? 'Spaceship cPanel access' : a.username + ' at ' + a.host + ':' + a.port }),
+            return foldCard(el('div', { class: 'card' }, el('h4', { text: a.name }), el('p', { class: 'text-muted', text: a.kind === 'mcp' ? 'Spaceship MCP at ' + a.host + ' (old kind: it does not take the cPanel access token; delete it and add a Spaceship account instead)' : a.kind === 'spaceship' ? 'Spaceship cPanel access' : a.username + ' at ' + a.host + ':' + a.port }),
                 a.kind === 'ssh' ? sshCard(a) : el('p', { class: 'text-muted', text: 'Stored token: ' + (a.token_hint || 'none') }),
                 a.last_test_at ? el('p', {}, el('span', { class: 'badge ' + (Number(a.last_test_ok) === 1 ? 'badge-ok' : 'badge-bad'), text: Number(a.last_test_ok) === 1 ? 'Connected' : 'Not working' }), ' ', muted(a.last_test_note + ' (' + a.last_test_at + ' UTC)')) : muted('Not tested yet.'),
                 el('p', {}, smallButton('Test connection', 'hosting-test', a.id, 'btn-primary'), ' ', ['mcp', 'ssh'].includes(a.kind) ? '' : smallButton('Find my sites here', 'hosting-find', a.id), (['mcp', 'ssh'].includes(a.kind) ? '' : ' '), a.kind === 'ssh' ? '' : smallButton('Edit', 'hosting-edit', a.id), ' ', smallButton('Delete', 'hosting-delete', a.id)), el('div', { attrs: { id: 'hst-found-' + a.id } }),
@@ -532,9 +538,9 @@
                 Object.keys(a.domains || {}).length ? el('details', {}, el('summary', { text: 'Domains on this account (' + Object.keys(a.domains).length + ', read ' + a.domains_at + ' UTC)' }), ...Object.entries(a.domains).map(([d, r]) => el('p', {}, el('strong', { text: d }), ' ', el('code', { text: r })))) : null,
                 el('h4', { text: 'Sites on this account' }),
                 (a.sites || []).length ? el('ul', { class: 'hst-sites' }, ...a.sites.map(s => el('li', {}, el('span', {}, el('strong', { text: s.name }), s.url ? el('small', { class: 'text-muted', text: ' ' + s.url }) : null, s.docroot ? el('div', { class: 'text-muted hst-root' }, 'Folder on the host: ', el('code', { text: s.docroot }), ' ', el('small', { text: '(read ' + s.docroot_at + ' UTC)' })) : null), el('span', {}, (a.kind === 'mcp' ? '' : smallButton('Where is it?', 'hosting-where', s.id)), ' ', smallButton('Untie', 'hosting-untie', s.id)), el('span', { attrs: { id: 'hst-where-' + s.id }, class: 'text-muted hst-where' })))) : muted('No site is tied to this account yet.'),
-                el('p', {}, tie, ' ', smallButton('Tie', 'hosting-tie', a.id)));
+                el('p', {}, tie, ' ', smallButton('Tie', 'hosting-tie', a.id))), Number(a.last_test_ok) !== 1 && !!a.last_test_at, a.last_test_at ? el('span', { class: 'badge ' + (Number(a.last_test_ok) === 1 ? 'badge-ok' : 'badge-bad'), text: Number(a.last_test_ok) === 1 ? 'Connected' : 'Not working' }) : el('span', { class: 'badge', text: 'not tested' }));
         });
-        const tools = [hostFactsCard(accounts), ...serverCards(accounts)].filter(Boolean), tab = hostCtx.tab || (accounts.length ? 'tools' : 'settings');
+        const tools = [hostFactsCard(accounts), ...serverCards(accounts)].filter(Boolean).map(c => foldCard(c, false)), tab = hostCtx.tab || (accounts.length ? 'tools' : 'settings');
         const tb = (id, label) => el('button', { class: 'tab' + (tab === id ? ' tab-on' : ''), attrs: { type: 'button', role: 'tab', 'aria-selected': tab === id ? 'true' : 'false' }, data: { action: 'tab', group: 'hosting', tab: id }, text: label });
         const panel = (id, ...kids) => el('div', { class: tab === id ? '' : 'hidden', data: { tabgroup: 'hosting', tabpanel: id } }, ...kids);
         setContent(box, el('div', { class: 'tabs', attrs: { role: 'tablist', 'aria-label': 'Hosting sections' } }, tb('tools', 'Site tools'), tb('settings', 'Settings: hosting accounts')),
@@ -791,7 +797,7 @@
         push(cfCard('SSL and security', A.security, el('div', { attrs: { id: 'cfs-box' } }), cfTable(['Setting', 'Value'], pick.filter(k => st[k]).map(k => [k, cat[k] && st[k].editable !== false ? el('span', {}, cfVal(st[k].value) + ' ', smallButton('Change', 'cfs-edit', k)) : st[k].value])), (sec.certificates || []).length ? cfTable(['Certificate', 'Hosts', 'Status', 'Valid days'], sec.certificates.map(c => [c.type, (c.hosts || []).join(', '), c.status, c.validity_days])) : null, muted('Health checks: ' + ((sec.healthchecks || []).length) + '. Managed headers and Page Shield are read too.')));
         push(emailCard(site, d)); grid[grid.length - 1].classList.add('cf-full');
         push(el('details', { class: 'card cf-full' }, el('summary', { text: 'All ' + Object.keys(st).length + ' zone settings' }), cfTable(['Setting', 'Value', 'Changed'], Object.entries(st).map(([k, v]) => [k, v.value, v.modified_on]))));
-        kids.push(el('div', { class: 'cf-grid' }, ...grid));
+        kids.push(el('div', { class: 'cf-grid' }, ...grid.map(c => foldCard(c, c.firstElementChild && c.firstElementChild.textContent === 'Zone'))));
         setContent(box, ...kids);
     }
     function renderCloudflareOverview(box, rows) {
