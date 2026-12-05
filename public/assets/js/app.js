@@ -1801,6 +1801,7 @@
             const rows = sites.filter(s => s[kind]).map(s => rowOf(s, kind));
             setContent(box, ...(rows.length ? rows : [muted(none)]));
         }
+        const fg = document.getElementById('fg-note'); if (fg) { const n = sites.filter(s => s.forum).length, g = sites.filter(s => s.gallery).length; fg.textContent = n + ' forum' + (n === 1 ? '' : 's') + ', ' + g + ' galler' + (g === 1 ? 'y' : 'ies'); }
     }
 
     /** One card per site (the second dashboard view): the same numbers as the table, with a red edge on a site that needs you. */
@@ -1832,9 +1833,10 @@
         const num = v => (v === null || v === undefined) ? '–' : fmtInt(v);
         const toggle = el('span', { class: 'view-toggle no-print', attrs: { role: 'group', 'aria-label': 'How to show the sites' } }, ...[['table', 'Table'], ['cards', 'Cards']].map(([m, l]) => el('button', { class: 'btn btn-sm ' + (m === mode ? 'btn-primary' : 'btn-secondary'), text: l, attrs: { type: 'button', 'aria-pressed': m === mode ? 'true' : 'false' }, data: { action: 'overview-view', mode: m } })));
         const bar = el('p', { class: 'no-print' }, toggle, ' ', exportLink('/overview', 'Download CSV'), ' ', printButton('All sites overview'));
-        if (mode === 'cards') return setContent(container, bar, overviewCards(sites));
+        const draw = list => mode === 'cards' ? overviewCards(list) : tableOf(list);
+        const tableOf = list => {
         const head = el('thead', {}, el('tr', {}, ...['Site', 'Latest score', 'Watched pages', 'Updates waiting', 'Visits (GA, 7d)', 'Impressions (28d)', 'Clicks (28d)', '404s (30d)'].concat(healthState.data ? ['Runs on', 'Health'] : []).map(h => el('th', { text: h, attrs: { scope: 'col' } }))));
-        const body = el('tbody', {}, ...sites.map(s => el('tr', {},
+        const body = el('tbody', {}, ...list.map(s => el('tr', {},
             el('td', {}, el('button', { class: 'btn-link', text: s.name, attrs: { type: 'button' }, data: { pickSite: s.id } }), ' ', Number(s.plugin) ? null : el('span', { class: 'badge', text: 'no plugin' }), el('br'),
                 el('small', { class: 'text-muted break-all', text: s.base_url + (s.last_analyzed_at ? ' | analysed ' + s.last_analyzed_at : '') })),
             el('td', { text: s.last_score === null || s.last_score === undefined ? '–' : String(s.last_score) }),
@@ -1842,7 +1844,10 @@
             el('td', {}, s.updates === null || s.updates === undefined ? '–' : s.updates.length ? el('span', { class: 'badge badge-bad', text: s.updates.join(', ') }) : el('span', { class: 'badge badge-ok', text: 'none' })),
             el('td', { text: num(s.sessions) }), el('td', { text: num(s.impressions) }), el('td', { text: num(s.clicks) }), el('td', { text: num(s.not_found) }),
             ...(healthState.data ? [el('td', { text: runsOn(healthSite(s.id)) }), el('td', {}, healthSite(s.id) && healthSite(s.id).problems ? el('span', { class: 'badge badge-bad', text: healthSite(s.id).problems + ' to look at' }) : el('span', { class: 'badge badge-ok', text: 'fine so far' }))] : []))));
-        setContent(container, bar, el('div', { class: 'table-wrap scroll-box scroll-tall' }, el('table', { class: 'data-table' }, head, body)));
+        return el('div', { class: 'table-wrap scroll-box scroll-tall' }, el('table', { class: 'data-table' }, head, body));
+        };
+        const bad = sites.filter(needsAttention), fine = sites.filter(s => !needsAttention(s));
+        setContent(container, bar, bad.length ? draw(bad) : null, fine.length ? el('details', { class: 'fine-sites' + (bad.length ? '' : ' fine-all'), attrs: bad.length ? {} : { open: '' } }, el('summary', { text: fine.length === 1 ? '1 site is fine' : fine.length + ' sites are fine' }), draw(fine)) : null);
     }
 
     /** Search Console panel. state = {configured, redirect_uri, connections:[...]}; properties = {id: [{site_url}]} for connections being set up. */
@@ -1927,7 +1932,7 @@
         document.querySelectorAll('[data-card="impressions"] h3').forEach(h => { h.textContent = 'Impressions (' + win + 'd)'; });
         document.querySelectorAll('[data-card="clicks"] h3').forEach(h => { h.textContent = 'Clicks (' + win + 'd)'; });
         if (Array.isArray(stats.cards) && stats.cards.length) {
-            const grid = document.querySelector('#view-dashboard .stats-grid');
+            const grid = document.getElementById('site-stats');
             if (grid) { stats.cards.forEach(id => { const c = grid.querySelector('[data-card="' + id + '"]'); if (c) { c.classList.remove('hidden'); grid.append(c); } });
                 grid.querySelectorAll('.stat-card').forEach(c => c.classList.toggle('hidden', !stats.cards.includes(c.dataset.card))); }
         }
@@ -2227,7 +2232,7 @@
 
     // ------------------------------------------------------------------ navigation
 
-    const TITLES = { dashboard: 'Dashboard', 'seo-analysis': 'SEO Analysis', competitor: 'Competitor Analysis', watchlist: 'Watchlist', alerts: 'Alerts', 'site-audit': 'Site Audit', opportunities: 'Search Opportunities', analytics: 'Analytics', traffic: 'Traffic', 'content-ai': 'Content AI',
+    const TITLES = { dashboard: 'Overview', 'seo-analysis': 'SEO Analysis', competitor: 'Competitor Analysis', watchlist: 'Watchlist', alerts: 'Alerts', 'site-audit': 'Site Audit', opportunities: 'Search Opportunities', analytics: 'Analytics', traffic: 'Traffic', 'content-ai': 'Content AI',
         'local-seo': 'Local SEO', 'image-seo': 'Image SEO', robots: 'Robots.txt', cloudflare: 'Cloudflare', hosting: 'Hosting', sitemaps: 'Sitemaps', '404-monitor': '404 Log', redirections: 'Redirect Rules',
         account: 'My Account', sites: 'Sites', certificates: 'Certificates', users: 'Users', audit: 'Audit Log', settings: 'Settings' };
     const viewUrl = v => BASE + (v === 'dashboard' ? '/' : '/' + v);

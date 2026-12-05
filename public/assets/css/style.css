@@ -901,3 +901,11 @@ details.how-to ol { margin: 6px 0 0; padding-left: 20px; } details.how-to li { m
 .theme-switch { max-width: 8rem; }
 @media (max-width: 720px) { .subnav { padding: 0 8px; } .theme-switch { max-width: 6rem; } .top-bar { flex-wrap: wrap; gap: 8px; } .user-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .user-actions select { margin: 0; } .user-name { display: none; } }
 @media print { .subnav, .theme-switch { display: none; } }
+
+/* Overview: the attention list leads; everything else folds */
+#attention-list:not(.hidden) + .quick-actions { display: none; }
+details.fold { margin: 0 0 var(--gap, 16px); }
+details.fold > summary { cursor: pointer; font-weight: 600; min-height: 32px; }
+details.fold[open] > summary { margin-bottom: 12px; }
+details.fine-sites { margin-top: 12px; }
+details.fine-sites > summary { cursor: pointer; color: var(--text-2, inherit); min-height: 32px; }

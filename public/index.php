@@ -146,29 +146,30 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
             <p id="print-title" class="print-only" aria-hidden="true"></p>
             <div class="content-area" id="content-area">
                 <div class="view" id="view-dashboard">
-                    <div class="stats-grid">
-                        <div class="stat-card" data-card="seo"><div class="stat-info"><h3>SEO Score (your site)</h3><p class="stat-value" id="stat-seo">--</p></div></div>
-                        <div class="stat-card" data-card="keywords"><div class="stat-info"><h3>Tracked Keywords</h3><p class="stat-value" id="stat-keywords">--</p></div></div>
-                        <div class="stat-card" data-card="impressions"><div class="stat-info"><h3>Impressions (30d)</h3><p class="stat-value" id="stat-impressions">--</p></div></div>
-                        <div class="stat-card" data-card="clicks"><div class="stat-info"><h3>Clicks (30d)</h3><p class="stat-value" id="stat-clicks">--</p></div></div>
-                    </div>
-                    <p id="dashboard-note" class="text-muted"></p>
                     <div id="site-runs" class="card hidden"></div>
-                    <div class="stats-grid all-sites-only" id="network-stats"></div>
+                    <div class="card"><h3 id="attention-title">Quick Actions</h3><div id="attention-list" class="hidden"></div><div class="quick-actions">
+                        <button type="button" class="btn btn-primary" data-goto="seo-analysis">Run SEO Analysis</button>
+                        <button type="button" class="btn btn-secondary" data-goto="competitor">Analyze Competitor</button>
+                        <button type="button" class="btn btn-secondary" data-goto="content-ai">Generate Content</button>
+                        <button type="button" class="btn btn-secondary" data-goto="404-monitor">View 404 Log</button>
+                    </div></div>
                     <div class="card all-sites-only" id="overview-card"><h3>Your sites</h3><div id="overview-list"></div></div>
-                    <div class="dashboard-grid all-sites-only">
-                        <div class="card"><h3>Forums</h3><div id="forum-list" class="scroll-box"></div></div>
-                        <div class="card"><h3>Galleries</h3><div id="gallery-list" class="scroll-box"></div></div>
-                    </div>
-                    <div class="dashboard-grid">
-                        <div class="card"><h3 id="attention-title">Quick Actions</h3><div id="attention-list" class="hidden"></div><div class="quick-actions">
-                            <button type="button" class="btn btn-primary" data-goto="seo-analysis">Run SEO Analysis</button>
-                            <button type="button" class="btn btn-secondary" data-goto="competitor">Analyze Competitor</button>
-                            <button type="button" class="btn btn-secondary" data-goto="content-ai">Generate Content</button>
-                            <button type="button" class="btn btn-secondary" data-goto="404-monitor">View 404 Log</button>
-                        </div></div>
-                        <div class="card"><h3>Recent Activity</h3><div id="recent-activity"><p class="text-muted">No recent activity</p></div></div>
-                    </div>
+                    <details class="fold card"><summary>Numbers <small class="text-muted" id="dashboard-note"></small></summary>
+                        <div class="stats-grid" id="site-stats">
+                            <div class="stat-card" data-card="seo"><div class="stat-info"><h3>SEO Score (your site)</h3><p class="stat-value" id="stat-seo">--</p></div></div>
+                            <div class="stat-card" data-card="keywords"><div class="stat-info"><h3>Tracked Keywords</h3><p class="stat-value" id="stat-keywords">--</p></div></div>
+                            <div class="stat-card" data-card="impressions"><div class="stat-info"><h3>Impressions (30d)</h3><p class="stat-value" id="stat-impressions">--</p></div></div>
+                            <div class="stat-card" data-card="clicks"><div class="stat-info"><h3>Clicks (30d)</h3><p class="stat-value" id="stat-clicks">--</p></div></div>
+                        </div>
+                        <div class="stats-grid all-sites-only" id="network-stats"></div>
+                    </details>
+                    <details class="fold card all-sites-only"><summary>Forums and galleries <small class="text-muted" id="fg-note"></small></summary>
+                        <div class="dashboard-grid">
+                            <div><h3>Forums</h3><div id="forum-list" class="scroll-box"></div></div>
+                            <div><h3>Galleries</h3><div id="gallery-list" class="scroll-box"></div></div>
+                        </div>
+                    </details>
+                    <details class="fold card"><summary>Recent activity</summary><div id="recent-activity"><p class="text-muted">No recent activity</p></div></details>
                 </div>
 
                 <div class="view" id="view-seo-analysis"><div class="card">

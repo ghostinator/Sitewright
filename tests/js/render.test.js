@@ -265,7 +265,7 @@ test('settings: the save bar names unsaved settings and clears after discard', (
 });
 
 test('dashboard: window text, card titles, order and hidden cards follow the stats response', () => {
-  const dom = new JSDOM('<!doctype html><body><div id="view-dashboard"><div class="stats-grid">'
+  const dom = new JSDOM('<!doctype html><body><div id="view-dashboard"><div class="stats-grid" id="site-stats">'
     + ['seo', 'keywords', 'impressions', 'clicks'].map(c => `<div class="stat-card" data-card="${c}"><h3>${c}</h3><p id="stat-${c === 'seo' ? 'seo' : c}"></p></div>`).join('')
     + '</div><p id="dashboard-note"></p></div></body>', { runScripts: 'outside-only', url: 'http://localhost/' });
   dom.window.eval(SRC);
@@ -326,6 +326,16 @@ test('overview: one row per site with score, search numbers and 404s; "no data" 
   const pick = rows[0].querySelector('[data-pick-site]'); assert.equal(pick.dataset.pickSite, '4');
   box.replaceChildren(); SW.renderOverview(box, { sites: [] });
   assert.match(box.textContent, /No sites yet/);
+});
+test('overview: sites that need you come first; the fine ones fold under "N sites are fine"', () => {
+  const { dom, SW, box } = load(); const doc = dom.window.document;
+  doc.body.insertAdjacentHTML('beforeend', '<div id="network-stats"></div><div id="forum-list"></div><div id="gallery-list"></div><span id="fg-note"></span>');
+  const mk = (id, down) => ({ id, name: 'S' + id, base_url: 'https://s' + id + '.example', plugin: true, down, updates: [], watched: 0 });
+  SW.renderOverview(box, { sites: [mk(1, 0), mk(2, 2), mk(3, 0)] }, 'table');
+  const d = box.querySelector('details.fine-sites'); assert.match(d.querySelector('summary').textContent, /^2 sites are fine$/); assert.ok(!d.hasAttribute('open'));
+  assert.equal(box.querySelector('.table-wrap tbody tr').textContent.includes('S2'), true); assert.equal(d.querySelectorAll('tbody tr').length, 2);
+  box.replaceChildren(); SW.renderOverview(box, { sites: [mk(1, 0)] }, 'table');
+  assert.ok(box.querySelector('details.fine-sites').hasAttribute('open')); assert.match(box.textContent, /1 site is fine/);
 });
 test('overview: the second view is one card per site with the same numbers; a site that needs you is marked; the totals and forum and gallery cards fill in', () => {
   const { dom, SW, box } = load(); const doc = dom.window.document;
