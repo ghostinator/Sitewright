@@ -252,7 +252,7 @@ body {
 /* Dashboard: scrolling boxes, two-up cards, the second (per-site card) view */
 .dashboard-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); }
 .scroll-box { max-height: 320px; overflow: auto; }
-.scroll-tall { max-height: 520px; }
+.scroll-tall { max-height: none; }
 .mini-row { display: grid; gap: 4px; padding: 10px 0; border-bottom: 1px solid var(--border); }
 .mini-row:last-child { border-bottom: 0; }
 .mini-badges { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -268,9 +268,8 @@ body {
 .site-card-flags { display: flex; flex-wrap: wrap; gap: 6px; }
 
 /* The same treatment on every page: long tables and lists scroll inside their own box, lists run in columns, a page with several cards puts them side by side */
-.table-wrap { max-height: 520px; overflow: auto; }
-.table-wrap thead th { position: sticky; top: 0; background: var(--surface); z-index: 1; box-shadow: 0 1px 0 var(--border); }
-.list-area:has(> .list-item):not(:has(> :not(.list-item))) { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 0 24px; max-height: 560px; overflow: auto; align-content: start; }
+.table-wrap { overflow-x: auto; }
+.list-area:has(> .list-item):not(:has(> :not(.list-item))) { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 0 24px; align-content: start; }
 .view.active.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr)); gap: 0 24px; align-items: start; }
 .view.active.cols > .card { min-width: 0; }
 .view.active.cols > .card-wide { grid-column: 1 / -1; }
@@ -808,15 +807,16 @@ details.how-to ol { margin: 6px 0 0; padding-left: 20px; } details.how-to li { m
 .rb-pre { display: block; width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: .9rem; padding: 10px; margin: 8px 0; background: var(--light); }
 
 /* the Cloudflare page: long values (rule expressions, TXT records) wrap and the tables scroll inside their card, never the page */
-.cf-wrap { max-height: 520px; overflow: auto; }
+.cf-wrap { overflow-x: auto; }
 .cf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 24px; align-items: start; }
 .cf-grid > .card { margin-bottom: 0; min-width: 0; }
 .cf-grid > .cf-full { grid-column: 1 / -1; order: 1; }
 .cf-grid .table { width: 100%; }
-.cf-grid > .card:not(.cf-full) { height: 340px; max-height: 340px; overflow: auto; }
-.cf-grid > .card:not(.cf-full) > h4 { position: sticky; top: 0; background: var(--surface); z-index: 1; margin-top: 0; padding-bottom: 8px; }
+.cf-grid > .card:not(.cf-full) { height: auto; }
+.cf-grid > .card:not(.cf-full) > h4 { margin-top: 0; padding-bottom: 8px; }
+.cf-grid > details.fold { grid-column: 1 / -1; }
 .cf-grid > .card:not(.cf-full) .cf-wrap { max-height: none; overflow: visible; }
-.cf-review { max-height: 380px; overflow: auto; }
+.cf-review { max-height: none; }
 .cfd-box { border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin: 12px 0; background: var(--surface-2); }
 .cfd-box h5 { margin: 0 0 12px; font-size: 14px; }
 .cfd-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px 16px; align-items: end; }
@@ -915,3 +915,23 @@ details.row-more { display: inline-block; vertical-align: top; }
 details.row-more > summary { cursor: pointer; display: inline-block; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: .85em; }
 .row-more-body { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .list-item-actions { align-items: flex-start; }
+
+/* SEO and competitor results: one small card per topic */
+.result-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 16px; align-items: start; }
+.result-grid > .result-card { margin: 0; min-width: 0; background: var(--surface); border: 1px solid var(--border); padding: 16px; }
+.result-tile h3, .result-tile h4 { margin: 0 0 10px; }
+.result-head .result-score { margin: 8px 0; }
+.result-wide { grid-column: 1 / -1; }
+.result-tile .result-item { gap: 16px; overflow-wrap: anywhere; }
+.result-tile .result-item span:last-child { flex: none; color: var(--text-2, inherit); }
+/* Charts: value scale, dates, tooltips */
+.trend { display: block; width: 100%; max-width: 640px; height: auto; }
+.trend-grid { stroke: var(--border); stroke-width: 1; }
+.trend-axis { fill: var(--muted, #888); font-size: 11px; font-variant-numeric: tabular-nums; }
+.trend-dot { fill: var(--primary-color); fill-opacity: 0; stroke: none; }
+.trend-dot:hover { fill-opacity: 1; }
+
+/* Text fields follow the theme (they were the browser's own grey on dark themes) */
+input:not([type]), input[type="text"], input[type="url"], input[type="email"], input[type="password"], input[type="search"], input[type="number"], input[type="time"], input[type="date"], textarea {
+    background: var(--surface-2, var(--surface)); color: var(--text, inherit); border: 1px solid var(--border-strong, var(--border)); border-radius: 6px; }
+input:focus-visible, textarea:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }

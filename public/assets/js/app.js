@@ -95,33 +95,36 @@
         const score = Number(data.score);
         const cls = score >= 80 ? 'good' : score >= 50 ? 'average' : 'poor';
         const yn = v => v ? 'Yes' : 'No';
-        setContent(container, el('div', { class: 'result-card' },
-            el('h3', { class: 'text-center', text: 'SEO Score' }),
+        // One small card per topic, side by side, instead of one long full-width sheet.
+        const tile = (title, ...nodes) => el('div', { class: 'result-card result-tile' }, el('h4', { text: title }), ...nodes);
+        const head = el('div', { class: 'result-card result-tile result-head' },
+            el('h3', { text: 'SEO Score' }),
             el('div', { class: 'result-score ' + cls, text: score + '/100' }),
-            el('p', { class: 'text-muted text-center break-all', text: 'Analyzed: ' + data.url + ' (HTTP ' + r.fetch.status_code + ', ' + r.fetch.redirect_count + ' redirect(s))' }),
-            section('Title', resultRow(r.basic.title || 'No title found', r.basic.title_length + ' chars'),
-                check(r.basic.title_optimal, 'Title length is optimal', 'Title should be 30-60 characters')),
-            section('Meta Description', resultRow(r.meta.description || 'No description found', r.meta.description_length + ' chars'),
-                check(r.meta.description_optimal, 'Description length is optimal', 'Description should be 120-160 characters')),
-            section('Headings', resultRow('H1 tags', r.headings.h1_count),
-                ...(r.headings.headings.h1 || []).slice(0, 5).map(h => resultRow('H1', h)),
-                check(r.headings.h1_optimal, 'Exactly one H1 tag', 'Should have exactly one H1 tag')),
-            section('Images', resultRow('Total images', r.images.total_images),
-                resultRow('With alt text', r.images.images_with_alt + ' (' + r.images.alt_ratio + '%)'),
-                check(r.images.alt_ratio >= 90, 'Great alt text coverage', 'Add alt text to all images')),
-            section('Links', resultRow('Internal', r.links.internal_links), resultRow('External', r.links.external_links), resultRow('nofollow', r.links.nofollow_links)),
-            section('Fetch time', resultRow('HTML document fetched in', r.performance.load_time + 's'), muted(r.performance.note)),
-            section('Basics', resultRow('HTTPS (final URL)', yn(r.security.uses_https)), resultRow('Viewport meta tag present', yn(r.viewport.has_viewport)),
-                resultRow('Structured data (JSON-LD)', yn(r.structured_data.has_schema)), resultRow('Word count', r.basic.word_count),
-                resultRow('Canonical', r.basic.canonical || 'none'), resultRow('Language', r.basic.lang || 'not set'), resultRow('noindex', yn(r.basic.noindex))),
-            data.findings && data.findings.length ? section('More findings', ...data.findings.map(f => el('div', { class: 'finding' }, sevBadge(f.severity), ' ', el('strong', { text: f.title }), f.detail ? el('div', {}, el('small', { class: 'text-muted break-all', text: f.detail })) : null, howTo(f.remedy)))) : null,
+            el('p', { class: 'text-muted break-all', text: 'Analyzed: ' + data.url + ' (HTTP ' + r.fetch.status_code + ', ' + r.fetch.redirect_count + ' redirect(s))' }),
             muted('Heuristic checks based on one server-side fetch.'),
             el('p', { class: 'no-print' }, printButton('SEO analysis: ' + data.url)),
             opts && opts.canWatch ? el('p', {}, el('button', { class: 'btn btn-secondary', text: 'Watch this page', attrs: { type: 'button' }, data: { action: 'watch-add', url: data.url } }),
                 ' ', el('small', { class: 'text-muted', text: 'Re-checks it on a schedule and alerts you if it gets worse or goes down.' })) : null,
             opts && opts.canPsi ? el('p', {}, el('button', { class: 'btn btn-secondary', text: 'Measure Core Web Vitals', attrs: { type: 'button' }, data: { action: 'psi-run', url: data.url } }),
                 ' ', el('small', { class: 'text-muted', text: 'The address is sent to Google, which loads the page itself (about a minute).' })) : null,
-            opts && opts.canPsi ? el('div', { attrs: { id: 'psi-result' } }) : null));
+            opts && opts.canPsi ? el('div', { attrs: { id: 'psi-result' } }) : null);
+        setContent(container, el('div', { class: 'result-grid' }, head,
+            tile('Title', resultRow(r.basic.title || 'No title found', r.basic.title_length + ' chars'),
+                check(r.basic.title_optimal, 'Title length is optimal', 'Title should be 30-60 characters')),
+            tile('Meta Description', resultRow(r.meta.description || 'No description found', r.meta.description_length + ' chars'),
+                check(r.meta.description_optimal, 'Description length is optimal', 'Description should be 120-160 characters')),
+            tile('Headings', resultRow('H1 tags', r.headings.h1_count),
+                ...(r.headings.headings.h1 || []).slice(0, 5).map(h => resultRow('H1', h)),
+                check(r.headings.h1_optimal, 'Exactly one H1 tag', 'Should have exactly one H1 tag')),
+            tile('Images', resultRow('Total images', r.images.total_images),
+                resultRow('With alt text', r.images.images_with_alt + ' (' + r.images.alt_ratio + '%)'),
+                check(r.images.alt_ratio >= 90, 'Great alt text coverage', 'Add alt text to all images')),
+            tile('Links', resultRow('Internal', r.links.internal_links), resultRow('External', r.links.external_links), resultRow('nofollow', r.links.nofollow_links)),
+            tile('Fetch time', resultRow('HTML document fetched in', r.performance.load_time + 's'), muted(r.performance.note)),
+            tile('Basics', resultRow('HTTPS (final URL)', yn(r.security.uses_https)), resultRow('Viewport meta tag present', yn(r.viewport.has_viewport)),
+                resultRow('Structured data (JSON-LD)', yn(r.structured_data.has_schema)), resultRow('Word count', r.basic.word_count),
+                resultRow('Canonical', r.basic.canonical || 'none'), resultRow('Language', r.basic.lang || 'not set'), resultRow('noindex', yn(r.basic.noindex))),
+            data.findings && data.findings.length ? el('div', { class: 'result-card result-tile result-wide' }, el('h4', { text: 'More findings' }), ...data.findings.map(f => el('div', { class: 'finding' }, sevBadge(f.severity), ' ', el('strong', { text: f.title }), f.detail ? el('div', {}, el('small', { class: 'text-muted break-all', text: f.detail })) : null, howTo(f.remedy)))) : null));
     }
 
     function renderContentResult(container, data, onCopy) {
@@ -1495,21 +1498,41 @@
 
     const pctChange = (cur, prev) => cur === null || cur === undefined || prev === null || prev === undefined ? null : Number(prev) === 0 ? (Number(cur) === 0 ? 0 : null) : Math.round((Number(cur) - Number(prev)) / Number(prev) * 100);
     const changeText = c => c === null ? 'no comparison yet' : c === 0 ? 'no change' : (c > 0 ? '+' : '') + c + '%';
-    /** A small line chart scaled to its own range (sparkline() assumes scores from 0 to 100). */
-    function trendSvg(values, label) {
+    /** A short number for an axis label: 1,200 becomes 1.2k. */
+    const axisNum = n => n >= 1e6 ? +(n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? +(n / 1e3).toFixed(1) + 'k' : String(Math.round(n * 10) / 10);
+    /** The next "round" number at or above n (1, 2, 5 times a power of ten), so the top of the scale is readable. */
+    const niceMax = n => { if (!(n > 0)) return 1; const p = Math.pow(10, Math.floor(Math.log10(n))), m = n / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p; };
+    /**
+     * A line chart with a value scale (0 to a round top, three gridlines), dates under it and a tooltip on every day, so the line always says what it shows.
+     * values = one number per day; dates = the matching "YYYY-MM-DD" strings (optional).
+     */
+    function trendSvg(values, label, dates) {
         const v = (values || []).map(Number).filter(Number.isFinite); if (v.length < 2) return null;
-        const W = 280, H = 56, min = Math.min(...v), max = Math.max(...v), span = max - min || 1, step = W / (v.length - 1);
+        const W = 560, H = 190, L = 46, R = 12, T = 10, B = 26, top = niceMax(Math.max(...v)), step = (W - L - R) / (v.length - 1);
+        const X = i => L + i * step, Y = x => T + (H - T - B) * (1 - x / top);
         const svg = document.createElementNS(SVG_NS, 'svg');
-        for (const [k, val] of Object.entries({ class: 'trend', viewBox: '0 0 ' + W + ' ' + H, width: W, height: H, role: 'img', 'aria-label': label + ': ' + v.join(', ') })) svg.setAttribute(k, String(val));
-        const line = document.createElementNS(SVG_NS, 'polyline');
-        line.setAttribute('points', v.map((x, i) => (i * step).toFixed(1) + ',' + (H - 3 - ((x - min) / span) * (H - 6)).toFixed(1)).join(' '));
-        svg.append(line); return svg;
+        for (const [k, val] of Object.entries({ class: 'trend', viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': label + (dates ? ' from ' + dates[0] + ' to ' + dates[dates.length - 1] : '') + ': ' + v.map(fmtInt).join(', ') })) svg.setAttribute(k, String(val));
+        const node = (name, attrs, text) => { const n = document.createElementNS(SVG_NS, name); for (const [k, val] of Object.entries(attrs || {})) n.setAttribute(k, String(val)); if (text !== undefined) n.textContent = text; return n; };
+        for (const f of [0, 0.5, 1]) {
+            const y = Y(top * f).toFixed(1);
+            svg.append(node('line', { class: 'trend-grid', x1: L, x2: W - R, y1: y, y2: y }), node('text', { class: 'trend-axis', x: L - 6, y: Number(y) + 4, 'text-anchor': 'end' }, axisNum(top * f)));
+        }
+        if (dates && dates.length === v.length) {
+            const ix = [0, Math.floor((v.length - 1) / 2), v.length - 1];
+            ix.forEach((i, n) => svg.append(node('text', { class: 'trend-axis', x: X(i).toFixed(1), y: H - 8, 'text-anchor': n === 0 ? 'start' : n === 2 ? 'end' : 'middle' }, String(dates[i]).slice(5))));
+        }
+        svg.append(node('polyline', { points: v.map((x, i) => X(i).toFixed(1) + ',' + Y(x).toFixed(1)).join(' ') }));
+        v.forEach((x, i) => svg.append(node('circle', { class: 'trend-dot', cx: X(i).toFixed(1), cy: Y(x).toFixed(1), r: 5 }, undefined)));
+        [...svg.querySelectorAll('circle')].forEach((c, i) => c.append(node('title', {}, (dates && dates[i] ? dates[i] + ': ' : 'Day ' + (i + 1) + ': ') + fmtInt(v[i]))));
+        return svg;
     }
     /**
      * The Traffic page. All sites: d = {sites:[{id,name,linked,status,last_sync_at,requests,visits,prev_requests,prev_visits}], has_sources}. One site: d = {site_id, sources:[{label,account,zone,host,last_sync_at,status,error,note,since,
      * days:[[day,requests,visits]], last7:{requests,visits}, prev7:{..}|null, paths:[[path,n]], referrers:[[host,n]]}]}. A dash is "nothing to compare or show", never a made-up zero.
      */
     function renderTraffic(container, d, canAdmin) {
+        /** The first ten rows in a table, the rest behind "Show N more" (a long list never needs its own scroll box). */
+        const capped = (heads, rows) => rows.length <= 10 ? tableOf(heads, rows) : el('div', {}, tableOf(heads, rows.slice(0, 10)), el('details', { class: 'fold' }, el('summary', { text: 'Show ' + (rows.length - 10) + ' more' }), tableOf(heads, rows.slice(10))));
         const num = v => v === null || v === undefined ? '–' : fmtInt(v);
         if (Array.isArray(d.sites)) {
             if (!d.has_sources) return setContent(container, muted('No traffic source is connected yet.' + (canAdmin ? ' Add your Cloudflare account under Traffic sources below.' : ' Ask an administrator to connect one.')));
@@ -1529,11 +1552,11 @@
             if (!s.days.length) { nodes.push(muted(s.last_sync_at ? 'No traffic recorded yet.' : 'Reading the first numbers now. This takes a minute or two.')); continue; }
             const stat = (label, cur, prev) => el('p', {}, el('strong', { text: label + ': ' + num(cur) }), ' ', el('span', { class: 'text-muted', text: changeText(pctChange(cur, prev)) + ' (the 7 days before)' }));
             nodes.push(stat('Visits, last 7 days', s.last7.visits, s.prev7 ? s.prev7.visits : null), stat('Requests, last 7 days', s.last7.requests, s.prev7 ? s.prev7.requests : null),
-                el('div', {}, trendSvg(s.days.map(x => x[1]), 'Requests per day'), el('br'), el('small', { class: 'text-muted', text: 'Requests per day, ' + s.days[0][0] + ' to ' + s.days[s.days.length - 1][0] + (s.since && s.since > s.days[0][0] ? '' : '') })));
-            if (s.paths.length) nodes.push(el('h5', { text: 'Top pages (28 days)' }), tableOf(['Page', 'Requests'], s.paths.map(([p, n]) => el('tr', {}, el('td', { class: 'break-all', text: p }), el('td', { text: fmtInt(n) })))));
-            if (s.referrers.length) nodes.push(el('h5', { text: 'Where visitors came from (28 days)' }), tableOf(['Referrer', 'Requests'], s.referrers.map(([h, n]) => el('tr', {}, el('td', { class: 'break-all', text: h }), el('td', { text: fmtInt(n) })))));
+                el('div', {}, trendSvg(s.days.map(x => x[1]), 'Requests per day', s.days.map(x => x[0])), el('br'), el('small', { class: 'text-muted', text: 'Requests per day, ' + s.days[0][0] + ' to ' + s.days[s.days.length - 1][0] + (s.since && s.since > s.days[0][0] ? '' : '') })));
+            if (s.paths.length) nodes.push(el('h5', { text: 'Top pages (28 days)' }), capped(['Page', 'Requests'], s.paths.map(([p, n]) => el('tr', {}, el('td', { class: 'break-all', text: p }), el('td', { text: fmtInt(n) })))));
+            if (s.referrers.length) nodes.push(el('h5', { text: 'Where visitors came from (28 days)' }), capped(['Referrer', 'Requests'], s.referrers.map(([h, n]) => el('tr', {}, el('td', { class: 'break-all', text: h }), el('td', { text: fmtInt(n) })))));
             else if ((s.unavailable || []).includes('referrers')) nodes.push(muted('Where visitors came from: Cloudflare does not include referrer data for this zone\'s plan, so it cannot be shown here. Search Console and Google Analytics cover it.'));
-            const small = (title, rows, head) => rows && rows.length ? [el('h5', { text: title }), tableOf([head, 'Requests'], rows.map(([k, n]) => el('tr', {}, el('td', { text: k }), el('td', { text: fmtInt(n) }))))] : [];
+            const small = (title, rows, head) => rows && rows.length ? [el('h5', { text: title }), capped([head, 'Requests'], rows.map(([k, n]) => el('tr', {}, el('td', { text: k }), el('td', { text: fmtInt(n) }))))] : [];
             nodes.push(...small('Countries (28 days)', s.countries, 'Country'), ...small('Device types (28 days)', s.devices, 'Device'), ...small('Response codes (28 days): 404 means a page was not found, 5xx a server error', s.statuses, 'Code'));
             nodes.push(el('small', { class: 'text-muted', text: 'Last read ' + (s.last_sync_at || 'never') + ' UTC. Kept by Sitewright since ' + (s.since || '–') + '.' }));
             if (canAdmin && d.site_id) nodes.push(el('p', {}, smallButton('Read now', 'traffic-sync', d.site_id)));
@@ -1562,7 +1585,7 @@
             const stat = (label, cur, prev) => el('p', {}, el('strong', { text: label + ': ' + num(cur) }), ' ', el('span', { class: 'text-muted', text: changeText(pctChange(cur, prev)) + ' (the 7 days before)' }));
             nodes.push(stat('Sessions, last 7 days', d.last7 && d.last7.sessions, d.prev7 && d.prev7.sessions), stat('Page views, last 7 days', d.last7 && d.last7.views, d.prev7 && d.prev7.views));
             if (d.totals) nodes.push(el('p', {}, el('strong', { text: 'Last 28 days: ' }), num(d.totals.sessions) + ' sessions, ' + num(d.totals.users) + ' people, ' + num(d.totals.views) + ' page views, ' + num(d.totals.engaged) + ' engaged sessions. '), el('small', { class: 'text-muted', text: 'People are counted once over the whole period, so they cannot be added up from the days.' }));
-            nodes.push(el('div', {}, trendSvg(d.days.map(x => x[1]), 'Sessions per day'), el('br'), el('small', { class: 'text-muted', text: 'Sessions per day, ' + d.days[0][0] + ' to ' + d.days[d.days.length - 1][0] + (d.time_zone ? ', days in the property\'s time zone (' + d.time_zone + ')' : '') + '. The newest days can still change.' })));
+            nodes.push(el('div', {}, trendSvg(d.days.map(x => x[1]), 'Sessions per day', d.days.map(x => x[0])), el('br'), el('small', { class: 'text-muted', text: 'Sessions per day, ' + d.days[0][0] + ' to ' + d.days[d.days.length - 1][0] + (d.time_zone ? ', days in the property\'s time zone (' + d.time_zone + ')' : '') + '. The newest days can still change.' })));
             if ((d.pages || []).length) nodes.push(el('h5', { text: 'Top pages (28 days)' }), tableOf(['Page', 'Views', 'People'], d.pages.map(([p, s, u, v]) => el('tr', {}, el('td', { class: 'break-all', text: p }), el('td', { text: fmtInt(v) }), el('td', { text: fmtInt(u) })))));
             if ((d.channels || []).length) nodes.push(el('h5', { text: 'Where sessions came from (28 days)' }), tableOf(['Channel', 'Sessions', 'People'], d.channels.map(([c, s, u]) => el('tr', {}, el('td', { text: c }), el('td', { text: fmtInt(s) }), el('td', { text: fmtInt(u) })))));
         }
@@ -1580,7 +1603,7 @@
         if (!(d.days || []).length) return setContent(container, muted(d.state === 'ok' ? 'Counting is on, and no page views have been counted yet.' : 'Not read from this site yet.'));
         const nodes = [];
         if (d.week) nodes.push(el('p', {}, el('strong', { text: 'Page views, last 7 days: ' + num(d.week.cur) }), ' ', el('span', { class: 'text-muted', text: changeText(pctChange(d.week.cur, d.week.prev)) + ' (the 7 days before)' })));
-        nodes.push(el('div', {}, trendSvg(d.days.map(x => x[1]), 'Page views per day'), el('br'), el('small', { class: 'text-muted', text: 'Page views per day, ' + d.days[0][0] + ' to ' + d.days[d.days.length - 1][0] })));
+        nodes.push(el('div', {}, trendSvg(d.days.map(x => x[1]), 'Page views per day', d.days.map(x => x[0])), el('br'), el('small', { class: 'text-muted', text: 'Page views per day, ' + d.days[0][0] + ' to ' + d.days[d.days.length - 1][0] })));
         if ((d.pages || []).length) nodes.push(el('h5', { text: 'Most viewed pages (28 days)' }), el('div', { class: 'scroll-box' }, tableOf(['Page', 'Views'], d.pages.map(([p, n]) => el('tr', {}, el('td', { class: 'break-all', text: p }), el('td', { text: fmtInt(n) }))))));
         nodes.push(el('small', { class: 'text-muted', text: 'Read ' + (d.fetched_at || 'never') + ' UTC. Counted by the plugin on the site: signed-in users, bots and visitors who send Do Not Track are left out.' }));
         setContent(container, ...nodes);
@@ -1591,7 +1614,7 @@
         if (!f || !d.found) nodes.push(muted(f && d.note ? d.note : 'Not read from the host yet.'));
         else {
             nodes.push(muted(d.month + ': ' + d.requests + ' requests, including bots and crawlers; AI crawler requests ' + (d.ai_hits || 0) + (d.excluded ? '; ' + d.excluded + ' from your own addresses (Settings) left out' : '') + '. Read ' + f.read_at + ' UTC.'));
-            if (days.length > 1) nodes.push(el('div', {}, trendSvg(days.map(x => x[1]), 'Requests per day'), el('br'), el('small', { class: 'text-muted', text: 'Requests per day, ' + days[0][0] + ' to ' + days[days.length - 1][0] })));
+            if (days.length > 1) nodes.push(el('div', {}, trendSvg(days.map(x => x[1]), 'Requests per day', days.map(x => x[0])), el('br'), el('small', { class: 'text-muted', text: 'Requests per day, ' + days[0][0] + ' to ' + days[days.length - 1][0] })));
             if ((d.top_paths || []).length) nodes.push(el('div', { class: 'scroll-box' }, tableOf(['Page', 'Requests'], d.top_paths.slice(0, 10).map(r => el('tr', {}, el('td', { class: 'break-all', text: r.path }), el('td', { text: fmtInt(r.count) }))))));
             if ((d.bots || []).length) nodes.push(muted('Crawlers and bots: ' + d.bots.map(r => r.name + ' ' + r.count).join(', ') + '.'));
         }
@@ -2083,7 +2106,7 @@
             if (!s.secret) meta.push(el('button', { class: 'btn btn-link btn-sm', text: 'Reset', attrs: { type: 'button' }, data: { action: 'settings-reset', key: s.key } }));
             if (!s.secret && s.changed_by) meta.push(el('span', { text: 'Saved by ' + s.changed_by + (s.changed_at ? ', ' + s.changed_at : '') }));
         } else if (s.source === 'file') {
-            meta.push(el('button', { class: 'btn btn-link btn-sm', text: s.secret ? 'Move to encrypted storage' : 'Save this value here', attrs: { type: 'button' }, data: { action: 'settings-promote', key: s.key } }));
+            meta.push(el('button', { class: 'btn btn-secondary btn-sm', text: s.secret ? 'Move to encrypted storage' : 'Save this value here', attrs: { type: 'button' }, data: { action: 'settings-promote', key: s.key } }));
         }
         if (s.danger) meta.push(el('span', { class: 'settings-danger', text: 'Needs confirmation: ' + s.danger_effects.join(' ') }));
         return el('div', { class: 'settings-row' + (dirty ? ' settings-row-dirty' : '') + (err ? ' settings-row-error' : ''), data: { settingRow: s.key } },
@@ -3424,7 +3447,8 @@
             const [d, pages] = await Promise.all([apiRequest('GET', '/site-audits/' + id), apiRequest('GET', '/site-audits/' + id + '/pages?limit=20')]);
             const rep = el('div'), worst = el('div'); renderSiteAuditReport(rep, d, canEdit()); renderSiteAuditPages(worst, pages);
             viewedAudit = Number(t.dataset.id); loadSiteAudits();   // marks the audit being viewed in the history
-            setContent(box, el('h4', { text: 'Report for ' + (d.audit.site || d.audit.base_url) + ', ' + d.audit.created_at + ' UTC' }), rep, el('div', { attrs: { id: 'audit-issue-list' } }), el('h4', { text: 'Lowest-scoring pages' }), worst); syncExportLinks();
+            setContent(box, el('h4', { text: 'Report for ' + (d.audit.site || d.audit.base_url) + ', ' + d.audit.created_at + ' UTC' }), rep, el('div', { attrs: { id: 'audit-issue-list' } }));
+            setContent(document.getElementById('audit-pages'), worst); document.getElementById('audit-pages-card').classList.remove('hidden'); syncExportLinks();
         },
         'audit-issues': async t => {
             const box = document.getElementById('audit-issue-list');

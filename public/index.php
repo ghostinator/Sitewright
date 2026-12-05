@@ -215,15 +215,19 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
                     </form>
                     <?php endif; ?>
                 </div>
-                <div class="card" id="audit-history-card">
+                <div class="card card-wide" id="audit-history-card">
                     <h3>Audit history</h3>
                     <p class="text-muted">Every audit, newest first, with its place in line while it waits. Choose <strong>View</strong> to open one; its details appear in the next section.</p>
                     <div id="audit-runs" class="list-area"></div>
                 </div>
-                <div class="card card-wide" id="page-rules-card"><div id="page-rules" class="list-area"></div></div>
+                <div class="card" id="page-rules-card"><div id="page-rules" class="list-area"></div></div>
                 <div class="card card-wide" id="audit-details-card">
                     <h3>Audit details</h3>
                     <div id="audit-report" class="list-area"></div>
+                </div>
+                <div class="card card-wide hidden" id="audit-pages-card">
+                    <h3>Lowest-scoring pages</h3>
+                    <div id="audit-pages" class="list-area"></div>
                 </div></div>
 
                 <div class="view" id="view-opportunities"><div class="card">
@@ -237,12 +241,12 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
 
                 <div class="view" id="view-traffic"><div class="card">
                     <h3>Website traffic</h3>
-                    <details class="fold"><summary>About these numbers</summary><p class="text-muted">How many people reach each site, as counted by Cloudflare at its edge, so ad blockers cannot hide them. These are estimates, they include bots, and numbers from different sources are shown side by side and never added together. Sitewright keeps its own daily copy, because Cloudflare keeps only about a month.</p></details>
+                    <details class="fold"><summary>About Cloudflare's numbers</summary><p class="text-muted">How many people reach each site, as counted by Cloudflare at its edge, so ad blockers cannot hide them. These are estimates, they include bots, and numbers from different sources are shown side by side and never added together. Sitewright keeps its own daily copy, because Cloudflare keeps only about a month.</p></details>
                     <div id="traffic-view" class="list-area"></div>
                 </div>
                 <div class="card" id="ga-card">
                     <h3>Google Analytics</h3>
-                    <details class="fold"><summary>About these numbers</summary><p class="text-muted">The same sites as Google Analytics counts them. Google's tag runs in the browser, so ad blockers hide some visitors from it: expect lower numbers than Cloudflare's, and treat the two as two views, not one total.</p></details>
+                    <details class="fold"><summary>About Google's numbers</summary><p class="text-muted">The same sites as Google Analytics counts them. Google's tag runs in the browser, so ad blockers hide some visitors from it: expect lower numbers than Cloudflare's, and treat the two as two views, not one total.</p></details>
                     <div id="ga-view" class="list-area"></div>
                 </div>
                 <div class="card" id="visits-card">
@@ -441,7 +445,7 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
                         <div class="form-group"><label for="site-kind">What runs the site</label><select id="site-kind" data-change="site-kind"><option value="wordpress">WordPress (with the Sitewright plugin)</option><option value="piwigo">Piwigo gallery (with the Sitewright plugin)</option><option value="discourse">Discourse forum</option><option value="other">Something else (analysed and monitored only)</option></select><div id="site-kind-help" class="text-muted"></div></div>
                         <button type="submit" class="btn btn-primary">Add site</button></form>
                     <div id="site-secret" class="hidden"></div>
-                    <div id="sites-list" class="list-area scroll-box scroll-tall"></div>
+                    <div id="sites-list" class="list-area"></div>
                 </div>
                 <div id="site-panels">
                     <div id="site-profile" class="list-area site-panel hidden"></div>

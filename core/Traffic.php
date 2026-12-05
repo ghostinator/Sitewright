@@ -134,7 +134,7 @@ final class Traffic
         if (!$link) { return ['message' => 'No longer linked', 'data' => ['skipped' => true]]; }
         try { return self::sync($link); }
         catch (TrafficException $e) {
-            $db->update('traffic_links', ['last_sync_at' => gmdate('Y-m-d H:i:s'), 'last_status' => 'error', 'last_error' => mb_substr($e->getMessage(), 0, 240)], ['site_id' => $siteId, 'source_id' => $sourceId]);
+        $db->update('traffic_links', ['last_sync_at' => gmdate('Y-m-d H:i:s'), 'last_status' => 'error', 'last_error' => mb_substr($e->getMessage(), 0, 240)], ['site_id' => $siteId, 'source_id' => $sourceId]);
             Alerts::notify('site_sync_failed', 'Reading traffic for ' . $link['site'] . ' from Cloudflare failed: ' . $e->getMessage(), 'warning', 'traf' . $siteId . '-' . $sourceId, $siteId);
             throw new JobFailedException(mb_substr($e->getMessage(), 0, 240), 502);
         }
@@ -146,6 +146,10 @@ final class Traffic
         $db = Database::getInstance(); $siteId = (int)$link['site_id']; $sourceId = (int)$link['source_id']; $src = self::CLOUDFLARE;
         $client = self::client($sourceId); $zone = (string)$link['zone_id']; $host = (string)$link['host']; $hosts = [$host, 'www.' . $host];
         $had = (int)$db->fetchOne('SELECT COUNT(*) n FROM `' . $db->t('traffic_daily') . '` WHERE site_id = :s AND source = :k', ['s' => $siteId, 'k' => $src])['n'] > 0;
+        // when the list of own addresses changes, the whole stored window is read again so old days lose those requests too
+        $kv = $db->t('kv'); $ipKey = 'tips_' . $siteId; $ipHash = sha1(implode(',', TrafficCloudflare::ownIps()));
+        $oldHash = $db->fetchOne("SELECT v FROM `$kv` WHERE k = :k", ['k' => $ipKey])['v'] ?? sha1('');
+        if ($oldHash !== $ipHash) { $had = false; }
         $from = gmdate('Y-m-d', time() - ($had ? 2 : 30) * 86400); $to = gmdate('Y-m-d', time() + 86400);
         $lim = $client->limits($zone);   // what this plan allows: the longest window, how far back, rows per query
         $notes = []; $days = 0;
@@ -190,6 +194,8 @@ final class Traffic
                 else { $notes[] = $f['label'] . ' could not be read this time (' . mb_substr($e->getMessage(), 0, 90) . ').'; }
             }
         }
+        if ($client->ipFilterRefused) { $notes[] = 'Cloudflare would not leave your own addresses out, so these numbers include them.'; }
+        else { $db->query("INSERT INTO `$kv` (k, v) VALUES (:k, :v) ON DUPLICATE KEY UPDATE v = VALUES(v)", ['k' => $ipKey, 'v' => $ipHash]); }
         $db->update('traffic_links', ['last_sync_at' => gmdate('Y-m-d H:i:s'), 'last_status' => 'ok', 'last_error' => null, 'note' => $notes ? mb_substr(implode(' ', $notes), 0, 240) : null, 'unavailable' => $gone ? (string)json_encode($gone) : null], ['site_id' => $siteId, 'source_id' => $sourceId]);
         self::checkDrop($siteId, (string)$link['site']);
         self::checkErrors($siteId, (string)$link['site']);

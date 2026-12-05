@@ -13,6 +13,19 @@ final class TrafficException extends \RuntimeException {}
 final class TrafficCloudflare
 {
     private const API = 'https://api.cloudflare.com/client/v4';
+    /** True once Cloudflare refused to leave the addresses in Settings out: the numbers then include them, and the page says so. */
+    public bool $ipFilterRefused = false;
+
+    /** The single addresses in Settings, Leave these addresses out (a range cannot be sent to Cloudflare: those are only used for the host logs). @return list<string> */
+    public static function ownIps(): array
+    {
+        $out = [];
+        foreach ((array)Config::get('traffic.exclude_ips') as $v) {
+            $v = trim((string)$v); if (preg_match('#^(.+)/(32|128)$#D', $v, $m) === 1) { $v = $m[1]; }
+            if (filter_var($v, FILTER_VALIDATE_IP) !== false) { $out[strtolower($v)] = true; }
+        }
+        return array_slice(array_keys($out), 0, 20);
+    }
 
     public function __construct(private readonly string $token)
     {
@@ -100,7 +113,13 @@ final class TrafficCloudflare
     {
         foreach ($dimensions as $d) { if (preg_match('/^[A-Za-z]{2,40}$/', $d) !== 1) { throw new TrafficException('bad dimension'); } }
         $q = 'query($zoneTag: string, $filter: filter) { viewer { zones(filter: {zoneTag: $zoneTag}) { httpRequestsAdaptiveGroups(limit: ' . (int)$limit . ', filter: $filter, orderBy: [' . $order . ']) { count sum { visits edgeResponseBytes } dimensions { ' . implode(' ', $dimensions) . ' } } } } }';
-        $j = $this->call('POST', self::API . '/graphql', ['query' => $q, 'variables' => ['zoneTag' => $zone, 'filter' => ['datetime_geq' => $from . 'T00:00:00Z', 'datetime_lt' => $toExclusive . 'T00:00:00Z', 'clientRequestHTTPHost_in' => array_values($hosts), 'requestSource' => 'eyeball'] + $extraFilter]]);
+        $filter = ['datetime_geq' => $from . 'T00:00:00Z', 'datetime_lt' => $toExclusive . 'T00:00:00Z', 'clientRequestHTTPHost_in' => array_values($hosts), 'requestSource' => 'eyeball'] + $extraFilter;
+        $ips = $this->ipFilterRefused ? [] : self::ownIps();
+        $j = $this->call('POST', self::API . '/graphql', ['query' => $q, 'variables' => ['zoneTag' => $zone, 'filter' => $filter + ($ips ? ['clientIP_notin' => $ips] : [])]]);
+        if ($ips && !empty($j['errors'])) {   // an older plan or schema may not allow it: count everything rather than nothing
+            $this->ipFilterRefused = true;
+            $j = $this->call('POST', self::API . '/graphql', ['query' => $q, 'variables' => ['zoneTag' => $zone, 'filter' => $filter]]);
+        }
         if (!empty($j['errors'])) { throw new TrafficException('Cloudflare said: ' . $this->scrub((string)($j['errors'][0]['message'] ?? 'an error'))); }
         $rows = $j['data']['viewer']['zones'][0]['httpRequestsAdaptiveGroups'] ?? null;
         if (!is_array($rows)) { throw new TrafficException('Cloudflare returned no analytics for this zone (is Zone: Analytics: Read on the token?).'); }

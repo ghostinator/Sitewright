@@ -638,6 +638,15 @@ test('sign-in form sends the "keep me signed in" choice with the credentials', a
   assert.equal(sent[0].remember, true); assert.equal(sent[0].username, 'u');
 });
 
+test('SEO and competitor results: the score and each topic are their own small card in a grid, not one long sheet', () => {
+  const { SW, box } = load();
+  SW.renderSeoResults(box, seoData('x'), { canWatch: true });
+  const grid = box.querySelector('.result-grid'); assert.ok(grid, 'a grid');
+  const heads = [...grid.children].map(c => c.querySelector('h3,h4').textContent);
+  assert.deepEqual(heads.slice(0, 8), ['SEO Score', 'Title', 'Meta Description', 'Headings', 'Images', 'Links', 'Fetch time', 'Basics']);
+  assert.ok([...grid.children].every(c => c.classList.contains('result-card')), 'every part is a card');
+  assert.ok(grid.children[0].querySelector('[data-action="watch-add"]'), 'the actions stay with the score');
+});
 const alertData = (o = {}) => Object.assign({ summary: { sent: 4, suppressed: 30, batched: 6, digest: 2, muted: 1 }, waiting: { batch: 3, digest: 2 }, channels: ['email', 'teams'],
   mutes: [{ id: 9, project_id: 2, site: 'Corner', until: '2026-11-17 20:00:00', reason: 'deploying' }], settings: { max_per_hour: 30, batch_minutes: 15, digest_time: '08:00', quiet_start: '22:00', quiet_end: '07:00', timezone: 'America/Denver', cooldown: 86400 } }, o);
 test('alerts page: plain-words summary of the last 24 hours, what is waiting, active pauses with Resume, pause buttons and the two presets', () => {
@@ -941,7 +950,8 @@ test('traffic, one site: the weeks compared, a chart, top pages and referrers, t
     last7: { requests: 1400, visits: 350 }, prev7: { requests: 700, visits: 280 }, paths: [['/best', 90], ['/other', 10]], referrers: [['google.com', 40]], ...o });
   SW.renderTraffic(box, { site_id: 4, sources: [src()] }, true);
   assert.match(box.textContent, /Cloudflare: art\.example\.com/); assert.match(box.textContent, /Account "Main", zone example\.com\. Cloudflare edge requests, bots included/); assert.match(box.textContent, /Visits, last 7 days: 350\s*\+25% \(the 7 days before\)/); assert.match(box.textContent, /Requests, last 7 days: 1,400\s*\+100%/);
-  const svg = box.querySelector('svg.trend'); assert.ok(svg && svg.querySelector('polyline').getAttribute('points').split(' ').length === 3); assert.match(svg.getAttribute('aria-label'), /Requests per day: 100, 150, 120/);
+  const svg = box.querySelector('svg.trend'); assert.ok(svg && svg.querySelector('polyline').getAttribute('points').split(' ').length === 3); assert.match(svg.getAttribute('aria-label'), /Requests per day from 2026-11-26 to 2026-11-28: 100, 150, 120/);
+  { const svg = box.querySelector('svg.trend'); const labels = [...svg.querySelectorAll('text.trend-axis')].map(x => x.textContent); assert.deepEqual(labels, ['0', '100', '200', '11-26', '11-27', '11-28'], 'a value scale up to a round top and three dates'); assert.deepEqual([...svg.querySelectorAll('circle title')].map(x => x.textContent), ['2026-11-26: 100', '2026-11-27: 150', '2026-11-28: 120'], 'every day says its value'); }
   assert.ok(!/\[object /.test(box.textContent));
   assert.deepEqual([...box.querySelectorAll('tbody tr')].map(r => r.textContent), ['/best90', '/other10', 'google.com40']); assert.match(box.textContent, /Last read 2026-11-28 12:00:00 UTC\. Kept by Sitewright since 2026-11-01/);
   const rn = box.querySelector('[data-action="traffic-sync"]'); assert.ok(rn && rn.dataset.id === '4' && /Read now/.test(rn.textContent), 'an administrator can read this site now'); box.replaceChildren(); SW.renderTraffic(box, { site_id: 4, sources: [src()] }, false); assert.equal(box.querySelector('[data-action="traffic-sync"]'), null, 'not offered to others'); box.replaceChildren(); SW.renderTraffic(box, { site_id: 4, sources: [src()] }, true);
@@ -949,7 +959,7 @@ test('traffic, one site: the weeks compared, a chart, top pages and referrers, t
   box.replaceChildren(); SW.renderTraffic(box, { site_id: 4, sources: [src({ days: [], last_sync_at: null })] }, true); assert.match(box.textContent, /Reading the first numbers now/); assert.equal(box.querySelector('svg'), null);
   box.replaceChildren(); SW.renderTraffic(box, { site_id: 4, sources: [src({ days: [['2026-11-28', 5, 1]], paths: [], referrers: [] })] }, true); assert.equal(box.querySelector('svg'), null, 'one day is not a line'); assert.equal(box.querySelector('table'), null);
   box.replaceChildren(); SW.renderTraffic(box, { site_id: 4, sources: [] }, true); assert.match(box.textContent, /not linked to a Cloudflare zone yet.*Traffic sources below/s); box.replaceChildren(); SW.renderTraffic(box, { site_id: 4, sources: [] }, false); assert.ok(!/Traffic sources below/.test(box.textContent));
-  const p = '<img src=x onerror=alert(1)>'; box.replaceChildren(); SW.renderTraffic(box, { site_id: 4, sources: [src({ label: p, account: p, zone: p, host: p, error: p, status: 'error', note: p, since: p, last_sync_at: p, paths: [[p, 1]], referrers: [[p, 1]], days: [[p, 1, 1], [p, 2, 2]] })] }, true); assert.equal(box.querySelectorAll('svg').length, 1, 'only our own chart'); assert.equal(box.querySelector('svg').querySelectorAll('*').length, 1, 'which holds one line and nothing else'); box.querySelector('svg').remove(); assertInert(box, p, 'traffic'); assert.ok(box.textContent.includes(p));
+  const p = '<img src=x onerror=alert(1)>'; box.replaceChildren(); SW.renderTraffic(box, { site_id: 4, sources: [src({ label: p, account: p, zone: p, host: p, error: p, status: 'error', note: p, since: p, last_sync_at: p, paths: [[p, 1]], referrers: [[p, 1]], days: [[p, 1, 1], [p, 2, 2]] })] }, true); assert.equal(box.querySelectorAll('svg').length, 1, 'only our own chart'); assert.deepEqual([...new Set([...box.querySelector('svg').querySelectorAll('*')].map(n => n.tagName.toLowerCase()))].sort(), ['circle', 'line', 'polyline', 'text', 'title'], 'which holds only drawing parts, never markup from the data'); box.querySelector('svg').remove(); assertInert(box, p, 'traffic'); assert.ok(box.textContent.includes(p));
 });
 test('traffic, one site: countries, device types and response codes are shown when there are some; when Cloudflare\'s plan has no referrer data that is said plainly (not as a fault), and only then', () => {
   const { SW, box } = load();

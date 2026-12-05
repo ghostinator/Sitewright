@@ -323,7 +323,7 @@ test('site audit: run one through the worker, read the report, list the pages be
   await expect(async () => { await page.reload(); await expect(page.locator('#audit-runs tbody tr').first()).toContainText(/\d+ pages|issues|high|No issues/i); await expect(page.locator('#audit-runs [data-action=audit-view]')).toHaveCount(1); }).toPass({ timeout: 60000 });
   await page.click('#audit-runs [data-action=audit-view]');
   await expect(page.locator('#audit-report')).toContainText(/pages checked, average score/);
-  await expect(page.locator('#audit-report')).toContainText('Lowest-scoring pages');
+  await expect(page.locator('#audit-pages-card h3')).toHaveText('Lowest-scoring pages');
   const show = page.locator('#audit-report [data-action=audit-issues]').first();
   if (await show.count()) { await show.click(); await expect(page.locator('#audit-issue-list table')).toBeVisible(); }
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#audit-report a.export-link >> text=Download issues')]);

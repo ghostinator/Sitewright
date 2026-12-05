@@ -183,3 +183,24 @@ test('API: everyone signed in reads the numbers; only administrators connect acc
     $sy = call($c, 'sync', ['method' => 'POST', 'body' => []]); eq([$sy['status'], $sy['json']['data']['queued']], [202, 1]); eq(call($c, 'sync', ['method' => 'POST', 'body' => []])['json']['data']['queued'], 0, 'already queued');
     eq(call($c, 'remove', [], ['id' => (string)$id])['status'], 200);
 });
+
+test('your own addresses (Settings) are left out of the Cloudflare counts: single addresses are sent as a filter, ranges and junk are not; a Cloudflare that refuses the filter still gives numbers, with a note; changing the list re-reads the window', function () use ($reset, $cf, $site, $db, $TOKEN, $ago, $API, $json) {
+    $reset(); $a = $site('art.example.com'); $seen = []; $refuse = false; $d = $ago(1);
+    Config::set('traffic.exclude_ips', ['203.0.113.7', '198.51.100.0/24', 'not an address', '2001:db8::1/128']);
+    eq(TrafficCloudflare::ownIps(), ['203.0.113.7', '2001:db8::1'], 'single addresses only');
+    $cf(function ($dims, $f) use (&$seen, $d) { $seen[] = $f; return count($dims) > 1 ? [] : [['dimensions' => ['date' => $d], 'count' => 5, 'sum' => ['visits' => 2, 'edgeResponseBytes' => 1]]]; }, ["$API/graphql" => function ($r) use ($json, &$seen, &$refuse, $d) {
+        $b = json_decode($r['body'], true);
+        if (str_contains($b['query'], 'settings {')) { return $json(['data' => ['viewer' => ['zones' => [['settings' => ['httpRequestsAdaptiveGroups' => ['enabled' => true, 'maxDuration' => 86400 * 30, 'notOlderThan' => 86400 * 31, 'maxPageSize' => 10000]]]]]]]); }
+        $f = $b['variables']['filter']; $seen[] = $f;
+        if ($refuse && isset($f['clientIP_notin'])) { return $json(['data' => null, 'errors' => [['message' => 'unknown field clientIP_notin']]]); }
+        preg_match('/dimensions \{ ([^}]*) \}/', $b['query'], $m); $dims = preg_split('/\s+/', trim($m[1]));
+        return $json(['data' => ['viewer' => ['zones' => [['httpRequestsAdaptiveGroups' => count($dims) > 1 ? [] : [['dimensions' => ['date' => $d], 'count' => 5, 'sum' => ['visits' => 2, 'edgeResponseBytes' => 1]]]]]]], 'errors' => null]);
+    }]);
+    $id = Traffic::addCloudflare('Main', $TOKEN); $r = Traffic::handleJob(['site_id' => $a, 'source_id' => $id]);
+    ok($seen !== [] && $seen[0]['clientIP_notin'] === ['203.0.113.7', '2001:db8::1'], 'the filter is sent'); eq($db->fetchOne('SELECT note FROM sw_traffic_links')['note'], null);
+    $seen = []; Traffic::handleJob(['site_id' => $a, 'source_id' => $id]); eq(substr($seen[0]['datetime_geq'], 0, 10), $ago(2), 'unchanged list: only the newest days are re-read');
+    Config::set('traffic.exclude_ips', ['203.0.113.7']); $seen = []; Traffic::handleJob(['site_id' => $a, 'source_id' => $id]); eq(substr($seen[0]['datetime_geq'], 0, 10), $ago(30), 'a changed list: the whole window is read again');
+    $refuse = true; Config::set('traffic.exclude_ips', ['203.0.113.9']); $seen = []; $r = Traffic::handleJob(['site_id' => $a, 'source_id' => $id]);
+    ok(str_contains((string)$db->fetchOne('SELECT note FROM sw_traffic_links')['note'], 'include them'), 'said plainly'); ok(!isset(end($seen)['clientIP_notin']), 'asked again without it'); eq((int)$db->fetchOne('SELECT SUM(requests) n FROM sw_traffic_daily')['n'], 5);
+    Config::set('traffic.exclude_ips', []);
+});
