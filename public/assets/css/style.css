@@ -917,11 +917,11 @@ details.row-more > summary { cursor: pointer; display: inline-block; padding: 4p
 .list-item-actions { align-items: flex-start; }
 
 /* SEO and competitor results: one small card per topic */
-.result-grid { columns: 320px; column-gap: 16px; }   /* cards flow down the columns, so a short card never leaves a hole beside a tall one */
-.result-grid > .result-card { margin: 0 0 16px; break-inside: avoid; min-width: 0; background: var(--surface); border: 1px solid var(--border); padding: 16px; }
+.result-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 16px; }   /* a row of cards is one height */
+.result-grid > .result-card { margin: 0; min-width: 0; background: var(--surface); border: 1px solid var(--border); padding: 16px; }
 .result-tile h3, .result-tile h4 { margin: 0 0 10px; }
 .result-head .result-score { margin: 8px 0; }
-.result-wide { column-span: all; }
+.result-wide { grid-column: 1 / -1; }
 .result-tile .result-item { gap: 16px; overflow-wrap: anywhere; }
 .result-tile .result-item span:first-child { flex: 1 1 auto; min-width: 6em; }
 .result-tile .result-item span:last-child { flex: 0 1 auto; max-width: 65%; text-align: right; color: var(--text-2, inherit); }
@@ -956,3 +956,8 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--primary-c
 .rb-save { margin: 0 0 24px; }
 #redirect-cf, #redirect-all { grid-column: 1 / -1; }
 #redirect-cf:empty, #redirect-all:empty { display: none; }
+
+/* Cards in a row are all the same height */
+.view.active.cols, .sub-grid, .dt-grid, .cf-grid, .hst-grid, .rb-cards, .result-grid { align-items: stretch; }
+.view.active.cols > .card, .sub-grid > .sub-card, .rb-cards > .card, .cf-grid > .card, .hst-grid > .card { height: auto; }
+.view.active.cols > .card:not(.card-wide) { margin-bottom: 24px; }
