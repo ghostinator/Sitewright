@@ -962,3 +962,9 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--primary-c
 .view.active.cols > .card, .sub-grid > .sub-card, .rb-cards > .card, .cf-grid > .card, .hst-grid > .card { height: auto; }
 .view.active.cols > .card:not(.card-wide) { margin-bottom: 24px; }
 .rb-cards.rb-out { grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
+
+/* Sites list filters: one wrapping row of compact label + dropdown pairs */
+.bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 12px 0; }
+.bulk-bar label { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; margin: 0; }
+.bulk-bar select.site-view { width: auto; min-width: 0; max-width: 170px; }
+.cf-link { margin: 4px 0 10px; font-size: .9em; }

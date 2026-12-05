@@ -54,6 +54,8 @@
     let siteId = 0;
     try { siteId = Number(window.localStorage.getItem('sw-site')) || 0; } catch (e) { /* storage blocked: start on All sites */ }
     const muted = text => el('p', { class: 'text-muted', text });
+    /** Link to a Cloudflare dashboard page, for lists Sitewright shows but does not change. Cloudflare asks which account and zone when it needs one. */
+    const cfLink = (path, label) => el('p', { class: 'cf-link' }, el('a', { text: (label || 'Open in Cloudflare') + ' (new tab)', attrs: { href: 'https://dash.cloudflare.com/?to=/:account/' + path, target: '_blank', rel: 'noopener noreferrer' } }));
     /** A check result labelled in words ("Pass" / "Fix"), so it never relies on colour or emoji alone. */
     const checkTag = ok => el('span', { class: 'check ' + (ok ? 'check-ok' : 'check-warn'), text: ok ? 'Pass' : 'Fix' });
     const check = (ok, textIfOk, textIfNot) => el('p', { class: 'text-muted' }, checkTag(ok), ' ' + (ok ? textIfOk : textIfNot));
@@ -260,7 +262,7 @@
     }
 
     function renderRedirections(container, rules) {
-        if (!rules.length) return setContent(container, muted('No redirect rules yet.'));
+        if (!rules.length) return setContent(container, el('p', { text: 'No rules yet. A rule sends visitors (and search engines) from an old address to a new one, for example /old-page to /new-page, so a moved or deleted page does not become a dead end.' }), el('p', { class: 'text-muted', text: 'Add one with the form on the left. Pages that visitors could not find show up in the 404 Log, which is a good place to look for rules to add.' }));
         setContent(container, ...rules.map(r => listItem([
             el('strong', { class: 'break-all', text: r.source_url }), ' → ', el('span', { class: 'break-all', text: r.target_url || '(none)' }), sampleBadge(r), el('br'),
             el('small', { class: 'text-muted', text: 'Type: ' + r.redirect_type })], [deleteButton('delete-redirection', r.id)])));
@@ -777,7 +779,7 @@
     function workersInfo(w) {
         if (!w || !(w.scripts || []).length) return null;
         return el('div', {}, el('h5', { text: 'Runs at Cloudflare' }), cfTable(['Worker', 'Answers for', 'Changed', 'Bound to'], w.scripts.map(x => [x.name, (x.serves || []).join(', ') || 'not shown', x.modified_on ? String(x.modified_on).slice(0, 10) : '', (x.bindings || []).map(b => b.name + ' (' + b.type + ')').join(', ') || 'nothing'])),
-            (w.databases || []).length ? cfTable(['Database (D1)', 'Tables', 'Size', 'Created'], w.databases.map(x => [x.name, x.tables === null || x.tables === undefined ? '' : String(x.tables), x.bytes === null || x.bytes === undefined ? '' : fmtSize(x.bytes), x.created_on ? String(x.created_on).slice(0, 10) : ''])) : null);
+            cfLink('workers-and-pages', 'Manage Workers and Pages'), (w.databases || []).length ? cfTable(['Database (D1)', 'Tables', 'Size', 'Created'], w.databases.map(x => [x.name, x.tables === null || x.tables === undefined ? '' : String(x.tables), x.bytes === null || x.bytes === undefined ? '' : fmtSize(x.bytes), x.created_on ? String(x.created_on).slice(0, 10) : ''])) : null);
     }
 
     function renderCloudflareConsole(box, site, d) {
@@ -797,7 +799,7 @@
         pick.forEach(k => { if (st[k]) ssCtx.vals[k] = st[k].value; });
         push(cfCard('SSL and security', A.security, el('div', { attrs: { id: 'cfs-box' } }), cfTable(['Setting', 'Value'], pick.filter(k => st[k]).map(k => [k, cat[k] && st[k].editable !== false ? el('span', {}, cfVal(st[k].value) + ' ', smallButton('Change', 'cfs-edit', k)) : st[k].value])), (sec.certificates || []).length ? cfTable(['Certificate', 'Hosts', 'Status', 'Valid days'], sec.certificates.map(c => [c.type, (c.hosts || []).join(', '), c.status, c.validity_days])) : null, muted('Health checks: ' + ((sec.healthchecks || []).length) + '. Managed headers and Page Shield are read too.')));
         push(emailCard(site, d)); grid[grid.length - 1].classList.add('cf-full');
-        push(el('details', { class: 'card cf-full' }, el('summary', { text: 'All ' + Object.keys(st).length + ' zone settings' }), cfTable(['Setting', 'Value', 'Changed'], Object.entries(st).map(([k, v]) => [k, v.value, v.modified_on]))));
+        push(el('details', { class: 'card cf-full' }, el('summary', { text: 'All ' + Object.keys(st).length + ' zone settings' }), cfLink(':zone', 'Open this zone in Cloudflare'), cfTable(['Setting', 'Value', 'Changed'], Object.entries(st).map(([k, v]) => [k, v.value, v.modified_on]))));
         kids.push(el('div', { class: 'cf-grid' }, ...grid.map(c => foldCard(c, c.firstElementChild && c.firstElementChild.textContent === 'Zone'))));
         setContent(box, ...kids);
     }
@@ -879,21 +881,21 @@
     /** d.rows = CloudflareRules::everywhere: every redirect on the Cloudflare account, domains that are not sites here included. */
     function renderRedirectAll(box, d) {
         const rows = d.rows || [], real = rows.filter(r => r.kind === 'rule' || r.kind === 'page rule'), quiet = rows.filter(r => r.kind === 'none').map(r => r.zone), bad = rows.filter(r => r.kind === 'error');
-        setContent(box, foldCard(el('div', { class: 'card' }, el('h4', { text: 'Redirects on every domain in Cloudflare' }), el('p', { class: 'text-muted', text: 'Read now from the whole account, including domains that are not sites in Sitewright. Read only.' }),
+        setContent(box, foldCard(el('div', { class: 'card' }, el('h4', { text: 'Redirects on every domain in Cloudflare' }), el('p', { class: 'text-muted', text: 'Read now from the whole account, including domains that are not sites in Sitewright. Read only.' }), cfLink('bulk-redirects', 'Manage redirects'),
             real.length ? cfTable(['Domain', 'Site here', 'Kind', 'Rule', 'When', 'Goes to', 'State'], real.map(r => [r.zone, r.site || 'not a site here', r.kind, r.what || '-', r.when, r.to || '-', r.enabled ? 'on' : 'off'])) : muted('No redirects found.'),
             bad.length ? el('div', { class: 'alert alert-warn', text: 'Not read: ' + bad.map(r => r.zone + ' (' + r.what.replace(/^Not read: /, '') + ')').join('; ') }) : null,
             quiet.length ? muted('No redirects on: ' + quiet.join(', ') + '.') : null, el('p', {}, smallButton('Read again', 'redirect-all-read', 0))), false, el('span', { class: 'badge', text: real.length + ' redirect' + (real.length === 1 ? '' : 's') })));
     }
-    const loadRedirectAll = () => { const box = document.getElementById('redirect-all'); if (!box) return; if (!isAdmin()) { setContent(box); return; } setContent(box, foldCard(el('div', { class: 'card' }, el('h4', { text: 'Redirects on every domain in Cloudflare' }), muted('Domains that redirect elsewhere but are not sites in Sitewright are listed here too.'), el('p', {}, smallButton('Read every domain', 'redirect-all-read', 0))), false)); };
+    const loadRedirectAll = () => { const box = document.getElementById('redirect-all'); if (!box) return; if (!isAdmin()) { setContent(box); return; } setContent(box, foldCard(el('div', { class: 'card' }, el('h4', { text: 'Redirects on every domain in Cloudflare' }), cfLink('bulk-redirects', 'Manage redirects'), muted('Domains that redirect elsewhere but are not sites in Sitewright are listed here too.'), el('p', {}, smallButton('Read every domain', 'redirect-all-read', 0))), false)); };
     const loadRedirectCf = async () => {
         const box = document.getElementById('redirect-cf'); if (!box) return;
         if (!siteId || !isAdmin()) { setContent(box); return; }
         try {
             const d = await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/cloudflare/console'), rl = d.areas && d.areas.rules && d.areas.rules.data, site = siteList.find(x => x.id === Number(siteId)) || { id: siteId };
             if (!d.configured) { setContent(box); return; }
-            if (!rl) { setContent(box, foldCard(el('div', { class: 'card' }, el('h4', { text: 'Rules at Cloudflare for this site' }), muted(d.fetched_at ? 'Cloudflare\'s rules were not read for this site' + (d.areas && d.areas.rules && d.areas.rules.error ? ': ' + d.areas.rules.error : '.') : 'Nothing has been read from Cloudflare for this site yet.'), el('p', {}, smallButton('Read Cloudflare now', 'cloudflare-refresh', siteId, 'btn-primary'))), false)); return; }
+            if (!rl) { setContent(box, foldCard(el('div', { class: 'card' }, el('h4', { text: 'Rules at Cloudflare for this site' }), cfLink(':zone/rules/overview', 'Manage rules'), muted(d.fetched_at ? 'Cloudflare\'s rules were not read for this site' + (d.areas && d.areas.rules && d.areas.rules.error ? ': ' + d.areas.rules.error : '.') : 'Nothing has been read from Cloudflare for this site yet.'), el('p', {}, smallButton('Read Cloudflare now', 'cloudflare-refresh', siteId, 'btn-primary'))), false)); return; }
             const rows = []; Object.entries(rl.phases || {}).forEach(([k, ph]) => (ph.rules || []).forEach(r => rows.push([k.replace(/_/g, ' '), r.description || '(no description)', r.action, r.enabled ? 'on' : 'off', r.expression])));
-            setContent(box, foldCard(el('div', { class: 'card' }, el('h4', { text: 'Rules at Cloudflare for this site' }), el('div', { attrs: { id: 'cfr-box' } }), rows.length ? cfTable(['Kind', 'Description', 'Action', 'State', 'When'], rows) : muted('No rules in redirects, cache, firewall, transform, origin, rate limiting or error pages.'), (rl.page_rules || []).length ? cfTable(['Page rule', 'Status', 'Actions'], rl.page_rules.map(p => [(p.targets || []).join(', '), p.status, (p.actions || []).map(a => a.id).join(', ')])) : muted('No page rules.'), muted('Rules Sitewright made can be changed here; the others are shown and never touched. Cloudflare answers these before the site is asked. Saved copy from ' + (d.fetched_at || 'never') + ' UTC (Cloudflare page, Refresh now).')), false, el('span', { class: 'badge', text: rows.length + ' rule' + (rows.length === 1 ? '' : 's') })), cfFindings(site, d.review || {}, ['rules']));
+            setContent(box, foldCard(el('div', { class: 'card' }, el('h4', { text: 'Rules at Cloudflare for this site' }), cfLink(':zone/rules/overview', 'Manage rules'), el('div', { attrs: { id: 'cfr-box' } }), rows.length ? cfTable(['Kind', 'Description', 'Action', 'State', 'When'], rows) : muted('No rules in redirects, cache, firewall, transform, origin, rate limiting or error pages.'), (rl.page_rules || []).length ? cfTable(['Page rule', 'Status', 'Actions'], rl.page_rules.map(p => [(p.targets || []).join(', '), p.status, (p.actions || []).map(a => a.id).join(', ')])) : muted('No page rules.'), muted('Rules Sitewright made can be changed here; the others are shown and never touched. Cloudflare answers these before the site is asked. Saved copy from ' + (d.fetched_at || 'never') + ' UTC (Cloudflare page, Refresh now).')), false, el('span', { class: 'badge', text: rows.length + ' rule' + (rows.length === 1 ? '' : 's') })), cfFindings(site, d.review || {}, ['rules']));
             loadCfRedirects(site.id).catch(() => {});
         } catch (e) { setContent(box); }
     };
@@ -1423,7 +1425,7 @@
         const head = el('p', {}, el('strong', { text: 'Last 24 hours: ' }), (s.sent || 0) + ' sent, ' + (s.suppressed || 0) + ' held back (cooldown, limits or not enabled), ' + (s.batched || 0) + ' batched, ' + (s.digest || 0) + ' for the daily digest, ' + (s.muted || 0) + ' paused.');
         const mutes = (data.mutes || []).map(m => el('div', { class: 'list-item' }, el('div', {}, el('strong', { text: m.site ? 'Paused: ' + m.site : 'Paused: everything' }), ' until ' + m.until + ' UTC' + (m.reason ? ' (' + m.reason + ')' : '')),
             el('div', {}, smallButton('Resume', 'alerts-resume', m.id))));
-        const siteSel = el('select', { attrs: { id: 'alerts-pause-site', 'aria-label': 'What to pause' } }, el('option', { text: 'Everything', attrs: { value: '0' } }), ...(sites || []).map(x => el('option', { text: x.name, attrs: { value: String(x.id) } })));
+        const siteSel = el('select', { attrs: { id: 'alerts-pause-site', 'aria-label': 'What to pause' } }, el('option', { text: 'Everything', attrs: { value: '0' } }), ...(sites || []).map(x => el('option', { text: x.name, attrs: Object.assign({ value: String(x.id) }, typeof siteId !== 'undefined' && x.id === siteId ? { selected: 'selected' } : {}) })));
         const pause = el('div', { class: 'form-inline' }, el('label', { class: 'inline-label', text: 'Pause alerts for', attrs: { for: 'alerts-pause-site' } }), siteSel,
             ...[1, 4, 24].flatMap(h => [' ', el('button', { class: 'btn btn-secondary btn-sm', text: h + (h === 1 ? ' hour' : ' hours'), attrs: { type: 'button' }, data: { action: 'alerts-pause', hours: h } })]));
         // The fold's label stays the same while the count after it changes, so an open fold stays open when the list is redrawn.
@@ -1544,6 +1546,7 @@
         const nodes = [];
         for (const s of d.sources) {
             nodes.push(el('h4', { text: s.label + ': ' + s.host }), muted('Account "' + s.account + '", zone ' + s.zone + '. Cloudflare edge requests, bots included.'));
+            nodes.push(cfLink(':zone/analytics/traffic', 'Open the full analytics in Cloudflare'));
             if (s.status === 'error' && s.error) nodes.push(el('div', { class: 'alert alert-error', text: s.error }));
             if (s.note) nodes.push(el('div', { class: 'alert alert-warn', text: s.note }));
             if (!s.days.length) { nodes.push(muted(s.last_sync_at ? 'No traffic recorded yet.' : 'Reading the first numbers now. This takes a minute or two.')); continue; }
