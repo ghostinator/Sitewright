@@ -2248,9 +2248,21 @@
         catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: 'Could not load the all-sites summary: ' + e.message })); }
     }
 
+    // The theme is kept in a plain cookie so the server can print it into <html> before the first paint (the page allows no inline scripts).
+    const THEMES = ['volt', 'paper', 'slate', 'mint', 'ink', 'rose'];
+    function setTheme(name) {
+        if (!THEMES.includes(name)) return;
+        document.documentElement.dataset.theme = name;
+        document.cookie = 'sw_theme=' + name + '; path=/; max-age=31536000; SameSite=Lax' + (window.location.protocol === 'https:' ? '; Secure' : '');
+    }
+    exported.setTheme = setTheme;
+
     function switchView(view, push) {
         if (!TITLES[view]) view = 'dashboard';
-        document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === view));
+        const group = (cfg.groups || {})[view];
+        document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.group ? n.dataset.group === group : n.dataset.view === view));
+        document.querySelectorAll('.subnav').forEach(n => n.classList.toggle('hidden', n.id !== 'subnav-' + group));
+        document.querySelectorAll('.subnav-item').forEach(n => n.classList.toggle('active', n.dataset.view === view));
         document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + view));
         document.getElementById('page-title').textContent = TITLES[view];
         document.title = 'Sitewright - ' + TITLES[view];
@@ -2803,6 +2815,8 @@
         if (e.target.closest('#alert-outcome')) { loadAlerts(); return; }
         const sw = e.target.closest('#site-switch');
         if (sw) { setSite(sw.value, true); return; }
+        const th = e.target.closest('#theme-switch');
+        if (th) { setTheme(th.value); return; }
         const t = e.target.closest('[data-change="user-role"]');
         if (!t) return;
         try { await apiRequest('PATCH', '/users/' + encodeURIComponent(t.dataset.id), { role: t.value }); showToast('Role updated'); } catch (err) { showToast(err.message, 'error'); loadUsers(); }
@@ -3439,7 +3453,7 @@
 
     exported.clickActions = clickActions;   // reachable by tests
     document.addEventListener('click', async e => {
-        const nav = e.target.closest('.nav-item');
+        const nav = e.target.closest('.nav-item, .subnav-item');
         if (nav) { e.preventDefault(); switchView(nav.dataset.view, true); return; }
         const pickSite = e.target.closest('[data-pick-site]');
         if (pickSite) { setSite(pickSite.dataset.pickSite, true); return; }

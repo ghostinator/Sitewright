@@ -18,6 +18,14 @@ function totp(b32, t = Date.now()) {
   return String(((h[o] & 127) << 24 | h[o + 1] << 16 | h[o + 2] << 8 | h[o + 3]) % 1000000).padStart(6, '0');
 }
 
+// The menu has six entries; the pages inside one entry are tabs. go() opens a page by its slug the way a person does: the entry, then the tab.
+async function go(page, v) {
+  const g = await page.evaluate(x => JSON.parse(document.getElementById('app-config').textContent).groups[x], v);
+  await page.click(`.nav-item[data-group="${g}"]`);
+  if (await page.locator(`.subnav-item[data-view="${v}"]:visible`).count()) await page.click(`.subnav-item[data-view="${v}"]:visible`);
+}
+const allViews = async page => [...new Set(await page.$$eval('.nav-item, .subnav-item', els => els.map(e => e.dataset.view)))];
+
 let problems = [];
 test.beforeEach(({ page }) => {
   problems = [];
@@ -51,10 +59,10 @@ test('sign-in: wrong password is refused with a message; correct one reaches the
 
 test('every view loads without error alerts or console errors (admin sees all, including Sites/Users/Audit)', async ({ page }) => {
   await login(page, ADMIN);
-  const views = await page.$$eval('.nav-item', els => els.map(e => e.dataset.view));
+  const views = await allViews(page);
   for (const v of ['dashboard', 'seo-analysis', 'content-ai', 'local-seo', 'sitemaps', '404-monitor', 'redirections', 'account', 'sites', 'users', 'audit']) expect(views).toContain(v);
   for (const v of views) {
-    await page.click(`.nav-item[data-view="${v}"]`);
+    await go(page, v);
     await expect(page.locator(`#view-${v}`)).toHaveClass(/active/);
     await page.waitForTimeout(250);
     await expect(page.locator(`#view-${v} .alert-error:not(.hidden)`)).toHaveCount(0);
@@ -63,7 +71,7 @@ test('every view loads without error alerts or console errors (admin sees all, i
 
 test('users: admin creates an editor and a viewer; the viewer gets a read-only UI and server-side 403s', async ({ page }) => {
   await login(page, ADMIN);
-  await page.click('.nav-item[data-view=users]');
+  await go(page, 'users');
   for (const [u, role] of [[ED, 'editor'], [VIEW, 'viewer']]) {
     await page.click('[data-target=user-create-form]');
     await page.fill('#nu-username', u.user); await page.fill('#nu-email', u.email); await page.selectOption('#nu-role', role); await page.fill('#nu-password', u.pass);
@@ -73,7 +81,7 @@ test('users: admin creates an editor and a viewer; the viewer gets a read-only U
   await expect(page.getByLabel('Role of admin')).toBeDisabled();   // cannot edit yourself
   await signOut(page);
   await login(page, VIEW);
-  const views = await page.$$eval('.nav-item', els => els.map(e => e.dataset.view));
+  const views = await allViews(page);
   for (const hidden of ['users', 'audit', 'sites']) expect(views).not.toContain(hidden);
   expect((await page.goto('/users')).status()).toBe(403);
   problems.length = 0;   // Chromium's own plain-text viewer logs a style-src notice for our strict CSP; the app pages above/below are still checked
@@ -88,7 +96,7 @@ test('users: admin creates an editor and a viewer; the viewer gets a read-only U
 
 test('editor: redirect rule lifecycle and a location with opening hours (create, edit, JSON-LD)', async ({ page }) => {
   await login(page, ED);
-  await page.click('.nav-item[data-view=redirections]');
+  await go(page, 'redirections');
   await page.click('[data-target=redirection-form]');
   await page.fill('#redir-source', '/browser-old'); await page.fill('#redir-target', '/browser-new');
   await page.click('#redirection-form button[type=submit]');
@@ -101,7 +109,7 @@ test('editor: redirect rule lifecycle and a location with opening hours (create,
   await page.locator('#redirections-list .list-item', { hasText: '/browser-old' }).locator('button', { hasText: 'Delete' }).click();
   await expect(page.locator('#redirections-list')).not.toContainText('/browser-old');
 
-  await page.click('.nav-item[data-view=local-seo]');
+  await go(page, 'local-seo');
   await page.click('[data-target=location-form]');
   await page.fill('#loc-name', 'Browser Bakery'); await page.fill('#loc-city', 'Springfield'); await page.fill('#loc-phone', '+1 202-555-0100');
   await page.fill('#location-form [name=open_monday]', '09:00'); await page.fill('#location-form [name=close_monday]', '17:00');
@@ -125,7 +133,7 @@ test('editor: redirect rule lifecycle and a location with opening hours (create,
 
 test('crawl runs as a background job: queued, picked up by the worker, result rendered', async ({ page }) => {
   await login(page, ED);
-  await page.click('.nav-item[data-view=sitemaps]');
+  await go(page, 'sitemaps');
   await page.fill('#sitemap-url', 'http://sw-fixture/');
   await page.click('#sitemap-crawl-form button[type=submit]');
   await expect(page.locator('#sitemap-results')).toContainText('Crawl finished', { timeout: 45000 });
@@ -134,7 +142,7 @@ test('crawl runs as a background job: queued, picked up by the worker, result re
 
 test('two-step verification: set up in the UI, sign in with a recovery code, then switch it off', async ({ page }) => {
   await login(page, ED);
-  await page.click('.nav-item[data-view=account]');
+  await go(page, 'account');
   await expect(page.locator('#mfa-state')).toContainText('OFF');
   await page.fill('#mfa-setup-pw', 'wrong'); await page.click('#mfa-setup-form button[type=submit]');
   await expect(page.locator('#toast')).toContainText('incorrect');
@@ -155,7 +163,7 @@ test('two-step verification: set up in the UI, sign in with a recovery code, the
   await expect(page.locator('#login-error')).toContainText('Invalid');
   await page.fill('#login-code', codes[0]); await page.click('#login-form button[type=submit]');
   await expect(page.locator('#page-title')).toBeVisible();
-  await page.click('.nav-item[data-view=account]');
+  await go(page, 'account');
   page.once('dialog', d => d.accept());
   await page.fill('#mfa-disable-pw', ED.pass); await page.click('#mfa-disable-form button[type=submit]');
   await expect(page.locator('#mfa-state')).toContainText('OFF');
@@ -175,7 +183,7 @@ test('forgot password: the page answers the same for any address (no account enu
 
 test('audit log shows what happened, newest first', async ({ page }) => {
   await login(page, ADMIN);
-  await page.click('.nav-item[data-view=audit]');
+  await go(page, 'audit');
   await expect(page.locator('#audit-list')).toContainText('login_failed');
   await expect(page.locator('#audit-list')).toContainText('user_created');
   await expect(page.locator('#audit-list')).toContainText('mfa_enabled');
@@ -184,7 +192,7 @@ test('audit log shows what happened, newest first', async ({ page }) => {
 
 test('settings: search, change, review old → new, save, see "Saved here", reset to the default', async ({ page }) => {
   await login(page, ADMIN);
-  await page.click('.nav-item[data-view=settings]');
+  await go(page, 'settings');
   await expect(page.locator('#page-title')).toHaveText('Settings');
   await page.fill('#settings-search', 'pause between');
   const row = page.locator('[data-setting-row="limits.crawl_delay_ms"]');
@@ -198,7 +206,7 @@ test('settings: search, change, review old → new, save, see "Saved here", rese
   await expect(page.locator('#settings-dialog')).toContainText('450 milliseconds');
   await page.getByRole('button', { name: 'Save changes' }).last().click();
   await expect(page.locator('#toast')).toContainText('Changes saved');
-  await page.reload(); await page.click('.nav-item[data-view=settings]');
+  await page.reload(); await go(page, 'settings');
   await page.fill('#settings-search', 'pause between');
   await expect(page.locator('[data-setting-row="limits.crawl_delay_ms"]')).toContainText('Saved here');
   await expect(page.locator('[data-setting-row="limits.crawl_delay_ms"] input')).toHaveValue('450');
@@ -208,14 +216,14 @@ test('settings: search, change, review old → new, save, see "Saved here", rese
   await expect(page.locator('[data-setting-row="limits.crawl_delay_ms"] input')).toHaveValue('200');
   await page.fill('#settings-search', 'zzzz-nothing');
   await expect(page.locator('#settings-root')).toContainText('No setting matches');
-  await page.click('.nav-item[data-view=audit]');
+  await go(page, 'audit');
   await expect(page.locator('#audit-list')).toContainText('setting_changed');
   await expect(page.locator('#audit-list')).toContainText('limits.crawl_delay_ms: 200 -> 450');
 });
 
 test('settings: keyboard only, and a dangerous change cannot be saved without the dialog', async ({ page }) => {
   await login(page, ADMIN);
-  await page.click('.nav-item[data-view=settings]');
+  await go(page, 'settings');
   await page.fill('#settings-search', 'postal address');
   const field = page.getByLabel('Postal address');
   await field.focus(); await page.keyboard.type('https://postal.example.test');
@@ -241,20 +249,20 @@ test('settings: keyboard only, and a dangerous change cannot be saved without th
 
 test('page settings: a dashboard window change shows on the dashboard; the SEO page links its scoring note to Settings', async ({ page }) => {
   await login(page, ADMIN);
-  await page.click('.nav-item[data-view=dashboard]');
+  await go(page, 'dashboard');
   await expect(page.locator('#dashboard-note')).toContainText('Showing the last 30 days');
-  await page.click('.nav-item[data-view=settings]');
+  await go(page, 'settings');
   await page.fill('#settings-search', 'dashboard date window');
   await page.getByLabel('Dashboard date window').fill('7');
   await page.getByRole('button', { name: 'Save changes' }).first().click();
   await expect(page.locator('#toast')).toContainText('Changes saved');
-  await page.click('.nav-item[data-view=dashboard]');
+  await go(page, 'dashboard');
   await expect(page.locator('#dashboard-note')).toContainText('Showing the last 7 days');
   await expect(page.locator('[data-card=clicks] h3')).toContainText('Clicks (7d)');
   page.once('dialog', d => d.accept());
-  await page.click('.nav-item[data-view=settings]'); await page.fill('#settings-search', 'dashboard date window');
+  await go(page, 'settings'); await page.fill('#settings-search', 'dashboard date window');
   await page.locator('[data-setting-row="dashboard.window_days"]').getByRole('button', { name: 'Reset' }).click();
-  await page.click('.nav-item[data-view=seo-analysis]');
+  await go(page, 'seo-analysis');
   const note = page.locator('#view-seo-analysis .settings-link-note');
   await expect(note).toContainText('Titles are judged against 30–60 characters');
   await expect(note.locator('a')).toHaveAttribute('href', /\/settings#seo$/);
@@ -487,7 +495,7 @@ test('all sites: each site-scoped page starts with a table of every site; choosi
 
 test('traffic: the page is in the menu and loads; with no account it says how to connect one; a token of the wrong shape is refused in plain words and the token box is a password box', async ({ page }) => {
   await login(page, ADMIN);
-  await expect(page.locator('.nav-item[data-view=traffic]')).toBeVisible();
+  await expect(page.locator('.subnav-item[data-view=traffic]')).toHaveCount(1);
   await page.goto('/traffic'); await expect(page.locator('#page-title')).toHaveText('Traffic');
   await expect(page.locator('#traffic-view')).toContainText('No traffic source is connected yet'); await expect(page.locator('#traffic-sources')).toContainText('Zone: Analytics: Read');
   expect(await page.locator('#traffic-token').getAttribute('type')).toBe('password');
@@ -546,7 +554,7 @@ test('image SEO: images behind a lazy-loading placeholder are found; alt text ca
 test('require two-step verification: an admin without it is steered to My Account until they enrol', async ({ page }) => {
   const ADA = { user: 'ada', pass: 'ada admin passphrase 123', email: 'ada@example.test' };
   async function enrol(who) {
-    await page.click('.nav-item[data-view=account]');
+    await go(page, 'account');
     await page.fill('#mfa-setup-pw', who.pass); await page.click('#mfa-setup-form button[type=submit]');
     await expect(page.locator('#mfa-secret-text')).toHaveText(/^[A-Z2-7]{32}$/);
     const secret = (await page.locator('#mfa-secret-text').textContent()).trim();
@@ -554,20 +562,20 @@ test('require two-step verification: an admin without it is steered to My Accoun
     await expect(page.locator('#mfa-state')).toContainText('ON');
   }
   await login(page, ADMIN);
-  await page.click('.nav-item[data-view=users]');
+  await go(page, 'users');
   await page.click('[data-target=user-create-form]');
   await page.fill('#nu-username', ADA.user); await page.fill('#nu-email', ADA.email); await page.selectOption('#nu-role', 'admin'); await page.fill('#nu-password', ADA.pass);
   await page.click('#user-create-form button[type=submit]');
   await expect(page.locator('#users-list')).toContainText('ada');
   // the administrator must have it first: turning it on without is refused
-  await page.click('.nav-item[data-view=settings]'); await page.fill('#settings-search', 'two-step');
+  await go(page, 'settings'); await page.fill('#settings-search', 'two-step');
   await page.getByLabel('Require two-step verification for administrators').check();
   await page.getByRole('button', { name: 'Save changes' }).first().click();
   await page.getByRole('button', { name: 'Save and apply these effects' }).click();
   await expect(page.locator('#settings-error')).toContainText('your own account');
   await page.getByRole('button', { name: 'Discard' }).click();
   await enrol(ADMIN);
-  await page.click('.nav-item[data-view=settings]'); await page.fill('#settings-search', 'two-step');
+  await go(page, 'settings'); await page.fill('#settings-search', 'two-step');
   await page.getByLabel('Require two-step verification for administrators').check();
   await page.getByRole('button', { name: 'Save changes' }).first().click();
   await page.getByRole('button', { name: 'Save and apply these effects' }).click();

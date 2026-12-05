@@ -49,10 +49,30 @@ if ($user && in_array($view, $adminViews, true) && $user['role'] !== 'admin') {
 if ($user && $resetPage) { header('Location: ' . App::basePath() . '/'); exit; }
 if ($user && Auth::needsMfaEnrolment() && $view !== 'account') { header('Location: ' . App::basePath() . '/account'); exit; }
 $base = App::basePath();
-$config = ['basePath' => $base, 'csrfToken' => $csrf, 'view' => $resetPage ? 'reset' : $view, 'user' => $user ? ['username' => $user['username'], 'role' => $user['role']] : null, 'mfaRequired' => $user ? Auth::needsMfaEnrolment() : false];
+// The six menu entries. Each page keeps its own address; a group only decides where the page sits in the menu and which tabs show beside it.
+$menuGroups = [
+    'overview' => ['Overview', ['dashboard']],
+    'sites'    => ['Sites', ['sites', 'robots', 'sitemaps', '404-monitor', 'redirections', 'local-seo', 'image-seo']],
+    'servers'  => ['Servers', ['hosting', 'cloudflare', 'certificates']],
+    'search'   => ['Search & content', ['seo-analysis', 'competitor', 'site-audit', 'opportunities', 'analytics', 'traffic', 'watchlist', 'content-ai']],
+    'alerts'   => ['Alerts', ['alerts']],
+    'admin'    => ['Settings & admin', ['settings', 'users', 'audit', 'account']],
+];
+$canSee = static fn (string $v): bool => $user !== null && !(in_array($v, $adminViews, true) && $user['role'] !== 'admin') && !(Auth::needsMfaEnrolment() && $v !== 'account');
+$menu = [];   // key => [label, [visible slugs]]
+foreach ($menuGroups as $key => [$label, $slugs]) {
+    $vis = array_values(array_filter($slugs, $canSee));
+    if ($vis) { $menu[$key] = [$label, $vis]; }
+}
+$groupOf = [];
+foreach ($menu as $key => [, $vis]) { foreach ($vis as $v) { $groupOf[$v] = $key; } }
+$themes = ['volt' => 'Volt', 'paper' => 'Paper', 'slate' => 'Slate', 'mint' => 'Mint', 'ink' => 'Ink', 'rose' => 'Rose'];
+$theme = (string)($_COOKIE['sw_theme'] ?? '');
+if (!isset($themes[$theme])) { $theme = 'volt'; }   // only the six known names are ever printed
+$config = ['basePath' => $base, 'csrfToken' => $csrf, 'view' => $resetPage ? 'reset' : $view, 'groups' => $groupOf, 'user' => $user ? ['username' => $user['username'], 'role' => $user['role']] : null, 'mfaRequired' => $user ? Auth::needsMfaEnrolment() : false];
 $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES);
 ?><!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="<?= $h($theme) ?>">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -103,35 +123,26 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
     <div class="app-container">
         <aside class="sidebar">
             <div class="logo"><h2>Sitewright</h2><p>SEO toolkit</p></div>
-<?php
-$navGroups = ['SEO tools' => [], 'Admin' => []];
-foreach ($views as $slugName => $title) {
-    if (in_array($slugName, $adminViews, true) && $user['role'] !== 'admin') { continue; }
-    if (Auth::needsMfaEnrolment() && $slugName !== 'account') { continue; }
-    if ($slugName === 'account') { continue; }
-    $navGroups[in_array($slugName, $adminViews, true) && !in_array($slugName, $seoAdminViews, true) ? 'Admin' : 'SEO tools'][$slugName] = $title;
-}
-$navLink = function (string $slugName, string $title) use ($h, $base): string {
-    return '<a href="' . $h($base . ($slugName === 'dashboard' ? '/' : '/' . $slugName)) . '" class="nav-item" data-view="' . $h($slugName) . '">' . $h($title) . '</a>';
-};
-?>
             <nav class="nav-menu" aria-label="Main">
-<?php foreach ($navGroups as $groupName => $items): if (!$items) { continue; } ?>
-                <p class="nav-heading"><?= $h($groupName) ?></p>
-<?php foreach ($items as $slugName => $title): ?>
-                <?= $navLink($slugName, $title) ?>
-
-<?php endforeach; endforeach; ?>
+<?php foreach ($menu as $key => [$label, $vis]): ?>
+                <a href="<?= $h($base . ($vis[0] === 'dashboard' ? '/' : '/' . $vis[0])) ?>" class="nav-item" data-view="<?= $h($vis[0]) ?>" data-group="<?= $h($key) ?>"><?= $h($label) ?></a>
+<?php endforeach; ?>
             </nav>
-            <div class="nav-foot"><?= $navLink('account', $views['account']) ?></div>
         </aside>
 
         <main class="main-content">
             <header class="top-bar">
                 <h1 id="page-title"><?= $h($views[$view]) ?></h1>
-                <div class="user-actions"><label class="visually-hidden" for="site-switch">Site</label><select id="site-switch" class="site-switch"><option value="0">All sites</option></select> <span class="user-name"><?= $h($user['username']) ?></span> <button type="button" class="btn btn-secondary btn-sm" data-action="logout">Sign out</button></div>
+                <div class="user-actions"><label class="visually-hidden" for="theme-switch">Theme</label><select id="theme-switch" class="site-switch theme-switch"><?php foreach ($themes as $tk => $tl): ?><option value="<?= $h($tk) ?>"<?= $tk === $theme ? ' selected' : '' ?>><?= $h($tl) ?></option><?php endforeach; ?></select> <label class="visually-hidden" for="site-switch">Site</label><select id="site-switch" class="site-switch"><option value="0">All sites</option></select> <span class="user-name"><?= $h($user['username']) ?></span> <button type="button" class="btn btn-secondary btn-sm" data-action="logout">Sign out</button></div>
             </header>
 
+<?php foreach ($menu as $key => [$label, $vis]): if (count($vis) < 2) { continue; } ?>
+            <nav class="subnav hidden" id="subnav-<?= $h($key) ?>" aria-label="<?= $h($label) ?>">
+<?php foreach ($vis as $v): ?>
+                <a href="<?= $h($base . '/' . $v) ?>" class="subnav-item" data-view="<?= $h($v) ?>"><?= $h($views[$v]) ?></a>
+<?php endforeach; ?>
+            </nav>
+<?php endforeach; ?>
             <p id="print-title" class="print-only" aria-hidden="true"></p>
             <div class="content-area" id="content-area">
                 <div class="view" id="view-dashboard">
