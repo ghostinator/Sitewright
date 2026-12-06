@@ -9,8 +9,13 @@ $fact = fn (int $id, string $k, array $d, string $at) => $db->insert('site_hosti
 test('disk, backup and certificate problems come from saved reads, with the thresholds', function () use ($reset, $fact, $NOW, $db) {
     $id = $reset(); $fact($id, 'usage', ['disk' => ['percent' => 90]], '2026-12-03 12:00:00'); $fact($id, 'account', ['backups' => ['folders' => [['name' => 'backups', 'newest_days' => 12]]]], '2026-12-03 12:00:00'); $fact($id, 'ssl', ['verdict' => ['level' => 'bad', 'text' => 'Visitors get an expired certificate.'], 'days_left' => -2], '2026-12-03 12:00:00');
     $r = DashboardHealth::all($NOW); eq(array_column($r['items'], 'kind'), ['certificate', 'disk', 'backup']); eq(array_column($r['items'], 'level'), ['bad', 'warn', 'warn']); eq($r['sites'][$id]['problems'], 3);
+    eq([$r['sites'][$id]['cron'], $r['sites'][$id]['mailboxes'], $r['sites'][$id]['dns_records']], [null, null, null]);   // nothing read, nothing shown
     $db->query("UPDATE sw_site_hosting_facts SET data_json = '{\"disk\":{\"percent\":96}}' WHERE kind = 'usage'"); eq(DashboardHealth::all($NOW)['items'][1]['level'], 'bad');
 });
+test('a site row can show its scheduled jobs and mailboxes from the saved host read', function () use ($reset, $fact, $NOW) {
+    $id = $reset(); $fact($id, 'account', ['cron' => ['offered' => true, 'jobs' => [['when' => '* * * * *', 'runs' => 'php'], ['when' => '0 * * * *', 'runs' => 'sh']]], 'email' => ['offered' => true, 'total' => 5, 'domains' => []]], '2026-12-03 12:00:00'); $r = DashboardHealth::all($NOW); eq([$r['sites'][$id]['cron'], $r['sites'][$id]['mailboxes']], [2, 5]);
+});
+
 test('a reading older than a week is not trusted, and no readings means no problems listed', function () use ($reset, $fact, $NOW) {
     $id = $reset(); eq(DashboardHealth::all($NOW)['items'], []); $fact($id, 'usage', ['disk' => ['percent' => 99]], '2026-11-01 12:00:00'); eq(DashboardHealth::all($NOW)['items'], []);
 });

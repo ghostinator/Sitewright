@@ -336,6 +336,13 @@
         const keep = b => ['site-profile', 'site-sync'].includes(b.dataset.action), rest = btns.filter(b => !keep(b));
         return btns.filter(keep).concat(rest.length ? [el('details', { class: 'row-more' }, el('summary', { text: 'More' }), el('div', { class: 'row-more-body' }, ...rest))] : []);
     }
+    /** One quiet line under a site: the hosting account it is tied to, Cloudflare and its DNS records, scheduled jobs and mailboxes (what Sitewright last read; only what is known is shown). */
+    function siteFacts(id) {
+        const h = healthSite(id); if (!h) return null;
+        const bits = [h.host ? 'Host: ' + h.host : 'Not tied to a hosting account', h.on_cloudflare ? 'Cloudflare' + (h.cf_plan ? ' ' + h.cf_plan : '') + (h.dns_records !== null && h.dns_records !== undefined ? ', ' + h.dns_records + ' DNS records' : '') : null,
+            h.cron !== null && h.cron !== undefined ? h.cron + ' scheduled job' + (h.cron === 1 ? '' : 's') : null, h.mailboxes !== null && h.mailboxes !== undefined ? h.mailboxes + ' mailbox' + (h.mailboxes === 1 ? '' : 'es') : null].filter(Boolean);
+        return el('div', {}, el('small', { class: 'text-muted', text: bits.join(' | ') }));
+    }
     function renderSites(container, sites, cloudflareReady) {
         siteCache.sites = sites; siteCache.cf = cloudflareReady; siteCache.box = container;
         if (!sites.length) return setContent(container, muted('No sites connected yet.'));
@@ -344,6 +351,7 @@
             el('input', { class: 'site-pick', attrs: { type: 'checkbox', value: String(s.id), 'aria-label': 'Select ' + s.name } }), ' ', el('strong', { text: s.name }), ' ', el('span', { class: 'badge', text: Number(s.sync_enabled) === 0 ? (s.piwigo_plugin ? 'Piwigo plugin: ' + (s.piwigo_plugin.status === 'ok' ? 'working' : s.piwigo_plugin.status || 'waiting') : 'no plugin') : s.last_status }), el('br'),
             el('small', { class: 'text-muted break-all', text: Number(s.sync_enabled) === 0 ? s.base_url + (s.piwigo_plugin ? ' | Sitewright plugin for Piwigo' + (s.piwigo_plugin.version ? ' ' + s.piwigo_plugin.version : '') : ' | analysed and monitored from here, no plugin') + (s.platform ? ' | built with ' + s.platform : '')
                 : s.base_url + ' | last sync: ' + (s.last_sync_at || 'never') + (s.plugin_version ? ' | plugin ' + s.plugin_version : '') }),
+            siteFacts(s.id),
             s.last_error ? el('div', { class: 'alert alert-error', text: s.last_error }) : null],
             rowActions([smallButton('Setup guide', 'site-profile', s.id, 'btn-primary')].concat(Number(s.sync_enabled) === 0 ? [].concat(s.discourse ? [smallButton('Discourse', 'discourse-open', s.id)] : [], s.piwigo ? [smallButton('Piwigo', 'piwigo-open', s.id)] : [], /WordPress/i.test(s.platform || '') ? [smallButton('Connect plugin', 'site-enable-plugin', s.id)] : []) : [smallButton('Sync now', 'site-sync', s.id), smallButton('New secret', 'site-rotate', s.id)]).concat(s.host_account && s.host_kind !== 'ssh' ? [smallButton('Plugin on host', 'host-plugin', s.id)] : []).concat(cloudflareReady ? [smallButton('Cloudflare', 'cloudflare-open', s.id)] : []).concat([smallButton('Clarity', 'clarity-open', s.id)]).concat([deleteButton('delete-site', s.id)])))));
     }
@@ -2593,7 +2601,7 @@
         if (p) setContent(box, el('p', {}, k === 'wordpress' ? 'Sitewright calls the site (the site never calls Sitewright). The plugin records 404s and enforces your redirects. After adding, a secret is shown once: copy it into the plugin. ' : 'After adding, the Piwigo panel opens so you can pair the plugin. '), el('p', {}, p.zip ? link('Download ' + p.name + ' ' + p.version + ' (zip)', p.zip) : null, p.zip ? ' ' : null, link('All releases', p.page)), muted(p.install));
         else setContent(box, muted(k === 'discourse' ? 'No plugin to install yet. After adding, the Discourse panel opens so you can connect the forum\'s admin API.' : 'No plugin. Sitewright analyses and monitors the site from here.'));
     }
-    const loadSites = () => loadInto('sites-list', '/sites', (box, d) => { renderSites(box, d.sites, d.cloudflare_ready); const imp = document.getElementById('site-import'); if (imp && !imp.querySelector('#import-list .import-grid')) renderSiteImport(imp, d.dns_accounts); showKindHelp(); }, 'sites');
+    const loadSites = () => loadInto('sites-list', '/sites', (box, d) => { renderSites(box, d.sites, d.cloudflare_ready); if (isAdmin() && !healthState.data) apiRequest('GET', '/dashboard/health').then(h => { healthState.data = h; rerenderSites(); }).catch(() => {}); const imp = document.getElementById('site-import'); if (imp && !imp.querySelector('#import-list .import-grid')) renderSiteImport(imp, d.dns_accounts); showKindHelp(); }, 'sites');
     const loadCertData = async () => {
         const area = document.getElementById('cert-area'), dns = document.getElementById('dns-accounts'); if (!area && !dns) return;
         try { const d = await apiRequest('GET', '/certificates'); if (area) renderCertificates(area, d); if (dns) renderDnsAccounts(dns, d); syncExportLinks(); } catch (e) { if (area) showError(area, 'Could not load certificates: ' + e.message); if (dns) showError(dns, 'Could not load DNS accounts: ' + e.message); }
