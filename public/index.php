@@ -534,6 +534,7 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
     </div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <?php endif; ?>
+    <script src="<?= $h($base) ?>/assets/js/tables.js?v=<?= (int)@filemtime(__DIR__ . '/assets/js/tables.js') ?>"></script>
     <script src="<?= $h($base) ?>/assets/js/app.js?v=<?= (int)@filemtime(__DIR__ . '/assets/js/app.js') ?>"></script>
 </body>
 </html>

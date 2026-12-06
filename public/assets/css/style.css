@@ -1000,3 +1000,13 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--primary-c
     .row-more-body { max-width: 100%; }
     .row-more-body .btn { white-space: normal; }
 }
+
+/* sortable, filterable tables (tables.js) */
+th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+th.sortable:hover { color: var(--primary-color); }
+th.sortable:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+th[aria-sort="ascending"]::after { content: " \25B2"; font-size: .7em; }
+th[aria-sort="descending"]::after { content: " \25BC"; font-size: .7em; }
+.tbl-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; }
+.tbl-tools .tbl-filter { width: 14rem; max-width: 100%; }
+@media print { .tbl-tools { display: none; } }
