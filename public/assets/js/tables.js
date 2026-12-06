@@ -60,7 +60,7 @@
         rows.forEach(r => { r.hidden = q !== '' && !r.textContent.toLowerCase().includes(q); });
         [...hr.cells].forEach((c, i) => c.setAttribute('aria-sort', st.col === i ? (st.dir === 'desc' ? 'descending' : 'ascending') : 'none'));
         const n = rows.filter(r => !r.hidden).length, cnt = table._tools && table._tools.querySelector('.tbl-count');
-        if (cnt) cnt.textContent = q === '' ? rows.length + ' rows' : n + ' of ' + rows.length + ' rows';
+        const msg = q === '' ? rows.length + ' rows' : n + ' of ' + rows.length + ' rows'; if (cnt && cnt.textContent !== msg) cnt.textContent = msg;   // only when it changed: a write here would wake the observer again
     }
     function download(name, text) {
         const a = document.createElement('a');
@@ -87,10 +87,38 @@
         const anchor = table.parentNode && table.parentNode.classList.contains('table-wrap') ? table.parentNode : table; anchor.parentNode.insertBefore(tools, anchor);
         apply(table); return true;
     }
-    function el(tag, attrs, ...kids) { const e = document.createElement(tag); Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v)); kids.forEach(k => e.append(k)); return e; }
-    function scan(rootEl) { (rootEl || document).querySelectorAll('table').forEach(t => { try { enhance(t); } catch (e) { /* a table that cannot be enhanced stays as it is */ } }); }
 
-    root.SWTables = { value, compare, csvField, csv, enhance, scan, state, toRows };
+    // ---- lists: rows drawn as .list-item blocks or li items get the same filter, a sort by name and CSV (name, then everything else shown)
+    const ITEM = ':scope > .list-item, :scope > li';
+    const itemsOf = c => [...c.querySelectorAll(ITEM)];
+    const itemName = i => { const n = i.querySelector('strong, h4, h5, a'); return (n ? n.textContent : i.textContent).replace(/\s+/g, ' ').trim(); };
+    const itemRest = i => { const c = i.cloneNode(true); c.querySelectorAll('button, input, select, summary, .list-item-actions, details, script, style').forEach(x => x.remove()); return c.textContent.replace(/\s+/g, ' ').trim(); };
+    function applyList(c) {
+        const st = state[c.dataset.lkey] || {}, items = itemsOf(c), q = (st.q || '').toLowerCase();
+        if (st.dir) {
+            const sorted = items.map((it, i) => ({ it, i, v: itemName(it).toLowerCase() })).sort((a, b) => (st.dir === 'desc' ? -1 : 1) * a.v.localeCompare(b.v, undefined, { numeric: true }) || a.i - b.i).map(x => x.it);
+            if (sorted.some((it, i) => it !== items[i])) { const ref = items[items.length - 1].nextSibling; sorted.forEach(it => c.insertBefore(it, ref)); }
+        }
+        items.forEach(it => { it.hidden = q !== '' && !it.textContent.toLowerCase().includes(q); });
+        const n = items.filter(i => !i.hidden).length, cnt = c._tools && c._tools.querySelector('.tbl-count'); const msg = q === '' ? items.length + ' items' : n + ' of ' + items.length + ' items'; if (cnt && cnt.textContent !== msg) cnt.textContent = msg;
+        const sel = c._tools && c._tools.querySelector('select'); if (sel) sel.value = st.dir || '';
+    }
+    function enhanceList(c) {
+        if (c.classList.contains('no-enhance') || c.id === 'sites-list' || c.closest('table')) return false;
+        const n = itemsOf(c).length;
+        if (c.dataset.lkey !== undefined) { if (n >= 3) applyList(c); return false; }   // drawn again: put the saved sort and filter back
+        if (n < 3) return false;
+        const v = c.closest('.view'); const peers = [...(v || document).querySelectorAll('.list-area, ul.attn-list, ul.hst-sites')].filter(x => itemsOf(x).length >= 3); c.dataset.lkey = (v ? v.id : '') + '|' + (c.id || c.className) + '|' + peers.indexOf(c); const key = c.dataset.lkey; state[key] = state[key] || {};
+        const box = el('input', { type: 'search', placeholder: 'Filter this list', 'aria-label': 'Filter this list', class: 'tbl-filter' }), count = el('small', { class: 'tbl-count text-muted' }), btn = el('button', { type: 'button', class: 'btn btn-sm btn-secondary', title: 'Save the items shown as a CSV file' }, 'Export CSV');
+        const sort = el('select', { 'aria-label': 'Sort this list' }); [['', 'Original order'], ['asc', 'Name A to Z'], ['desc', 'Name Z to A']].forEach(([val, t]) => { const o = el('option', { value: val }, t); sort.append(o); });
+        box.value = state[key].q || ''; box.addEventListener('input', () => { state[key].q = box.value; applyList(c); }); sort.addEventListener('change', () => { state[key].dir = sort.value; applyList(c); });
+        btn.addEventListener('click', () => { download(((v ? v.id.replace(/^view-/, '') : 'list') + '-' + new Date().toISOString().slice(0, 10)) + '.csv', csv([['Name', 'Details']].concat(itemsOf(c).filter(i => !i.hidden).map(i => [itemName(i), itemRest(i)])))); });
+        const tools = el('div', { class: 'tbl-tools no-print' }, box, ' ', sort, ' ', count, ' ', btn); c._tools = tools; c.parentNode.insertBefore(tools, c); applyList(c); return true;
+    }
+    function el(tag, attrs, ...kids) { const e = document.createElement(tag); Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v)); kids.forEach(k => e.append(k)); return e; }
+    function scan(rootEl) { const r = rootEl || document; r.querySelectorAll('table').forEach(t => { try { enhance(t); } catch (e) { /* a table that cannot be enhanced stays as it is */ } }); r.querySelectorAll('.list-area, .list-area *, ul.attn-list, ul.hst-sites').forEach(c => { try { enhanceList(c); } catch (e) { /* the list stays as it is */ } }); }
+
+    root.SWTables = { enhanceList, value, compare, csvField, csv, enhance, scan, state, toRows };
     if (typeof MutationObserver !== 'undefined' && root.document) {
         let timer = null; const start = () => { new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(() => scan(document), 50); }).observe(document.body, { childList: true, subtree: true }); scan(document); };
         if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);

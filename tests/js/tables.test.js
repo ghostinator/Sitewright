@@ -58,3 +58,25 @@ test('hostile cell text stays text', () => {
   const { T, doc } = load(TABLE); const p = '<img src=x onerror=alert(1)>'; doc.querySelector('tbody td').textContent = p; T.scan(doc);
   assert.equal(doc.querySelectorAll('img').length, 0); assert.ok(T.csv(T.toRows(doc.querySelector('table'))).includes(p));
 });
+
+const LIST = '<div class="list-area" id="things">' + ['Charlie', 'alpha', 'Bravo'].map(n => '<div class="list-item"><div><strong>' + n + '</strong> <small>on ' + n + '.test</small></div><div class="list-item-actions"><button>Open</button></div></div>').join('') + '</div>';
+const names = doc => [...doc.querySelectorAll('.list-item strong')].map(x => x.textContent);
+test('lists: sort by name both ways, filter, and CSV of name and details without the buttons; a short list is left alone', () => {
+  const { dom, T, doc } = load(LIST); T.scan(doc);
+  const sel = doc.querySelector('.tbl-tools select'); sel.value = 'asc'; sel.dispatchEvent(new dom.window.Event('change')); assert.deepEqual(names(doc), ['alpha', 'Bravo', 'Charlie']);
+  sel.value = 'desc'; sel.dispatchEvent(new dom.window.Event('change')); assert.deepEqual(names(doc), ['Charlie', 'Bravo', 'alpha']);
+  const box = doc.querySelector('.tbl-filter'); box.value = 'brav'; box.dispatchEvent(new dom.window.Event('input')); assert.equal([...doc.querySelectorAll('.list-item')].filter(i => !i.hidden).length, 1); assert.match(doc.querySelector('.tbl-count').textContent, /1 of 3/);
+  let saved = null; const a = dom.window.document.createElement.bind(dom.window.document); dom.window.URL.createObjectURL = b => { saved = b; return 'blob:x'; }; dom.window.URL.revokeObjectURL = () => {};
+  doc.addEventListener('click', e => { if (e.target.download) e.preventDefault(); }); doc.querySelector('.tbl-tools button').click(); assert.ok(saved, 'a file was offered');
+  const { T: T2, doc: d2 } = load(LIST.replace(/<div class="list-item">.*?<\/div><\/div>/, '')); T2.scan(d2); assert.equal(d2.querySelectorAll('.tbl-tools').length, 0);
+});
+test('lists: drawn again, the saved sort is put back', () => {
+  const { dom, T, doc } = load(LIST); T.scan(doc); const sel = doc.querySelector('.tbl-tools select'); sel.value = 'asc'; sel.dispatchEvent(new dom.window.Event('change'));
+  const c = doc.getElementById('things'); c.innerHTML = LIST.replace(/^<div[^>]*>|<\/div>$/g, ''); T.scan(doc); assert.deepEqual(names(doc), ['alpha', 'Bravo', 'Charlie']);
+});
+
+test('the page settles: enhancing does not keep waking the observer', async () => {
+  const dom = new JSDOM('<!doctype html><body><div class="view" id="view-demo">' + TABLE + LIST + '</div></body>', { runScripts: 'outside-only', url: 'http://localhost/' });
+  let n = 0; const MO = dom.window.MutationObserver; dom.window.MutationObserver = class extends MO { constructor(cb) { super((...a) => { n++; cb(...a); }); } };
+  dom.window.eval(SRC); await new Promise(r => setTimeout(r, 600)); assert.ok(n <= 2, 'observer woke ' + n + ' times'); dom.window.close();
+});
