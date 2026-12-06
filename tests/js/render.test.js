@@ -414,6 +414,9 @@ test('sites list: Mark as alias / Not an alias under More, an alias badge, and n
   SW.renderSites(box, [{ ...base, id: 1, name: 'Plain' }, { ...base, id: 2, name: 'Alias', is_alias: 1 }]);
   const it = [...box.querySelectorAll('.list-item')].reverse(), btn = i => i.querySelector('[data-action="site-alias"]');   // listed by name: Alias, then Plain
   assert.equal(btn(it[0]).textContent, 'Mark as alias'); assert.equal(btn(it[1]).textContent, 'Not an alias');
+  SW.setSiteView('alias', 'yes'); assert.deepEqual([...box.querySelectorAll('.list-item strong')].map(x => x.textContent), ['Alias']);
+  SW.setSiteView('alias', 'no'); assert.deepEqual([...box.querySelectorAll('.list-item strong')].map(x => x.textContent), ['Plain']);
+  SW.setSiteView('alias', ''); SW.setSiteView('sort', 'alias'); assert.deepEqual([...box.querySelectorAll('.list-item strong')].map(x => x.textContent), ['Alias', 'Plain']); SW.setSiteView('sort', 'name');
   assert.ok(!/alias/.test(it[0].textContent.replace('Mark as alias', ''))); assert.match(it[1].textContent, /only its domain expiry is watched/);
 });
 test('Search Console: every account is listed with how many properties it sees; each site has a row whose list holds the properties of ALL accounts, grouped by account; the current link is selected; Save and Import now act on the site', () => {

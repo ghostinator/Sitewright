@@ -289,7 +289,7 @@
     }
 
     // what the person chose to see in the list; kept across reloads, and per browser in localStorage (when it lets us)
-    const siteView = (() => { let v = {}; try { v = JSON.parse(localStorage.getItem('sw-site-view') || '{}') || {}; } catch (e) { v = {}; } return Object.assign({ sort: 'name', built: '', plugin: '', status: '', host: '', cf: '' }, v); })();
+    const siteView = (() => { let v = {}; try { v = JSON.parse(localStorage.getItem('sw-site-view') || '{}') || {}; } catch (e) { v = {}; } return Object.assign({ sort: 'name', built: '', plugin: '', status: '', host: '', cf: '', alias: '' }, v); })();
     const siteCache = { sites: [], cf: false };
     const healthState = { data: null };   // /dashboard/health (administrators): what needs attention and what each site runs on
     const healthSite = id => (healthState.data && healthState.data.sites && healthState.data.sites[id]) || null;
@@ -318,15 +318,15 @@
     const siteBuilt = s => /WordPress/i.test(s.platform || '') ? 'WordPress' : (s.piwigo || /Piwigo/i.test(s.platform || '')) ? 'Piwigo' : (s.discourse || /Discourse/i.test(s.platform || '')) ? 'Discourse' : s.platform ? 'Other' : 'Not read yet';
     const sitePlugin = s => Number(s.sync_enabled) === 1 ? 'WordPress plugin' : s.piwigo_plugin ? 'Piwigo plugin' : 'No plugin';
     const siteAttention = s => !!(s.last_error || s.last_status === 'error');
-    const SITE_SORTS = { name: (a, b) => a.name.localeCompare(b.name), newest: (a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')), sync: (a, b) => String(b.last_sync_at || '').localeCompare(String(a.last_sync_at || '')), attention: (a, b) => Number(siteAttention(b)) - Number(siteAttention(a)) || a.name.localeCompare(b.name) };
-    const siteFiltersOn = () => !!(siteView.built || siteView.plugin || siteView.status || siteView.host || siteView.cf);
-    const sitesShown = () => siteCache.sites.filter(s => (!siteView.built || siteBuilt(s) === siteView.built) && (!siteView.plugin || sitePlugin(s) === siteView.plugin) && (!siteView.status || (siteView.status === 'attention') === siteAttention(s)) && (!siteView.host || (s.host_account || '(not tied)') === siteView.host) && (!siteView.cf || (siteView.cf === 'yes') === !!s.on_cloudflare)).sort(SITE_SORTS[siteView.sort] || SITE_SORTS.name);
+    const SITE_SORTS = { name: (a, b) => a.name.localeCompare(b.name), newest: (a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')), sync: (a, b) => String(b.last_sync_at || '').localeCompare(String(a.last_sync_at || '')), alias: (a, b) => Number(b.is_alias || 0) - Number(a.is_alias || 0) || a.name.localeCompare(b.name), attention: (a, b) => Number(siteAttention(b)) - Number(siteAttention(a)) || a.name.localeCompare(b.name) };
+    const siteFiltersOn = () => !!(siteView.built || siteView.plugin || siteView.status || siteView.host || siteView.cf || siteView.alias);
+    const sitesShown = () => siteCache.sites.filter(s => (!siteView.built || siteBuilt(s) === siteView.built) && (!siteView.plugin || sitePlugin(s) === siteView.plugin) && (!siteView.status || (siteView.status === 'attention') === siteAttention(s)) && (!siteView.host || (s.host_account || '(not tied)') === siteView.host) && (!siteView.cf || (siteView.cf === 'yes') === !!s.on_cloudflare) && (!siteView.alias || (siteView.alias === 'yes') === !!Number(s.is_alias || 0))).sort(SITE_SORTS[siteView.sort] || SITE_SORTS.name);
     function sitesToolbar(shown) {
         const pick = (key, label, opts) => el('label', {}, label + ' ', el('select', { class: 'site-view', attrs: { 'aria-label': label }, data: { change: 'sites-view', key } }, ...(siteView[key] && !opts.some(([v]) => v === String(siteView[key])) ? opts.concat([[String(siteView[key]), String(siteView[key]) + ' (none now)']]) : opts).map(([v, t]) => el('option', { text: t, attrs: Object.assign({ value: v }, String(siteView[key]) === v ? { selected: 'selected' } : {}) }))));
         const uniq = f => [...new Set(siteCache.sites.map(f))].sort();
-        return el('div', { class: 'bulk-bar' }, pick('sort', 'Sort', [['name', 'Name'], ['newest', 'Newest first'], ['sync', 'Last sync'], ['attention', 'Needs attention first']]), ' ',
+        return el('div', { class: 'bulk-bar' }, pick('sort', 'Sort', [['name', 'Name'], ['newest', 'Newest first'], ['sync', 'Last sync'], ['attention', 'Needs attention first'], ['alias', 'Aliases first']]), ' ',
             pick('built', 'Built with', [['', 'Any']].concat(uniq(siteBuilt).map(v => [v, v]))), ' ', pick('plugin', 'Plugin', [['', 'Any'], ['WordPress plugin', 'WordPress plugin'], ['Piwigo plugin', 'Piwigo plugin'], ['No plugin', 'No plugin']]), ' ',
-            pick('status', 'Status', [['', 'Any'], ['attention', 'Needs attention'], ['ok', 'No problem']]), ' ', pick('host', 'Host', [['', 'Any']].concat(uniq(s => s.host_account || '(not tied)').map(v => [v, v]))), ' ', pick('cf', 'Cloudflare', [['', 'Any'], ['yes', 'On Cloudflare'], ['no', 'Not on Cloudflare']]), ' ',
+            pick('status', 'Status', [['', 'Any'], ['attention', 'Needs attention'], ['ok', 'No problem']]), ' ', pick('host', 'Host', [['', 'Any']].concat(uniq(s => s.host_account || '(not tied)').map(v => [v, v]))), ' ', pick('cf', 'Cloudflare', [['', 'Any'], ['yes', 'On Cloudflare'], ['no', 'Not on Cloudflare']]), ' ', pick('alias', 'Alias', [['', 'Any'], ['yes', 'Aliases only'], ['no', 'Not aliases']]), ' ',
             siteFiltersOn() ? smallButton('Clear filters', 'sites-view-clear', '') : null, ' ', el('small', { class: 'text-muted', text: shown.length + ' of ' + siteCache.sites.length + ' shown' }));
     }
     const setSiteView = (key, value) => { siteView[key] = value; try { localStorage.setItem('sw-site-view', JSON.stringify(siteView)); } catch (x) { /* private window: the choice lasts until the page reloads */ } rerenderSites(); };
@@ -3060,7 +3060,7 @@
         'traffic-sync': async t => { try { const r = await apiRequest('POST', '/traffic/sync', Number(t.dataset.id) > 0 ? { site_id: Number(t.dataset.id) } : {}); showToast(r.queued + ' read' + (r.queued === 1 ? '' : 's') + ' queued'); } catch (e) { showToast(e.message, 'error'); } setTimeout(loadTraffic, 20000); },
         'sites-bulk': () => runBulk(false),
         'sites-bulk-all': () => runBulk(true),
-        'sites-view-clear': () => { Object.assign(siteView, { built: '', plugin: '', status: '', host: '' , cf: '' }); setSiteView('sort', siteView.sort); },
+        'sites-view-clear': () => { Object.assign(siteView, { built: '', plugin: '', status: '', host: '' , cf: '', alias: '' }); setSiteView('sort', siteView.sort); },
         'audit-all': async () => {
             if (!confirm('Start a site audit of ALL ' + siteList.length + ' sites? They run as workers are free, up to the limit at once; the rest wait their turn.')) return;
             try {
