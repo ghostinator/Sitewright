@@ -303,8 +303,8 @@
     }
     /** The open problems as a list: a badge, the site (when more than one site is shown), the text and an Open button to the page that fixes it. */
     function attentionList(items, showSite) {
-        return items.length ? el('ul', { class: 'attn-list' }, ...items.map(i => el('li', {}, el('span', { class: 'badge ' + (i.level === 'bad' ? 'badge-bad' : ''), text: i.level === 'bad' ? 'urgent' : 'look' }), ' ',
-            showSite ? el('strong', { text: i.name + ': ' }) : null, i.text, ' ', el('button', { class: 'btn btn-sm btn-secondary', text: 'Open', attrs: { type: 'button' }, data: { action: 'attention-go', id: i.site_id, go: i.go } })))) : muted('Nothing needs attention in what Sitewright has read. A site with no readings yet is not listed.');
+        return items.length ? el('ul', { class: 'attn-list' }, ...items.map(i => el('li', {}, el('span', { class: 'badge ' + (i.level === 'bad' ? 'badge-bad' : ''), text: i.level === 'bad' ? 'urgent' : 'look' }),
+            el('span', { class: 'attn-text' }, showSite ? el('strong', { text: i.name + ': ' }) : null, i.text), el('button', { class: 'btn btn-sm btn-secondary', text: 'Open', attrs: { type: 'button' }, data: { action: 'attention-go', id: i.site_id, go: i.go } })))) : muted('Nothing needs attention in what Sitewright has read. A site with no readings yet is not listed.');
     }
     /** One site's header on the dashboard: where it runs (host, Cloudflare, Workers, Pages, databases) and when that was read. */
     function renderSiteRuns() {
@@ -1904,14 +1904,13 @@
         const tableOf = list => {
         const head = el('thead', {}, el('tr', {}, ...['Site', 'Latest score', 'Watched pages', 'Updates waiting', 'Visits (GA, 7d)', 'Impressions (28d)', 'Clicks (28d)', '404s (30d)'].concat(healthState.data ? ['Runs on', 'Health'] : []).map(h => el('th', { text: h, attrs: { scope: 'col' } }))));
         const body = el('tbody', {}, ...list.map(s => el('tr', {},
-            el('td', {}, el('button', { class: 'btn-link', text: s.name, attrs: { type: 'button' }, data: { pickSite: s.id } }), ' ', Number(s.plugin) ? null : el('span', { class: 'badge', text: 'no plugin' }), el('br'),
-                el('small', { class: 'text-muted break-all', text: s.base_url + (s.last_analyzed_at ? ' | analysed ' + s.last_analyzed_at : '') })),
+            el('td', { class: 'site-cell', attrs: { title: s.base_url + (s.last_analyzed_at ? ' | analysed ' + s.last_analyzed_at : '') } }, el('button', { class: 'btn-link', text: s.name, attrs: { type: 'button' }, data: { pickSite: s.id } }), ' ', Number(s.plugin) ? null : el('span', { class: 'badge', text: 'no plugin' })),
             el('td', { text: s.last_score === null || s.last_score === undefined ? '–' : String(s.last_score) }),
             el('td', {}, s.watched ? String(s.watched) : '–', ...(Number(s.down) > 0 ? [' ', el('span', { class: 'badge badge-bad', text: s.down + ' down' })] : [])),
             el('td', {}, s.updates === null || s.updates === undefined ? '–' : s.updates.length ? el('span', { class: 'badge badge-bad', text: s.updates.join(', ') }) : el('span', { class: 'badge badge-ok', text: 'none' })),
             el('td', { text: num(s.sessions) }), el('td', { text: num(s.impressions) }), el('td', { text: num(s.clicks) }), el('td', { text: num(s.not_found) }),
             ...(healthState.data ? [el('td', { text: runsOn(healthSite(s.id)) }), el('td', {}, healthSite(s.id) && healthSite(s.id).problems ? el('span', { class: 'badge badge-bad', text: healthSite(s.id).problems + ' to look at' }) : el('span', { class: 'badge badge-ok', text: 'fine so far' }))] : []))));
-        return el('div', { class: 'table-wrap scroll-box scroll-tall' }, el('table', { class: 'data-table' }, head, body));
+        return el('div', { class: 'table-wrap' }, el('table', { class: 'data-table' }, head, body));
         };
         const bad = sites.filter(needsAttention), fine = sites.filter(s => !needsAttention(s));
         setContent(container, bar, bad.length ? draw(bad) : null, fine.length ? el('details', { class: 'fine-sites' + (bad.length ? '' : ' fine-all'), attrs: bad.length ? {} : { open: '' } }, el('summary', { text: fine.length === 1 ? '1 site is fine' : fine.length + ' sites are fine' }), draw(fine)) : null);

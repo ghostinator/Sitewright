@@ -980,3 +980,9 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--primary-c
 .lg::before { content: ""; display: inline-block; width: 18px; height: 0; border-top: 3px solid var(--primary-color); margin-right: 6px; vertical-align: middle; }
 .lg2::before { border-top: 2px dashed var(--text); opacity: .6; }
 @media (max-width: 600px) { .trend-block { overflow-x: auto; } .trend-block .trend { width: 640px; max-width: none; } }
+
+/* Overview: one aligned line per problem, and one line per site */
+.attn-list li { display: grid; grid-template-columns: 4.5rem 1fr auto; align-items: start; gap: 12px; }
+.attn-list .badge { justify-self: start; }
+.attn-list .btn { margin-left: 0; }
+.data-table td.site-cell { white-space: nowrap; min-width: 12rem; }
