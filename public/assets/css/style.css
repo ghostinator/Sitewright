@@ -986,3 +986,5 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--primary-c
 .attn-list .badge { justify-self: start; }
 .attn-list .btn { margin-left: 0; }
 .data-table td.site-cell { white-space: nowrap; min-width: 12rem; }
+.data-table td.runs-cell { max-width: 16rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.data-table td.nowrap, .data-table td .badge { white-space: nowrap; }

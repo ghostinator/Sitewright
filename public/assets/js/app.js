@@ -1909,7 +1909,7 @@
             el('td', {}, s.watched ? String(s.watched) : '–', ...(Number(s.down) > 0 ? [' ', el('span', { class: 'badge badge-bad', text: s.down + ' down' })] : [])),
             el('td', {}, s.updates === null || s.updates === undefined ? '–' : s.updates.length ? el('span', { class: 'badge badge-bad', text: s.updates.join(', ') }) : el('span', { class: 'badge badge-ok', text: 'none' })),
             el('td', { text: num(s.sessions) }), el('td', { text: num(s.impressions) }), el('td', { text: num(s.clicks) }), el('td', { text: num(s.not_found) }),
-            ...(healthState.data ? [el('td', { text: runsOn(healthSite(s.id)) }), el('td', {}, healthSite(s.id) && healthSite(s.id).problems ? el('span', { class: 'badge badge-bad', text: healthSite(s.id).problems + ' to look at' }) : el('span', { class: 'badge badge-ok', text: 'fine so far' }))] : []))));
+            ...(healthState.data ? [el('td', { class: 'runs-cell', text: runsOn(healthSite(s.id)), attrs: { title: runsOn(healthSite(s.id)) } }), el('td', { class: 'nowrap' }, healthSite(s.id) && healthSite(s.id).problems ? el('span', { class: 'badge badge-bad', text: healthSite(s.id).problems + ' to look at' }) : el('span', { class: 'badge badge-ok', text: 'fine so far' }))] : []))));
         return el('div', { class: 'table-wrap' }, el('table', { class: 'data-table' }, head, body));
         };
         const bad = sites.filter(needsAttention), fine = sites.filter(s => !needsAttention(s));
