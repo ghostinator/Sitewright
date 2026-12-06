@@ -271,15 +271,15 @@
 
     const smallButton = (label, action, id, cls) => el('button', { class: 'btn btn-sm ' + (cls || 'btn-secondary'), text: label, attrs: { type: 'button' }, data: { action, id } });
     // ---- saved views: a person's named sort and filter choices, kept on the server for them (any table or list; the Sites list uses it too)
-    const viewCache = {};
+    const viewCache = {}, viewPicked = {};   // the views a person has fetched, and the one chosen last (the toolbar is redrawn when a view is applied)
     function viewsControl(key, getState, applyState) {
         const wrap = el('span', { class: 'views-ctl' }), sel = el('select', { class: 'views-sel', attrs: { 'aria-label': 'Saved views' } }, el('option', { text: 'Saved views', attrs: { value: '' } })), save = smallButton('Save this view', 'noop', '', 'btn-secondary'), del = smallButton('Delete view', 'noop', '', 'btn-secondary'); del.hidden = true;
         let views = viewCache[key] || [];
-        const fill = () => { sel.replaceChildren(el('option', { text: views.length ? 'Saved views' : 'No saved views', attrs: { value: '' } }), ...views.map(v => el('option', { text: v.name, attrs: { value: v.name } }))); del.hidden = true; };
+        const fill = () => { sel.replaceChildren(el('option', { text: views.length ? 'Saved views' : 'No saved views', attrs: { value: '' } }), ...views.map(v => el('option', { text: v.name, attrs: { value: v.name } }))); const keep = views.find(v => v.name === viewPicked[key]); if (keep) sel.value = keep.name; del.hidden = !keep; };
         const load = async () => { try { views = (await apiRequest('GET', '/views?key=' + encodeURIComponent(key))).views || []; } catch (e) { views = []; } viewCache[key] = views; fill(); };
-        sel.addEventListener('change', () => { const v = views.find(x => x.name === sel.value); del.hidden = !v; if (v) applyState(v.state); });
-        save.dataset.action = ''; save.addEventListener('click', async () => { const name = (prompt('Name this view (the sort and filter choices now on screen):') || '').trim(); if (!name) return; try { await apiRequest('POST', '/views', { key, name, state: getState() }); showToast('View saved'); await load(); sel.value = name; del.hidden = false; } catch (e) { showToast(e.message, 'error'); } });
-        del.dataset.action = ''; del.addEventListener('click', async () => { if (!sel.value || !confirm('Delete the view "' + sel.value + '"?')) return; try { await apiRequest('POST', '/views/delete', { key, name: sel.value }); showToast('View deleted'); await load(); } catch (e) { showToast(e.message, 'error'); } });
+        sel.addEventListener('change', () => { const v = views.find(x => x.name === sel.value); viewPicked[key] = v ? v.name : ''; del.hidden = !v; if (v) applyState(v.state); });
+        save.dataset.action = ''; save.addEventListener('click', async () => { const name = (prompt('Name this view (the sort and filter choices now on screen):') || '').trim(); if (!name) return; try { await apiRequest('POST', '/views', { key, name, state: getState() }); showToast('View saved'); viewPicked[key] = name; await load(); } catch (e) { showToast(e.message, 'error'); } });
+        del.dataset.action = ''; del.addEventListener('click', async () => { if (!sel.value || !confirm('Delete the view "' + sel.value + '"?')) return; try { await apiRequest('POST', '/views/delete', { key, name: sel.value }); showToast('View deleted'); viewPicked[key] = ''; await load(); } catch (e) { showToast(e.message, 'error'); } });
         wrap.append(sel, ' ', save, ' ', del); fill(); if (!viewCache[key]) load(); return wrap;
     }
 
