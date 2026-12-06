@@ -161,6 +161,7 @@ body {
     flex: 1;
     margin-left: 260px;
     padding: 0;
+    min-width: 0;
 }
 
 .top-bar {
