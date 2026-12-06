@@ -992,3 +992,10 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--primary-c
 #view-dashboard .data-table th { white-space: normal; line-height: 1.2; vertical-align: bottom; }
 .data-table td.runs-cell { max-width: 10rem; }
 .data-table td.site-cell { min-width: 9rem; }
+
+@media (max-width: 600px) {
+    .list-item-actions { max-width: 100%; }
+    details.row-more { display: block; max-width: 100%; }
+    .row-more-body { max-width: 100%; }
+    .row-more-body .btn { white-space: normal; }
+}
