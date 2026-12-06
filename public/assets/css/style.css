@@ -979,3 +979,4 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--primary-c
 .trend-legend { display: flex; gap: 16px; font-size: .85em; margin-bottom: 4px; }
 .lg::before { content: ""; display: inline-block; width: 18px; height: 0; border-top: 3px solid var(--primary-color); margin-right: 6px; vertical-align: middle; }
 .lg2::before { border-top: 2px dashed var(--text); opacity: .6; }
+@media (max-width: 600px) { .trend-block { overflow-x: auto; } .trend-block .trend { width: 640px; max-width: none; } }
