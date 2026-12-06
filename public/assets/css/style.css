@@ -988,3 +988,7 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--primary-c
 .data-table td.site-cell { white-space: nowrap; min-width: 12rem; }
 .data-table td.runs-cell { max-width: 16rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .data-table td.nowrap, .data-table td .badge { white-space: nowrap; }
+#view-dashboard .data-table th, #view-dashboard .data-table td { padding-left: 8px; padding-right: 8px; }
+#view-dashboard .data-table th { white-space: normal; line-height: 1.2; vertical-align: bottom; }
+.data-table td.runs-cell { max-width: 10rem; }
+.data-table td.site-cell { min-width: 9rem; }
