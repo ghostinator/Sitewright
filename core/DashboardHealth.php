@@ -75,7 +75,7 @@ final class DashboardHealth
     }
 
     /** Host kinds that go to the alert channels (the others already have their own event). */
-    private const ALERT_KINDS = ['disk', 'backup', 'container', 'containers', 'service', 'scan'];
+    private const ALERT_KINDS = ['disk', 'backup', 'certificate', 'container', 'containers', 'service', 'scan'];
 
     /** About once an hour: sends each open host problem to the alert channels if the owner turned on the "host_problem" event (off by default). The same problem is held back for a day (see AlertPolicy). */
     public static function alertDue(?int $now = null): int

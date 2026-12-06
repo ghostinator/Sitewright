@@ -299,8 +299,12 @@
         const box = document.getElementById('attention-list'), title = document.getElementById('attention-title'); if (!box) return;
         if (!healthState.data) { box.classList.add('hidden'); if (title) title.textContent = 'Quick Actions'; return; }
         const items = (healthState.data.items || []).filter(i => !siteId || i.site_id === siteId); box.classList.remove('hidden'); if (title) title.textContent = 'Needs attention';
-        setContent(box, items.length ? el('ul', { class: 'attn-list' }, ...items.map(i => el('li', {}, el('span', { class: 'badge ' + (i.level === 'bad' ? 'badge-bad' : ''), text: i.level === 'bad' ? 'urgent' : 'look' }), ' ',
-            siteId ? null : el('strong', { text: i.name + ': ' }), i.text, ' ', el('button', { class: 'btn btn-sm btn-secondary', text: 'Open', attrs: { type: 'button' }, data: { action: 'attention-go', id: i.site_id, go: i.go } })))) : muted('Nothing needs attention in what Sitewright has read. A site with no readings yet is not listed.'));
+        setContent(box, attentionList(items, !siteId));
+    }
+    /** The open problems as a list: a badge, the site (when more than one site is shown), the text and an Open button to the page that fixes it. */
+    function attentionList(items, showSite) {
+        return items.length ? el('ul', { class: 'attn-list' }, ...items.map(i => el('li', {}, el('span', { class: 'badge ' + (i.level === 'bad' ? 'badge-bad' : ''), text: i.level === 'bad' ? 'urgent' : 'look' }), ' ',
+            showSite ? el('strong', { text: i.name + ': ' }) : null, i.text, ' ', el('button', { class: 'btn btn-sm btn-secondary', text: 'Open', attrs: { type: 'button' }, data: { action: 'attention-go', id: i.site_id, go: i.go } })))) : muted('Nothing needs attention in what Sitewright has read. A site with no readings yet is not listed.');
     }
     /** One site's header on the dashboard: where it runs (host, Cloudflare, Workers, Pages, databases) and when that was read. */
     function renderSiteRuns() {
@@ -2428,6 +2432,8 @@
         try {
             const d = await apiRequest('GET', '/alerts?limit=100' + (f && f.value ? '&outcome=' + encodeURIComponent(f.value) : ''));
             renderAlertSummary(sumBox, d, siteList); renderAlertLog(logBox, d);
+            const open = document.getElementById('alerts-open');
+            if (open) { if (isAdmin()) { try { healthState.data = await apiRequest('GET', '/dashboard/health'); } catch (e) { /* keep what was read before */ } } setContent(open, el('h4', { text: 'Open now' }), muted('Problems Sitewright can see right now: a disk 85% full or more, a certificate close to expiring, a backup more than a week old, a stopped container or a missing daily scan. Each one is also sent to your alert channels, at most once a day, when the host problems event is on in Settings.'), healthState.data ? attentionList((healthState.data.items || []).filter(i => !siteId || i.site_id === siteId), !siteId) : muted('Only administrators can see these.')); }
         } catch (e) { showError(sumBox, 'Could not load alerts: ' + e.message); }
     }
     const AUDIT_DETAILS_EMPTY = 'Nothing opened yet. Choose View on an audit in the history above to see its report here: the problems found, what to fix first, and the lowest-scoring pages.';

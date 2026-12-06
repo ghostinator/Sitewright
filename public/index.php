@@ -476,6 +476,7 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
                 <div class="view" id="view-alerts"><div class="card">
                     <h3>Alerts</h3>
                     <details class="fold"><summary>How alerts work</summary><p class="text-muted">Everything Sitewright wanted to tell you, and what it did about each one. Use this page to see why you got (or did not get) a message, pause alerts while you work on a site, or switch to a calmer setup.</p></details>
+                    <div id="alerts-open" class="list-area"></div>
                     <div id="alerts-summary" class="list-area"></div>
                     <h4>History</h4>
                     <label class="inline-label" for="alert-outcome">Show</label>
