@@ -1505,25 +1505,43 @@
      * A line chart with a value scale (0 to a round top, three gridlines), dates under it and a tooltip on every day, so the line always says what it shows.
      * values = one number per day; dates = the matching "YYYY-MM-DD" strings (optional).
      */
-    function trendSvg(values, label, dates) {
+    function trendSvg(values, label, dates, second) {
         const v = (values || []).map(Number).filter(Number.isFinite); if (v.length < 2) return null;
-        const W = 560, H = 190, L = 46, R = 12, T = 10, B = 26, top = niceMax(Math.max(...v)), step = (W - L - R) / (v.length - 1);
+        const w = second && second.values && second.values.length === v.length ? second.values.map(Number) : null;
+        const W = 960, H = 300, L = 52, R = 14, T = 14, B = 30, top = niceMax(Math.max(...v, ...(w || []))), step = (W - L - R) / (v.length - 1);
         const X = i => L + i * step, Y = x => T + (H - T - B) * (1 - x / top);
         const svg = document.createElementNS(SVG_NS, 'svg');
         for (const [k, val] of Object.entries({ class: 'trend', viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': label + (dates ? ' from ' + dates[0] + ' to ' + dates[dates.length - 1] : '') + ': ' + v.map(fmtInt).join(', ') })) svg.setAttribute(k, String(val));
         const node = (name, attrs, text) => { const n = document.createElementNS(SVG_NS, name); for (const [k, val] of Object.entries(attrs || {})) n.setAttribute(k, String(val)); if (text !== undefined) n.textContent = text; return n; };
-        for (const f of [0, 0.5, 1]) {
+        for (const f of [0, 0.25, 0.5, 0.75, 1]) {
             const y = Y(top * f).toFixed(1);
             svg.append(node('line', { class: 'trend-grid', x1: L, x2: W - R, y1: y, y2: y }), node('text', { class: 'trend-axis', x: L - 6, y: Number(y) + 4, 'text-anchor': 'end' }, axisNum(top * f)));
         }
         if (dates && dates.length === v.length) {
-            const ix = [0, Math.floor((v.length - 1) / 2), v.length - 1];
-            ix.forEach((i, n) => svg.append(node('text', { class: 'trend-axis', x: X(i).toFixed(1), y: H - 8, 'text-anchor': n === 0 ? 'start' : n === 2 ? 'end' : 'middle' }, String(dates[i]).slice(5))));
+            const n = Math.min(v.length, 8), ix = [...new Set(Array.from({ length: n }, (_, k) => Math.round(k * (v.length - 1) / (n - 1))))];
+            ix.forEach((i, k) => { svg.append(node('line', { class: 'trend-tick', x1: X(i).toFixed(1), x2: X(i).toFixed(1), y1: H - B, y2: H - B + 4 }), node('text', { class: 'trend-axis', x: X(i).toFixed(1), y: H - 8, 'text-anchor': k === 0 ? 'start' : k === ix.length - 1 ? 'end' : 'middle' }, String(dates[i]).slice(5))); });
         }
-        svg.append(node('polyline', { points: v.map((x, i) => X(i).toFixed(1) + ',' + Y(x).toFixed(1)).join(' ') }));
-        v.forEach((x, i) => svg.append(node('circle', { class: 'trend-dot', cx: X(i).toFixed(1), cy: Y(x).toFixed(1), r: 5 }, undefined)));
-        [...svg.querySelectorAll('circle')].forEach((c, i) => c.append(node('title', {}, (dates && dates[i] ? dates[i] + ': ' : 'Day ' + (i + 1) + ': ') + fmtInt(v[i]))));
+        const pts = a => a.map((x, i) => X(i).toFixed(1) + ',' + Y(x).toFixed(1)).join(' ');
+        svg.append(node('polygon', { class: 'trend-area', points: X(0).toFixed(1) + ',' + Y(0).toFixed(1) + ' ' + pts(v) + ' ' + X(v.length - 1).toFixed(1) + ',' + Y(0).toFixed(1) }));
+        if (w) svg.append(node('polyline', { class: 'trend-line2', points: pts(w) }));
+        svg.append(node('polyline', { points: pts(v) }));
+        const lo = v.indexOf(Math.min(...v)), hi = v.indexOf(Math.max(...v));
+        v.forEach((x, i) => {
+            const c = node('circle', { class: 'trend-dot' + (i === hi || i === lo ? ' trend-key' : ''), cx: X(i).toFixed(1), cy: Y(x).toFixed(1), r: 5 });
+            c.append(node('title', {}, (dates && dates[i] ? dates[i] + ': ' : 'Day ' + (i + 1) + ': ') + fmtInt(x) + ' ' + label.toLowerCase().replace(/ per day$/, '') + (w ? ', ' + fmtInt(w[i]) + ' ' + second.label.toLowerCase() : '')));
+            svg.append(c);
+        });
+        if (v.length > 2) svg.append(node('text', { class: 'trend-peak', x: Math.min(Math.max(X(hi), L + 30), W - R - 30).toFixed(1), y: Math.max(Y(v[hi]) - 8, 10).toFixed(1), 'text-anchor': 'middle' }, 'peak ' + fmtInt(v[hi])));
         return svg;
+    }
+    /** A chart with a small legend and a one-line summary (total, daily average, busiest day) under it. */
+    function trendBlock(values, label, dates, second) {
+        const svg = trendSvg(values, label, dates, second); if (!svg) return null;
+        const v = values.map(Number), sum = v.reduce((a, b) => a + b, 0), hi = v.indexOf(Math.max(...v));
+        return el('div', { class: 'trend-block' },
+            el('div', { class: 'trend-legend' }, el('span', { class: 'lg lg1', text: label.replace(/ per day$/, '') }), second ? el('span', { class: 'lg lg2', text: second.label }) : null),
+            svg,
+            el('small', { class: 'text-muted', text: label + ', ' + (dates ? dates[0] + ' to ' + dates[dates.length - 1] + ': ' : '') + fmtInt(sum) + ' in all, ' + fmtInt(Math.round(sum / v.length)) + ' a day on average' + (dates ? ', busiest day ' + dates[hi] + ' (' + fmtInt(v[hi]) + ')' : '') + '.' }));
     }
     /**
      * The Traffic page. All sites: d = {sites:[{id,name,linked,status,last_sync_at,requests,visits,prev_requests,prev_visits}], has_sources}. One site: d = {site_id, sources:[{label,account,zone,host,last_sync_at,status,error,note,since,
@@ -1552,7 +1570,7 @@
             if (!s.days.length) { nodes.push(muted(s.last_sync_at ? 'No traffic recorded yet.' : 'Reading the first numbers now. This takes a minute or two.')); continue; }
             const stat = (label, cur, prev) => el('p', {}, el('strong', { text: label + ': ' + num(cur) }), ' ', el('span', { class: 'text-muted', text: changeText(pctChange(cur, prev)) + ' (the 7 days before)' }));
             nodes.push(stat('Visits, last 7 days', s.last7.visits, s.prev7 ? s.prev7.visits : null), stat('Requests, last 7 days', s.last7.requests, s.prev7 ? s.prev7.requests : null),
-                el('div', {}, trendSvg(s.days.map(x => x[1]), 'Requests per day', s.days.map(x => x[0])), el('br'), el('small', { class: 'text-muted', text: 'Requests per day, ' + s.days[0][0] + ' to ' + s.days[s.days.length - 1][0] + (s.since && s.since > s.days[0][0] ? '' : '') })));
+                el('div', {}, trendBlock(s.days.map(x => x[1]), 'Requests per day', s.days.map(x => x[0]), s.days.every(x => x[2] === null || x[2] === undefined) ? null : { label: 'Visits', values: s.days.map(x => Number(x[2]) || 0) })));
             if (s.paths.length) nodes.push(el('h5', { text: 'Top pages (28 days)' }), capped(['Page', 'Requests'], s.paths.map(([p, n]) => el('tr', {}, el('td', { class: 'break-all', text: p }), el('td', { text: fmtInt(n) })))));
             if (s.referrers.length) nodes.push(el('h5', { text: 'Where visitors came from (28 days)' }), capped(['Referrer', 'Requests'], s.referrers.map(([h, n]) => el('tr', {}, el('td', { class: 'break-all', text: h }), el('td', { text: fmtInt(n) })))));
             else if ((s.unavailable || []).includes('referrers')) nodes.push(muted('Where visitors came from: Cloudflare does not include referrer data for this zone\'s plan, so it cannot be shown here. Search Console and Google Analytics cover it.'));
@@ -1585,7 +1603,7 @@
             const stat = (label, cur, prev) => el('p', {}, el('strong', { text: label + ': ' + num(cur) }), ' ', el('span', { class: 'text-muted', text: changeText(pctChange(cur, prev)) + ' (the 7 days before)' }));
             nodes.push(stat('Sessions, last 7 days', d.last7 && d.last7.sessions, d.prev7 && d.prev7.sessions), stat('Page views, last 7 days', d.last7 && d.last7.views, d.prev7 && d.prev7.views));
             if (d.totals) nodes.push(el('p', {}, el('strong', { text: 'Last 28 days: ' }), num(d.totals.sessions) + ' sessions, ' + num(d.totals.users) + ' people, ' + num(d.totals.views) + ' page views, ' + num(d.totals.engaged) + ' engaged sessions. '), el('small', { class: 'text-muted', text: 'People are counted once over the whole period, so they cannot be added up from the days.' }));
-            nodes.push(el('div', {}, trendSvg(d.days.map(x => x[1]), 'Sessions per day', d.days.map(x => x[0])), el('br'), el('small', { class: 'text-muted', text: 'Sessions per day, ' + d.days[0][0] + ' to ' + d.days[d.days.length - 1][0] + (d.time_zone ? ', days in the property\'s time zone (' + d.time_zone + ')' : '') + '. The newest days can still change.' })));
+            nodes.push(el('div', {}, trendBlock(d.days.map(x => x[1]), 'Sessions per day', d.days.map(x => x[0])), muted((d.time_zone ? 'Days are in the property\'s time zone (' + d.time_zone + '). ' : '') + 'The newest days can still change.')));
             if ((d.pages || []).length) nodes.push(el('h5', { text: 'Top pages (28 days)' }), tableOf(['Page', 'Views', 'People'], d.pages.map(([p, s, u, v]) => el('tr', {}, el('td', { class: 'break-all', text: p }), el('td', { text: fmtInt(v) }), el('td', { text: fmtInt(u) })))));
             if ((d.channels || []).length) nodes.push(el('h5', { text: 'Where sessions came from (28 days)' }), tableOf(['Channel', 'Sessions', 'People'], d.channels.map(([c, s, u]) => el('tr', {}, el('td', { text: c }), el('td', { text: fmtInt(s) }), el('td', { text: fmtInt(u) })))));
         }
@@ -1603,7 +1621,7 @@
         if (!(d.days || []).length) return setContent(container, muted(d.state === 'ok' ? 'Counting is on, and no page views have been counted yet.' : 'Not read from this site yet.'));
         const nodes = [];
         if (d.week) nodes.push(el('p', {}, el('strong', { text: 'Page views, last 7 days: ' + num(d.week.cur) }), ' ', el('span', { class: 'text-muted', text: changeText(pctChange(d.week.cur, d.week.prev)) + ' (the 7 days before)' })));
-        nodes.push(el('div', {}, trendSvg(d.days.map(x => x[1]), 'Page views per day', d.days.map(x => x[0])), el('br'), el('small', { class: 'text-muted', text: 'Page views per day, ' + d.days[0][0] + ' to ' + d.days[d.days.length - 1][0] })));
+        nodes.push(el('div', {}, trendBlock(d.days.map(x => x[1]), 'Page views per day', d.days.map(x => x[0]))));
         if ((d.pages || []).length) nodes.push(el('h5', { text: 'Most viewed pages (28 days)' }), el('div', { class: 'scroll-box' }, tableOf(['Page', 'Views'], d.pages.map(([p, n]) => el('tr', {}, el('td', { class: 'break-all', text: p }), el('td', { text: fmtInt(n) }))))));
         nodes.push(el('small', { class: 'text-muted', text: 'Read ' + (d.fetched_at || 'never') + ' UTC. Counted by the plugin on the site: signed-in users, bots and visitors who send Do Not Track are left out.' }));
         setContent(container, ...nodes);
@@ -1614,7 +1632,7 @@
         if (!f || !d.found) nodes.push(muted(f && d.note ? d.note : 'Not read from the host yet.'));
         else {
             nodes.push(muted(d.month + ': ' + d.requests + ' requests, including bots and crawlers; AI crawler requests ' + (d.ai_hits || 0) + (d.excluded ? '; ' + d.excluded + ' from your own addresses (Settings) left out' : '') + '. Read ' + f.read_at + ' UTC.'));
-            if (days.length > 1) nodes.push(el('div', {}, trendSvg(days.map(x => x[1]), 'Requests per day', days.map(x => x[0])), el('br'), el('small', { class: 'text-muted', text: 'Requests per day, ' + days[0][0] + ' to ' + days[days.length - 1][0] })));
+            if (days.length > 1) nodes.push(el('div', {}, trendBlock(days.map(x => x[1]), 'Requests per day', days.map(x => x[0]))));
             if ((d.top_paths || []).length) nodes.push(el('div', { class: 'scroll-box' }, tableOf(['Page', 'Requests'], d.top_paths.slice(0, 10).map(r => el('tr', {}, el('td', { class: 'break-all', text: r.path }), el('td', { text: fmtInt(r.count) }))))));
             if ((d.bots || []).length) nodes.push(muted('Crawlers and bots: ' + d.bots.map(r => r.name + ' ' + r.count).join(', ') + '.'));
         }
