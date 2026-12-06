@@ -215,7 +215,7 @@ final class CloudflareSnapshot
     {
         $hours = (int)Config::get('cloudflare.refresh_hours'); if ($hours <= 0 || !CloudflareEdit::configured()) { return 0; }
         $db = Database::getInstance(); $n = 0;
-        $due = $db->fetchAll('SELECT s.id FROM `' . $db->t('sites') . '` s LEFT JOIN (SELECT site_id, MAX(fetched_at) f FROM `' . $db->t('cloudflare_snapshot') . "` GROUP BY site_id) c ON c.site_id = s.id WHERE c.f IS NULL OR c.f < UTC_TIMESTAMP() - INTERVAL $hours HOUR ORDER BY c.f IS NULL DESC, c.f LIMIT 3");
+        $due = $db->fetchAll('SELECT s.id FROM `' . $db->t('sites') . '` s LEFT JOIN (SELECT site_id, MAX(fetched_at) f FROM `' . $db->t('cloudflare_snapshot') . "` GROUP BY site_id) c ON c.site_id = s.id WHERE s.is_alias = 0 AND (c.f IS NULL OR c.f < UTC_TIMESTAMP() - INTERVAL $hours HOUR) ORDER BY c.f IS NULL DESC, c.f LIMIT 3");
         foreach ($due as $row) { if (self::openJob((int)$row['id']) === null) { Jobs::enqueue('cloudflare_snapshot', ['site_id' => (int)$row['id']], null, 0, 1); $n++; } }
         return $n;
     }

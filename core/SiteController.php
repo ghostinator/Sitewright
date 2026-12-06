@@ -9,7 +9,7 @@ final class SiteController
     public function list(array $params): never
     {
         $db = Database::getInstance();
-        $rows = $db->fetchAll('SELECT s.id, s.name, s.base_url, s.created_at, s.last_sync_at, s.last_status, s.last_error, s.plugin_version, s.sync_enabled, h.name AS host_account, h.kind AS host_kind FROM `' . $db->t('sites') . '` s LEFT JOIN `' . $db->t('hosting_accounts') . '` h ON h.id = s.hosting_account_id ORDER BY s.id');
+        $rows = $db->fetchAll('SELECT s.id, s.name, s.base_url, s.created_at, s.last_sync_at, s.last_status, s.last_error, s.plugin_version, s.sync_enabled, s.is_alias, h.name AS host_account, h.kind AS host_kind FROM `' . $db->t('sites') . '` s LEFT JOIN `' . $db->t('hosting_accounts') . '` h ON h.id = s.hosting_account_id ORDER BY s.id');
         // what each site is built with (read from its home page) decides which connector buttons it gets; an existing connection always keeps its button
         $built = array_column($db->fetchAll('SELECT site_id, found FROM `' . $db->t('site_profile') . "` WHERE field = 'platform'"), 'found', 'site_id');
         $has = static fn (string $t): array => array_flip(array_map('intval', array_column($db->fetchAll('SELECT site_id FROM `' . $db->t($t) . '`'), 'site_id')));
@@ -111,6 +111,17 @@ final class SiteController
         Database::getInstance()->update('sites', ['secret_enc' => Crypto::encrypt($secret, 'site:' . $id), 'sync_enabled' => 1, 'last_status' => 'never', 'last_error' => null], ['id' => $id]);
         Audit::log('site_plugin_enabled', null, '', $site['name']);
         Response::success('The plugin is now expected on this site. Install it, put this secret into it, then tick what to share. The secret is not shown again.', ['secret' => $secret]);
+    }
+
+    /** Mark a site as an alias (it only redirects to another site) or put it back. Aliases skip every check except the domain's expiry date. */
+    public function alias(array $params): never
+    {
+        $id = Validator::id($params['id'] ?? null); $site = $this->find($id);
+        $on = !empty(Request::json()['alias']);
+        $db = Database::getInstance(); $db->update('sites', ['is_alias' => $on ? 1 : 0], ['id' => $id]);
+        if ($on) { $db->delete('site_expiry', ['site_id' => $id, 'kind' => 'cert']); }
+        Audit::log($on ? 'site_alias_on' : 'site_alias_off', null, '', $site['name']);
+        Response::success($on ? 'Marked as an alias: only its domain expiry is watched now' : 'No longer an alias: all checks apply again');
     }
 
     public function sync(array $params): never

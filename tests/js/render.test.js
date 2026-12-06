@@ -408,6 +408,14 @@ test('sites list: a Discourse or Piwigo button appears only on a site detected a
   box.replaceChildren(); SW.renderSites(box, [{ ...base, id: 1, name: 'Tied', platform: 'WordPress', host_account: 'Main', discourse: false, piwigo: false }, { ...base, id: 2, name: 'Loose', platform: 'WordPress', host_account: null, discourse: false, piwigo: false }]); assert.deepEqual([...box.querySelectorAll('.list-item')].map(x => !!x.querySelector('[data-action="host-plugin"]')), [false, true], 'the plugin-on-host (sorted by name: Loose, Tied) button is only for a site tied to a host');
   const p = '<img src=x onerror=alert(1)>'; box.replaceChildren(); SW.renderSites(box, [{ ...base, id: 1, name: p, platform: p, discourse: true, piwigo: true }]); assert.equal(box.querySelectorAll('img').length, 0); assert.ok(box.textContent.includes(p));
 });
+test('sites list: Mark as alias / Not an alias under More, an alias badge, and no host facts line for an alias', () => {
+  const { SW, box } = load();
+  const base = { base_url: 'https://x.example', last_status: 'never', last_sync_at: null, plugin_version: null, last_error: null, sync_enabled: 0 };
+  SW.renderSites(box, [{ ...base, id: 1, name: 'Plain' }, { ...base, id: 2, name: 'Alias', is_alias: 1 }]);
+  const it = [...box.querySelectorAll('.list-item')].reverse(), btn = i => i.querySelector('[data-action="site-alias"]');   // listed by name: Alias, then Plain
+  assert.equal(btn(it[0]).textContent, 'Mark as alias'); assert.equal(btn(it[1]).textContent, 'Not an alias');
+  assert.ok(!/alias/.test(it[0].textContent.replace('Mark as alias', ''))); assert.match(it[1].textContent, /only its domain expiry is watched/);
+});
 test('Search Console: every account is listed with how many properties it sees; each site has a row whose list holds the properties of ALL accounts, grouped by account; the current link is selected; Save and Import now act on the site', () => {
   const { SW, box } = load();
   const state = { configured: true, redirect_uri: 'x', accounts: [{ id: 1, label: 'Personal', status: 'ok', error: null, properties: [{ site_url: 'sc-domain:blog.example', permission: 'siteOwner' }, { site_url: 'https://shop.example/', permission: 'siteFullUser' }] },

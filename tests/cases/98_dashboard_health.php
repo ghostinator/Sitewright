@@ -16,6 +16,10 @@ test('a site row can show its scheduled jobs and mailboxes from the saved host r
     $id = $reset(); $fact($id, 'account', ['cron' => ['offered' => true, 'jobs' => [['when' => '* * * * *', 'runs' => 'php'], ['when' => '0 * * * *', 'runs' => 'sh']]], 'email' => ['offered' => true, 'total' => 5, 'domains' => []]], '2026-12-03 12:00:00'); $r = DashboardHealth::all($NOW); eq([$r['sites'][$id]['cron'], $r['sites'][$id]['mailboxes']], [2, 5]);
 });
 
+test('an alias site is left out of the health list and the sites map', function () use ($reset, $fact, $NOW, $db) {
+    $id = $reset(); $fact($id, 'usage', ['disk' => ['percent' => 99]], '2026-12-03 12:00:00'); eq(count(DashboardHealth::all($NOW)['items']), 1);
+    $db->query("UPDATE sw_sites SET is_alias = 1 WHERE id = $id"); $r = DashboardHealth::all($NOW); eq($r['items'], []); ok(!isset($r['sites'][$id]));
+});
 test('a reading older than a week is not trusted, and no readings means no problems listed', function () use ($reset, $fact, $NOW) {
     $id = $reset(); eq(DashboardHealth::all($NOW)['items'], []); $fact($id, 'usage', ['disk' => ['percent' => 99]], '2026-11-01 12:00:00'); eq(DashboardHealth::all($NOW)['items'], []);
 });

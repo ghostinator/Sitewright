@@ -176,6 +176,7 @@ return [
     ['POST',   '/api/sites/{id}/clarity/pull',  $C . 'ClarityController@pull',         ['role' => 'admin', 'limit' => 'media']],
     ['DELETE', '/api/sites/{id}/clarity',       $C . 'ClarityController@disconnect',  ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/sync',          $C . 'SiteController@sync',      ['role' => 'admin']],
+    ['POST',   '/api/sites/{id}/alias',         $C . 'SiteController@alias',     ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/enable-plugin', $C . 'SiteController@enablePlugin', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/rotate-secret', $C . 'SiteController@rotate',    ['role' => 'admin']],
     ['DELETE', '/api/sites/{id}',               $C . 'SiteController@delete',    ['role' => 'admin']],

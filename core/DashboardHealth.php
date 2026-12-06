@@ -20,7 +20,7 @@ final class DashboardHealth
     public static function all(?int $now = null): array
     {
         $now ??= time(); $db = Database::getInstance(); $items = []; $sites = [];
-        $rows = $db->fetchAll('SELECT s.id, s.name, s.last_status, s.last_error, a.name AS host_account, s.ssh_container, s.ssh_service, a.id AS acct_id, a.kind AS acct_kind, a.ssh_facts, a.ssh_facts_at FROM `' . $db->t('sites') . '` s LEFT JOIN `' . $db->t('hosting_accounts') . '` a ON a.id = s.hosting_account_id ORDER BY s.name');
+        $rows = $db->fetchAll('SELECT s.id, s.name, s.last_status, s.last_error, a.name AS host_account, s.ssh_container, s.ssh_service, a.id AS acct_id, a.kind AS acct_kind, a.ssh_facts, a.ssh_facts_at FROM `' . $db->t('sites') . '` s LEFT JOIN `' . $db->t('hosting_accounts') . '` a ON a.id = s.hosting_account_id WHERE s.is_alias = 0 ORDER BY s.name');
         $add = static function (array $s, string $level, string $kind, string $text, string $go) use (&$items): void { $items[] = ['site_id' => (int)$s['id'], 'name' => (string)$s['name'], 'level' => $level, 'kind' => $kind, 'text' => $text, 'go' => $go]; };
         $facts = []; foreach ($db->fetchAll('SELECT site_id, kind, data_json, read_at FROM `' . $db->t('site_hosting_facts') . '`') as $f) { $facts[(int)$f['site_id']][(string)$f['kind']] = ['d' => (array)json_decode((string)$f['data_json'], true), 'at' => (string)$f['read_at']]; }
         $snap = []; foreach ($db->fetchAll('SELECT site_id, area, data, fetched_at FROM `' . $db->t('cloudflare_snapshot') . "` WHERE area IN ('zone', 'workers', 'dns')") as $r) { $snap[(int)$r['site_id']][(string)$r['area']] = ['d' => $r['data'] === null ? null : json_decode((string)$r['data'], true), 'at' => (string)$r['fetched_at']]; }

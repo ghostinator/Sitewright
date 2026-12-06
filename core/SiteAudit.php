@@ -140,7 +140,7 @@ final class SiteAudit
         if ($days <= 0) { return 0; }
         $db = Database::getInstance();
         $a = $db->t('audits'); $j = $db->t('jobs');
-        foreach ($db->fetchAll('SELECT id, base_url FROM `' . $db->t('sites') . '` ORDER BY id') as $s) {
+        foreach ($db->fetchAll('SELECT id, base_url FROM `' . $db->t('sites') . '` WHERE is_alias = 0 ORDER BY id') as $s) {
             $last = $db->fetchOne("SELECT MAX(created_at) at FROM `$a` WHERE project_id = :p", ['p' => (int)$s['id']]);
             if ($last && $last['at'] !== null && strtotime((string)$last['at']) > time() - $days * 86400) { continue; }
             try { self::start((int)$s['id'], (string)$s['base_url'], null); return 1; } catch (AuditBusyException | \InvalidArgumentException) { continue; } catch (ResponseException) { return 0; }   // the waiting line is full: try again next minute

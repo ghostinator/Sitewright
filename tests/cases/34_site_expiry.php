@@ -58,6 +58,11 @@ test('certificate: a plain-http site has none; a name that resolves to a private
 $RDAP = ['https://data.iana.org/rdap/dns.json' => [200, ['Content-Type' => 'application/json'], json_encode(['services' => [[['test'], ['http://insecure.reg.test/', 'https://rdap.reg.test/']], [['bad tld!'], ['https://x.test/']]]])],
     'https://rdap.reg.test/domain/www.corner.test' => [404, [], '{}'],
     'https://rdap.reg.test/domain/corner.test' => [200, ['Content-Type' => 'application/rdap+json'], json_encode(['events' => [['eventAction' => 'registration', 'eventDate' => '2020-01-01T00:00:00Z'], ['eventAction' => 'expiration', 'eventDate' => '2027-03-01T00:00:00Z']]])]];
+test('an alias is never checked for its certificate, but its domain expiry is still read', function () use ($mk, $certIn, $row, $web, $RDAP, $db, $NOW) {
+    Config::set('sites.rdap_enabled', true); $web($RDAP); $id = $mk(); $certIn(100); SiteExpiry::check($id, $NOW); ok($row($id) !== null, 'a normal site has its certificate read');
+    $db->query("UPDATE sw_sites SET is_alias = 1 WHERE id = $id"); $web($RDAP); SiteExpiry::check($id, $NOW + 1);
+    eq($row($id), null); eq($row($id, 'domain')['state'], 'ok');
+});
 test('domain: the registry is found through IANA, the host is shortened until a registered name answers, and the expiry date is read', function () use ($mk, $certIn, $row, $web, $RDAP, $db, $NOW) {
     Config::set('sites.rdap_enabled', true); $web($RDAP); $id = $mk(); $certIn(100); SiteExpiry::check($id, $NOW);
     $r = $row($id, 'domain'); eq([$r['state'], $r['expires_at'], $r['detail']], ['ok', '2027-03-01 00:00:00', 'Registered as corner.test']);

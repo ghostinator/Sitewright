@@ -323,7 +323,7 @@ final class SiteProfile
         if ($days < 1) { return 0; }
         $db = Database::getInstance();
         $n = 0;
-        foreach ($db->fetchAll('SELECT id FROM `' . $db->t('sites') . '` WHERE profile_at IS NULL OR profile_at < :c', ['c' => gmdate('Y-m-d H:i:s', time() - $days * 86400)]) as $s) {
+        foreach ($db->fetchAll('SELECT id FROM `' . $db->t('sites') . '` WHERE is_alias = 0 AND (profile_at IS NULL OR profile_at < :c)', ['c' => gmdate('Y-m-d H:i:s', time() - $days * 86400)]) as $s) {
             if (self::queueUnlessOpen((int)$s['id'])) { $n++; }
         }
         return $n;

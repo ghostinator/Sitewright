@@ -47,13 +47,13 @@ final class SiteExpiry
     {
         $now ??= time();
         $db = Database::getInstance();
-        $site = $db->fetchOne('SELECT id, name, base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]);
+        $site = $db->fetchOne('SELECT id, name, base_url, is_alias FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $siteId]);
         if (!$site) { return ['cert' => 'error', 'domain' => 'error']; }
         $host = strtolower((string)parse_url((string)$site['base_url'], PHP_URL_HOST));
         $https = strtolower((string)parse_url((string)$site['base_url'], PHP_URL_SCHEME)) === 'https';
         $out = ['cert' => 'skipped', 'domain' => 'skipped'];
         try {
-            if ($https) { $out['cert'] = self::checkCert($site, $host, $now); }
+            if ($https && !(int)$site['is_alias']) { $out['cert'] = self::checkCert($site, $host, $now); }
             else { $db->delete('site_expiry', ['site_id' => $siteId, 'kind' => 'cert']); }
         } catch (\Throwable $e) {
             Logger::warn('site_expiry_failed', ['site' => $siteId, 'kind' => 'cert', 'error' => get_class($e)]);

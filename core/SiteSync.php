@@ -157,7 +157,7 @@ final class SiteSync
         $db = Database::getInstance();
         $every = max(1, (int)Config::get('sites.sync_minutes'));
         $n = 0;
-        foreach ($db->fetchAll('SELECT id FROM `' . $db->t('sites') . "` WHERE sync_enabled = 1 AND (sync_requested = 1 OR last_sync_at IS NULL OR last_sync_at < NOW() - INTERVAL $every MINUTE)") as $s) {
+        foreach ($db->fetchAll('SELECT id FROM `' . $db->t('sites') . "` WHERE sync_enabled = 1 AND is_alias = 0 AND (sync_requested = 1 OR last_sync_at IS NULL OR last_sync_at < NOW() - INTERVAL $every MINUTE)") as $s) {
             $payload = (string)json_encode(['site_id' => (int)$s['id']]);
             $open = $db->fetchOne('SELECT 1 x FROM `' . $db->t('jobs') . "` WHERE type = 'site_sync' AND status IN ('queued','running') AND payload = :p", ['p' => $payload]);
             if (!$open) { Jobs::enqueue('site_sync', ['site_id' => (int)$s['id']], null, 0, 2); $n++; }
