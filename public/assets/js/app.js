@@ -254,11 +254,12 @@
             el('div', { class: 'list-area' }, ...(rows.length ? rows : [muted('No keyword data yet. Add or import data through the API.')])));
     }
 
-    function render404Logs(container, data) {
-        if (!data.logs.length) return setContent(container, muted('No entries in the 404 log.'));
-        setContent(container, ...data.logs.map(l => listItem([
+    function render404Logs(container, data, append) {
+        if (!data.logs.length && !append) return setContent(container, muted('No entries in the 404 log.'));
+        const rows = data.logs.map(l => listItem([
             el('strong', { class: 'break-all', text: l.uri }), sampleBadge(l), el('br'),
-            el('small', { class: 'text-muted', text: 'Hits: ' + l.hits + ' | Last: ' + l.last_accessed })], [deleteButton('delete-404', l.id)])));
+            el('small', { class: 'text-muted', text: 'Hits: ' + l.hits + ' | Last: ' + l.last_accessed })], [deleteButton('delete-404', l.id)]));
+        if (append) container.append(...rows); else setContent(container, ...rows);
     }
 
     function renderRedirections(container, rules) {
@@ -269,6 +270,19 @@
     }
 
     const smallButton = (label, action, id, cls) => el('button', { class: 'btn btn-sm ' + (cls || 'btn-secondary'), text: label, attrs: { type: 'button' }, data: { action, id } });
+    // ---- saved views: a person's named sort and filter choices, kept on the server for them (any table or list; the Sites list uses it too)
+    const viewCache = {};
+    function viewsControl(key, getState, applyState) {
+        const wrap = el('span', { class: 'views-ctl' }), sel = el('select', { class: 'views-sel', attrs: { 'aria-label': 'Saved views' } }, el('option', { text: 'Saved views', attrs: { value: '' } })), save = smallButton('Save this view', 'noop', '', 'btn-secondary'), del = smallButton('Delete view', 'noop', '', 'btn-secondary'); del.hidden = true;
+        let views = viewCache[key] || [];
+        const fill = () => { sel.replaceChildren(el('option', { text: views.length ? 'Saved views' : 'No saved views', attrs: { value: '' } }), ...views.map(v => el('option', { text: v.name, attrs: { value: v.name } }))); del.hidden = true; };
+        const load = async () => { try { views = (await apiRequest('GET', '/views?key=' + encodeURIComponent(key))).views || []; } catch (e) { views = []; } viewCache[key] = views; fill(); };
+        sel.addEventListener('change', () => { const v = views.find(x => x.name === sel.value); del.hidden = !v; if (v) applyState(v.state); });
+        save.dataset.action = ''; save.addEventListener('click', async () => { const name = (prompt('Name this view (the sort and filter choices now on screen):') || '').trim(); if (!name) return; try { await apiRequest('POST', '/views', { key, name, state: getState() }); showToast('View saved'); await load(); sel.value = name; del.hidden = false; } catch (e) { showToast(e.message, 'error'); } });
+        del.dataset.action = ''; del.addEventListener('click', async () => { if (!sel.value || !confirm('Delete the view "' + sel.value + '"?')) return; try { await apiRequest('POST', '/views/delete', { key, name: sel.value }); showToast('View deleted'); await load(); } catch (e) { showToast(e.message, 'error'); } });
+        wrap.append(sel, ' ', save, ' ', del); fill(); if (!viewCache[key]) load(); return wrap;
+    }
+
 
     function renderUsers(container, users, meId) {
         if (!users.length) return setContent(container, muted('No users.'));
@@ -327,10 +341,11 @@
         return el('div', { class: 'bulk-bar' }, pick('sort', 'Sort', [['name', 'Name'], ['newest', 'Newest first'], ['sync', 'Last sync'], ['attention', 'Needs attention first'], ['alias', 'Aliases first']]), ' ',
             pick('built', 'Built with', [['', 'Any']].concat(uniq(siteBuilt).map(v => [v, v]))), ' ', pick('plugin', 'Plugin', [['', 'Any'], ['WordPress plugin', 'WordPress plugin'], ['Piwigo plugin', 'Piwigo plugin'], ['No plugin', 'No plugin']]), ' ',
             pick('status', 'Status', [['', 'Any'], ['attention', 'Needs attention'], ['ok', 'No problem']]), ' ', pick('host', 'Host', [['', 'Any']].concat(uniq(s => s.host_account || '(not tied)').map(v => [v, v]))), ' ', pick('cf', 'Cloudflare', [['', 'Any'], ['yes', 'On Cloudflare'], ['no', 'Not on Cloudflare']]), ' ', pick('alias', 'Alias', [['', 'Any'], ['yes', 'Aliases only'], ['no', 'Not aliases']]), ' ',
-            siteFiltersOn() ? smallButton('Clear filters', 'sites-view-clear', '') : null, ' ', el('small', { class: 'text-muted', text: shown.length + ' of ' + siteCache.sites.length + ' shown' }));
+            siteFiltersOn() ? smallButton('Clear filters', 'sites-view-clear', '') : null, ' ', typeof viewsControl === 'function' && siteViews.ctl ? siteViews.ctl() : null, ' ', exportLink('/sites', 'Export all sites (CSV)'), ' ', el('small', { class: 'text-muted', text: shown.length + ' of ' + siteCache.sites.length + ' shown' }));
     }
+    const siteViews = { ctl: () => viewsControl('sites', () => Object.assign({}, siteView), v => { Object.assign(siteView, { sort: 'name', built: '', plugin: '', status: '', host: '', cf: '', alias: '' }, v); setSiteView('sort', siteView.sort); }) };
     const setSiteView = (key, value) => { siteView[key] = value; try { localStorage.setItem('sw-site-view', JSON.stringify(siteView)); } catch (x) { /* private window: the choice lasts until the page reloads */ } rerenderSites(); };
-    const rerenderSites = () => { const box = siteCache.box || document.getElementById('sites-list'); if (box) renderSites(box, siteCache.sites, siteCache.cf); };
+    const rerenderSites = () => { const box = siteCache.box || document.getElementById('sites-list'); if (box) { renderSites(box, siteCache.sites, siteCache.cf); try { syncExportLinks(); } catch (e) { /* the page is not set up yet (only in the tests) */ } } };
     /** A site row keeps Setup guide and Sync now in view; the rest (connectors, secrets, Delete) sit behind "More". */
     function rowActions(btns) {
         const keep = b => ['site-profile', 'site-sync'].includes(b.dataset.action), rest = btns.filter(b => !keep(b));
@@ -353,7 +368,7 @@
                 : s.base_url + ' | last sync: ' + (s.last_sync_at || 'never') + (s.plugin_version ? ' | plugin ' + s.plugin_version : '') }),
             Number(s.is_alias) ? el('div', {}, el('small', { class: 'text-muted', text: 'Alias: it only redirects to another site, so only its domain expiry is watched.' })) : siteFacts(s.id),
             s.last_error ? el('div', { class: 'alert alert-error', text: s.last_error }) : null],
-            rowActions([smallButton('Setup guide', 'site-profile', s.id, 'btn-primary')].concat(Number(s.sync_enabled) === 0 ? [].concat(s.discourse ? [smallButton('Discourse', 'discourse-open', s.id)] : [], s.piwigo ? [smallButton('Piwigo', 'piwigo-open', s.id)] : [], /WordPress/i.test(s.platform || '') ? [smallButton('Connect plugin', 'site-enable-plugin', s.id)] : []) : [smallButton('Sync now', 'site-sync', s.id), smallButton('New secret', 'site-rotate', s.id)]).concat(s.host_account && s.host_kind !== 'ssh' ? [smallButton('Plugin on host', 'host-plugin', s.id)] : []).concat(cloudflareReady ? [smallButton('Cloudflare', 'cloudflare-open', s.id)] : []).concat([smallButton('Clarity', 'clarity-open', s.id)]).concat([smallButton(Number(s.is_alias) ? 'Not an alias' : 'Mark as alias', 'site-alias', s.id), deleteButton('delete-site', s.id)])))));
+            rowActions([smallButton('Setup guide', 'site-profile', s.id, 'btn-primary')].concat(Number(s.sync_enabled) === 0 ? [].concat(s.discourse ? [smallButton('Discourse', 'discourse-open', s.id)] : [], s.piwigo ? [smallButton('Piwigo', 'piwigo-open', s.id)] : [], /WordPress/i.test(s.platform || '') ? [smallButton('Connect plugin', 'site-enable-plugin', s.id)] : []) : [smallButton('Sync now', 'site-sync', s.id), smallButton('New secret', 'site-rotate', s.id)]).concat(s.host_account && s.host_kind !== 'ssh' ? [smallButton('Plugin on host', 'host-plugin', s.id)] : []).concat(cloudflareReady ? [smallButton('Cloudflare', 'cloudflare-open', s.id)] : []).concat([smallButton('Clarity', 'clarity-open', s.id)]).concat([smallButton(Number(s.is_alias) ? 'Not an alias' : 'Mark as alias', 'site-alias', s.id), smallButton('History', 'site-history', s.id), deleteButton('delete-site', s.id)])))));
     }
 
     const DISCOURSE_STATS = [['topics_count', 'Topics'], ['posts_count', 'Posts'], ['users_count', 'Members'], ['active_users_30_days', 'Active in 30 days'], ['topics_7_days', 'New topics in 7 days'], ['posts_7_days', 'New posts in 7 days'], ['likes_count', 'Likes']];
@@ -1699,7 +1714,7 @@
         setContent(container, ...nodes);
     }
 
-    const BULK_ACTIONS = [['audit', 'Site audit'], ['seo', 'SEO analysis of the home page'], ['profile', 'Read the site again (setup guide)'], ['expiry', 'Check certificate and domain'], ['sync', 'Sync (sites with the plugin)'], ['watch', 'Watch the home page'], ['connectors', 'Read the Discourse and Piwigo connections']];
+    const BULK_ACTIONS = [['audit', 'Site audit'], ['seo', 'SEO analysis of the home page'], ['profile', 'Read the site again (setup guide)'], ['expiry', 'Check certificate and domain'], ['sync', 'Sync (sites with the plugin)'], ['watch', 'Watch the home page'], ['connectors', 'Read the Discourse and Piwigo connections'], ['cloudflare', 'Read Cloudflare again'], ['alias_on', 'Mark as alias'], ['alias_off', 'Not an alias'], ['tie_host', 'Tie to a hosting account'], ['untie_host', 'Untie from its hosting account']];
     /** What a bulk run did: d = {label, queued, skipped:[{site,reason}], unknown}. */
     function renderBulkResult(container, d) {
         const n = Number(d.queued) || 0, skipped = d.skipped || [];
@@ -1712,7 +1727,9 @@
     /** The bar above the sites list: choose sites with the boxes (or all), choose one action, run it. */
     function bulkBar() {
         const sel = el('select', { attrs: { id: 'bulk-action', 'aria-label': 'Action to run' } }, ...BULK_ACTIONS.map(([v, l]) => el('option', { text: l, attrs: { value: v } })));
-        return el('div', { class: 'bulk-bar' }, el('label', {}, el('input', { attrs: { type: 'checkbox', id: 'sites-pick-all' }, data: { change: 'sites-pick-all' } }), ' Select all'), ' ', sel, ' ',
+        const acct = el('select', { attrs: { id: 'bulk-account', 'aria-label': 'Hosting account to tie to' } }, ...hostCtx.accounts.filter(a => a.kind !== 'mcp').map(a => el('option', { text: a.name, attrs: { value: String(a.id) } })));
+        acct.hidden = true; sel.addEventListener('change', () => { acct.hidden = sel.value !== 'tie_host'; });
+        return el('div', { class: 'bulk-bar' }, el('label', {}, el('input', { attrs: { type: 'checkbox', id: 'sites-pick-all' }, data: { change: 'sites-pick-all' } }), ' Select all'), ' ', sel, ' ', acct, ' ',
             smallButton('Run on selected sites', 'sites-bulk', '', 'btn-primary'), ' ', smallButton('Run on all sites', 'sites-bulk-all', ''), el('div', { class: 'list-area', attrs: { id: 'bulk-result' } }));
     }
 
@@ -2194,6 +2211,7 @@
     if (!cfgNode) return; // loaded by a test harness
     const cfg = JSON.parse(cfgNode.textContent);
     const BASE = cfg.basePath || '';
+    if (window.SWTables) { window.SWTables.makeViews = viewsControl; window.SWTables.scan(document); }
     imgBase = BASE;
     let csrf = cfg.csrfToken;
 
@@ -2419,7 +2437,33 @@
         document.querySelectorAll('.export-rules').forEach(a => { a.href = BASE + '/api/redirections/export?format=' + a.dataset.format + siteQuery('&'); });
     }
     const loadSuggestions = () => loadInto('redirect-suggestions', '/404-monitor/suggestions' + siteQuery('?'), (box, d) => renderRedirectSuggestions(box, d, canEdit()), 'redirect suggestions');
-    const load404 = () => { syncExportLinks(); loadSuggestions(); return loadInto('404-logs', '/404-monitor/logs?per_page=100' + siteQuery('&'), render404Logs, '404 log'); };
+    // ---- windowed lists (404 log, audit log): search, sort and export are asked of the server, so they cover every row and not only the ones loaded
+    const remoteState = {};
+    function remoteBar(name, boxId, sorts, onChange) {
+        const box = document.getElementById(boxId); if (!box) return null;
+        let st = remoteState[name]; if (st && st.bar && document.body.contains(st.bar)) return st;
+        st = remoteState[name] = Object.assign({ q: '', sort: sorts[0][0], dir: 'desc', page: 1, shown: 0, total: 0 }, remoteState[name]);
+        const q = el('input', { class: 'tbl-filter', attrs: { type: 'search', placeholder: 'Search all entries', 'aria-label': 'Search all entries' } }), by = el('select', { attrs: { 'aria-label': 'Sort by' } }, ...sorts.map(([v, t]) => el('option', { text: t, attrs: { value: v } }))), dir = el('select', { attrs: { 'aria-label': 'Order' } }, el('option', { text: 'Highest or newest first', attrs: { value: 'desc' } }), el('option', { text: 'Lowest or oldest first', attrs: { value: 'asc' } }));
+        q.value = st.q; by.value = st.sort; dir.value = st.dir; let t = null;
+        q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { st.q = q.value.trim(); onChange(); }, 300); });
+        by.addEventListener('change', () => { st.sort = by.value; onChange(); }); dir.addEventListener('change', () => { st.dir = dir.value; onChange(); });
+        st.count = el('small', { class: 'tbl-count text-muted' }); st.bar = el('div', { class: 'tbl-tools no-print' }, q, ' ', by, ' ', dir, ' ', st.count, ' ', viewsControl('r:' + name, () => ({ q: st.q, sort: st.sort, dir: st.dir }), v => { st.q = v.q || ''; st.sort = v.sort || sorts[0][0]; st.dir = v.dir || 'desc'; q.value = st.q; by.value = st.sort; dir.value = st.dir; onChange(); }));
+        box.classList.add('no-enhance'); box.parentNode.insertBefore(st.bar, box); return st;
+    }
+    const remoteCount = (st, shown, total) => { st.shown = shown; st.total = total; st.count.textContent = (st.q ? 'Showing ' + shown + ' of ' + total + ' matching entries' : 'Showing ' + shown + ' of ' + total + ' entries'); };
+    const load404 = (more) => { syncExportLinks(); loadSuggestions(); return load404Rows(more === true); };
+    const load404Rows = async (more) => {
+        const box = document.getElementById('404-logs'); if (!box) return;
+        const st = remoteBar('404', '404-logs', [['last_accessed', 'Last seen'], ['hits', 'Hits'], ['uri', 'Address'], ['created_at', 'First seen']], () => load404Rows(false)); st.page = more ? st.page + 1 : 1;
+        const params = '&q=' + encodeURIComponent(st.q) + '&order_by=' + encodeURIComponent(st.sort) + '&order=' + st.dir + siteQuery('&');
+        const ex = document.getElementById('export-404'); if (ex) ex.href = BASE + '/api/404-monitor/export?x=1' + params;
+        if (!more) setContent(box, muted('Loading…'));
+        try {
+            const d = await apiRequest('GET', '/404-monitor/logs?per_page=100&page=' + st.page + params);
+            render404Logs(box, d, more); remoteCount(st, (more ? st.shown : 0) + d.logs.length, d.pagination.total);
+            const m = document.getElementById('404-more'); if (m) m.classList.toggle('hidden', st.shown >= st.total);
+        } catch (e) { showError(box, 'Could not load 404 log: ' + e.message); }
+    };
     const loadRedirections = () => { syncExportLinks(); loadForumRedirects(); return loadInto('redirections-list', '/redirections' + siteQuery('?'), renderRedirections, 'redirect rules'); };
     const loadLocations = () => loadInto('locations-list', '/local-seo/locations', (box, locs) => { locationsById = {}; locs.forEach(l => { locationsById[l.id] = l; }); renderLocations(box, locs); }, 'locations');
     async function loadGsc() {
@@ -2440,7 +2484,7 @@
             const d = await apiRequest('GET', '/alerts?limit=100' + (f && f.value ? '&outcome=' + encodeURIComponent(f.value) : ''));
             renderAlertSummary(sumBox, d, siteList); renderAlertLog(logBox, d);
             const open = document.getElementById('alerts-open');
-            if (open) { if (isAdmin()) { try { healthState.data = await apiRequest('GET', '/dashboard/health'); } catch (e) { /* keep what was read before */ } } setContent(open, el('h4', { text: 'Open now' }), muted('Problems Sitewright can see right now: a disk 85% full or more, a certificate close to expiring, a backup more than a week old, a stopped container or a missing daily scan. Each one is also sent to your alert channels, at most once a day, when the host problems event is on in Settings.'), healthState.data ? attentionList((healthState.data.items || []).filter(i => !siteId || i.site_id === siteId), !siteId) : muted('Only administrators can see these.')); }
+            if (open) { if (isAdmin()) { try { healthState.data = await apiRequest('GET', '/dashboard/health'); } catch (e) { /* keep what was read before */ } } setContent(open, el('h4', { text: 'Open now' }), muted('Problems Sitewright can see right now: a disk 85% full or more, a certificate close to expiring, a backup more than a week old, a stopped container or a missing daily scan. Each one is also sent to your alert channels, at most once a day, when the host problems event is on in Settings.'), healthState.data ? el('p', { class: 'no-print' }, exportLink('/problems', 'Export open problems (CSV)')) : null, healthState.data ? attentionList((healthState.data.items || []).filter(i => !siteId || i.site_id === siteId), !siteId) : muted('Only administrators can see these.')); syncExportLinks(); }
         } catch (e) { showError(sumBox, 'Could not load alerts: ' + e.message); }
     }
     const AUDIT_DETAILS_EMPTY = 'Nothing opened yet. Choose View on an audit in the history above to see its report here: the problems found, what to fix first, and the lowest-scoring pages.';
@@ -2601,12 +2645,17 @@
         if (p) setContent(box, el('p', {}, k === 'wordpress' ? 'Sitewright calls the site (the site never calls Sitewright). The plugin records 404s and enforces your redirects. After adding, a secret is shown once: copy it into the plugin. ' : 'After adding, the Piwigo panel opens so you can pair the plugin. '), el('p', {}, p.zip ? link('Download ' + p.name + ' ' + p.version + ' (zip)', p.zip) : null, p.zip ? ' ' : null, link('All releases', p.page)), muted(p.install));
         else setContent(box, muted(k === 'discourse' ? 'No plugin to install yet. After adding, the Discourse panel opens so you can connect the forum\'s admin API.' : 'No plugin. Sitewright analyses and monitors the site from here.'));
     }
-    const loadSites = () => loadInto('sites-list', '/sites', (box, d) => { renderSites(box, d.sites, d.cloudflare_ready); if (isAdmin() && !healthState.data) apiRequest('GET', '/dashboard/health').then(h => { healthState.data = h; rerenderSites(); }).catch(() => {}); const imp = document.getElementById('site-import'); if (imp && !imp.querySelector('#import-list .import-grid')) renderSiteImport(imp, d.dns_accounts); showKindHelp(); }, 'sites');
+    const loadSites = () => loadInto('sites-list', '/sites', (box, d) => { renderSites(box, d.sites, d.cloudflare_ready); if (isAdmin() && !hostCtx.accounts.length) apiRequest('GET', '/hosting').then(h => { hostCtx.accounts = h.accounts || []; if (hostCtx.accounts.length) rerenderSites(); }).catch(() => {}); if (isAdmin() && !healthState.data) apiRequest('GET', '/dashboard/health').then(h => { healthState.data = h; rerenderSites(); }).catch(() => {}); const imp = document.getElementById('site-import'); if (imp && !imp.querySelector('#import-list .import-grid')) renderSiteImport(imp, d.dns_accounts); showKindHelp(); }, 'sites');
     const loadCertData = async () => {
         const area = document.getElementById('cert-area'), dns = document.getElementById('dns-accounts'); if (!area && !dns) return;
         try { const d = await apiRequest('GET', '/certificates'); if (area) renderCertificates(area, d); if (dns) renderDnsAccounts(dns, d); syncExportLinks(); } catch (e) { if (area) showError(area, 'Could not load certificates: ' + e.message); if (dns) showError(dns, 'Could not load DNS accounts: ' + e.message); }
     };
-    const loadCertificates = () => { loadHostCert(); return loadCertData(); };
+    /** Every certificate and domain date in one sortable table (the table tools give filter and CSV). */
+    const loadExpiry = async () => {
+        const box = document.getElementById('expiry-list'); if (!box) return;
+        try { const d = await apiRequest('GET', '/sites/expiry'); setContent(box, d.rows.length ? tableOf(['Site', 'What', 'Ends (UTC)', 'Days left', 'State', 'Detail'], d.rows.map(r => el('tr', {}, ...[r.site + (r.alias ? ' (alias)' : ''), r.kind, r.ends || '-', r.days === null ? '-' : r.days, r.state, r.detail || ''].map(c => el('td', { text: String(c) }))))) : muted('Nothing has been checked yet.')); } catch (e) { showError(box, 'Could not load the dates: ' + e.message); }
+    };
+    const loadCertificates = () => { loadHostCert(); loadExpiry(); return loadCertData(); };
     let profileSiteId = 0, profilePoll = null;
     /** Show the setup guide of one site; while the first read is still queued, look again every 2 seconds (at most 10 times). */
     async function openProfile(id, attempt) {
@@ -2650,16 +2699,15 @@
         loadInto('users-list', '/users', (box, users) => renderUsers(box, users, me.user.id), 'users');
     }
 
-    let auditBefore = null;
     async function loadAudit(more) {
-        const box = document.getElementById('audit-list');
-        const filter = document.getElementById('audit-action').value.trim();
-        const q = '/audit?limit=100' + (filter ? '&action=' + encodeURIComponent(filter) : '') + (more && auditBefore ? '&before_id=' + auditBefore : '');
+        const box = document.getElementById('audit-list'); if (!box) return;
+        const st = remoteBar('audit', 'audit-list', [['id', 'Newest'], ['created_at', 'Time'], ['username', 'User'], ['action', 'Action']], () => loadAudit(false)); st.page = more ? st.page + 1 : 1;
+        const filter = document.getElementById('audit-action').value.trim(), params = (filter ? '&action=' + encodeURIComponent(filter) : '') + '&q=' + encodeURIComponent(st.q) + '&sort=' + encodeURIComponent(st.sort) + '&dir=' + st.dir;
+        const ex = document.getElementById('export-audit'); if (ex) ex.href = BASE + '/api/export/audit-log?x=1' + params;
         try {
-            const d = await apiRequest('GET', q);
-            renderAudit(box, d.rows, more);
-            auditBefore = d.next_before_id;
-            document.getElementById('audit-more').classList.toggle('hidden', !d.next_before_id);
+            const d = await apiRequest('GET', '/audit?limit=100&offset=' + ((st.page - 1) * 100) + params);
+            renderAudit(box, d.rows, more); remoteCount(st, (more ? st.shown : 0) + d.rows.length, d.total);
+            document.getElementById('audit-more').classList.toggle('hidden', st.shown >= st.total);
         } catch (e) { showError(box, 'Could not load the audit log: ' + e.message); }
     }
 
@@ -3004,7 +3052,9 @@
         if (!all && !ids.length) { showToast('Tick the sites first, or use Run on all sites', 'error'); return; }
         if (!total) { showToast('No sites are shown', 'error'); return; }
         if (!confirm('Run "' + label + '" on ' + (all && !filtered ? 'ALL ' : '') + total + ' site' + (total === 1 ? '' : 's') + (filtered ? ' (the ones shown)' : '') + '?')) return;
-        try { const d = await apiRequest('POST', '/sites/bulk', all && !filtered ? { action, all: true } : { action, site_ids: ids }); renderBulkResult(box, d); showToast(d.queued + ' queued' + (d.skipped.length ? ', ' + d.skipped.length + ' skipped' : '')); }
+        const accSel = document.getElementById('bulk-account'), extra = action === 'tie_host' && accSel ? { account_id: Number(accSel.value) } : {};
+        if (action === 'tie_host' && !extra.account_id) { showToast('Add a hosting account first (Settings, Connections)', 'error'); return; }
+        try { const d = await apiRequest('POST', '/sites/bulk', Object.assign(all && !filtered ? { action, all: true } : { action, site_ids: ids }, extra)); renderBulkResult(box, d); showToast(d.queued + ' queued' + (d.skipped.length ? ', ' + d.skipped.length + ' skipped' : '')); }
         catch (e) { showToast(e.message, 'error'); }
     };
     const clickActions = {
@@ -3489,6 +3539,7 @@
             box.scrollIntoView && box.scrollIntoView({ block: 'nearest' });
         },
         'delete-audit': async t => { if (confirm('Delete this audit and its results?')) { await apiRequest('DELETE', '/site-audits/' + encodeURIComponent(t.dataset.id)); showToast('Audit deleted');  viewedAudit = null; setContent(document.getElementById('audit-report'), null); loadSiteAudits(); } },
+        'site-history': t => { const s = siteCache.sites.find(x => String(x.id) === t.dataset.id); remoteState.audit = Object.assign(remoteState.audit || { sort: 'id', dir: 'desc', page: 1, shown: 0, total: 0 }, { q: s ? s.name : '' }); if (remoteState.audit.bar) { remoteState.audit.bar.remove(); remoteState.audit.bar = null; } switchView('audit', true); },
         'site-alias': async t => { const on = t.textContent.trim() === 'Mark as alias'; if (on && !confirm('Mark this site as an alias? Sitewright stops checking it (health, certificate, audits, Cloudflare, plugin) and only watches its domain expiry.')) return; try { await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/alias', { alias: on }); showToast(on ? 'Marked as an alias' : 'Back to a normal site'); healthState.data = null; loadSites(); } catch (e) { showToast(e.message, 'error'); } },
         'delete-site': async t => { if (confirm('Remove this site from Sitewright? Its rules and 404 entries are kept.')) { await apiRequest('DELETE', '/sites/' + encodeURIComponent(t.dataset.id)); showToast('Site removed'); loadSites(); loadSiteOptions(); } },
         'gsc-connect': async t => { const id = Number(t.dataset.id) || 0; const d = await apiRequest('POST', '/gsc/connect', id ? { account_id: id } : {}); window.location.assign(d.url); },
@@ -3533,6 +3584,7 @@
         'user-send-reset': async t => { await apiRequest('POST', '/users/' + encodeURIComponent(t.dataset.id) + '/send-reset', {}); showToast('Reset e-mail queued'); },
         'audit-refresh': () => loadAudit(false),
         'audit-more': () => loadAudit(true),
+        '404-more': () => load404(true),
         'toggle-form': t => document.getElementById(t.dataset.target).classList.toggle('hidden'),
         'copy': async () => { try { await navigator.clipboard.writeText(lastGenerated); showToast('Copied to clipboard'); } catch (e) { showToast('Copy failed', 'error'); } },
         'logout': async () => { try { await apiRequest('POST', '/auth/logout', {}); } finally { window.location.reload(); } },

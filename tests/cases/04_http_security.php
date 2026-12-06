@@ -120,7 +120,7 @@ test('page has no inline event handlers or style attributes (CSP-compatible)', f
     $b = $user->req('GET', '/')['body'];
     ok(!preg_match('/\son[a-z]+\s*=/i', $b), 'inline handler found');
     ok(!preg_match('/\sstyle\s*=/i', $b), 'inline style found');
-    ok(substr_count($b, '<script') === 2, 'only config JSON + app.js script tags');
+    ok(substr_count($b, '<script') === 3, 'only config JSON + tables.js + app.js script tags');
 });
 test('unknown view is a real 404; deep links serve the shell', function () use ($user) {
     eq($user->req('GET', '/nonexistent')['status'], 404);
@@ -134,7 +134,7 @@ test('unknown view is a real 404; deep links serve the shell', function () use (
 });
 test('config JSON in the page cannot be broken out of (SEC-011)', function () use ($user) {
     $r = $user->req('GET', '/seo-analysis?x=</script><script>alert(1)</script>');
-    ok(substr_count($r['body'], '<script') === 2);
+    ok(substr_count($r['body'], '<script') === 3);
 });
 
 // ---- logout / expiry ---------------------------------------------------------------------------

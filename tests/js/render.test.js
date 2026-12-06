@@ -67,7 +67,7 @@ for (const p of PAYLOADS) {
     for (const [name, run] of Object.entries(cases)) {
       box.replaceChildren();
       run();
-      if (name === 'sites') { assert.deepEqual([...new Set([...box.querySelectorAll('input,select')].map(c => c.className || c.id))].sort(), ['bulk-action', 'site-pick', 'site-view', 'sites-pick-all'], 'only the bulk controls and the list view choices'); box.querySelectorAll('input,select').forEach(c => c.remove()); }   // real controls (the bulk bar and a box per site), not injected markup
+      if (name === 'sites') { assert.deepEqual([...new Set([...box.querySelectorAll('input,select')].map(c => c.className || c.id))].sort(), ['bulk-account', 'bulk-action', 'site-pick', 'site-view', 'sites-pick-all', 'views-sel'], 'only the bulk controls and the list view choices'); box.querySelectorAll('input,select').forEach(c => c.remove()); }   // real controls (the bulk bar and a box per site), not injected markup
       assertInert(box, p, name);
       assert.ok(box.textContent.includes(p) || name === 'sitemap' || name === 'content', `${name}: payload should be visible as plain text`);
     }
@@ -1027,7 +1027,7 @@ test('sites page: a box per site, select all, one action chosen from a list, run
   const { SW, box } = load();
   SW.renderSites(box, [{ id: 1, name: 'A', base_url: 'https://a.example', last_status: 'ok', last_sync_at: null, plugin_version: '1.3.1', last_error: null, sync_enabled: 1 }, { id: 2, name: 'B', base_url: 'https://b.example', last_status: 'never', last_sync_at: null, plugin_version: null, last_error: null, sync_enabled: 0 }]);
   assert.deepEqual([...box.querySelectorAll('.site-pick')].map(c => c.value), ['1', '2']); assert.equal(box.querySelector('#sites-pick-all').dataset.change, 'sites-pick-all');
-  assert.deepEqual([...box.querySelectorAll('#bulk-action option')].map(o => o.value), ['audit', 'seo', 'profile', 'expiry', 'sync', 'watch', 'connectors']);
+  assert.deepEqual([...box.querySelectorAll('#bulk-action option')].map(o => o.value), ['audit', 'seo', 'profile', 'expiry', 'sync', 'watch', 'connectors', 'cloudflare', 'alias_on', 'alias_off', 'tie_host', 'untie_host']);
   assert.deepEqual([...box.querySelectorAll('[data-action="sites-bulk"], [data-action="sites-bulk-all"]')].map(b => b.dataset.action), ['sites-bulk', 'sites-bulk-all']);
   assert.equal(box.querySelectorAll('.list-item').length, 2, 'the bar is not a site');
   const r = box.querySelector('#bulk-result'); SW.renderBulkResult(r, { label: 'Site audit', queued: 3, skipped: [{ site: 'B', reason: 'an audit of this site is already waiting or running' }], unknown: 0 });

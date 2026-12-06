@@ -121,6 +121,15 @@ One place to change how Sitewright behaves. Each setting shows where its current
 ## Exports and PDF reports
 Reports and tables have **Download CSV** buttons (watchlist, history of one page, site audit issues and pages, search opportunities, all-sites overview, redirect suggestions; past analyses and keywords from their pages; 404 log and redirect rules as before). CSV files are UTF-8 (Excel shows accented text correctly) and text that could run as a spreadsheet formula is defused. **Print or save as PDF** opens your browser's print dialog on the report you are looking at (choose *Save as PDF* there); the menu and buttons are left out of the printout.
 
+### Sort, filter, save views and export on every page
+- **Tables:** click a column heading to sort (click again to reverse; empty cells always stay last; sizes, dates, percents and yes/no sort by their real value). The box above a table filters its rows, and **Export CSV** saves the rows shown.
+- **Lists** (sites, alerts, hosting cards and similar): the same filter box, a sort by name, and **Export CSV** (name and details).
+- **The 404 Log and Audit log** hold more rows than the page shows, so their search, sort and export ask the server and cover every row. **Show more** or **Load older entries** adds the next 100.
+- **Saved views:** **Save this view** keeps the sort and filter choices on screen under a name, for you only, on any browser you sign in from. Choose it later from **Saved views**; **Delete view** removes it.
+- **Whole-app exports (administrators):** Sites page, **Export all sites (CSV)** (host, Cloudflare, DNS records, jobs, mailboxes, alias, expiry dates); Hosting page, **Export hosting overview (CSV)**; Alerts, **Export open problems (CSV)**. Certificates has **Export certificate and domain expiry dates (CSV)** and a table of the same dates under **Certificate and domain expiry dates**.
+- **Bulk actions** on the Sites page now also include Read Cloudflare again, Mark as alias, Not an alias, Tie to a hosting account and Untie. Each asks first and is written to the Audit log.
+- **Site history:** **More, History** on a Sites row opens the Audit log searched for that site's name.
+
 ## Core Web Vitals
 If an administrator has turned it on, **Measure Core Web Vitals** appears under an analysis result. Google PageSpeed Insights loads the page itself, so the address is sent to Google (only public addresses). You get a performance score, the lab measurements (Largest Contentful Paint, layout shift, total blocking time, First Contentful Paint, server response) rated Good / Needs work / Poor, and real-user data from Chrome when the page has enough visits. Google needs an API key in practice (see Settings → Integrations).
 

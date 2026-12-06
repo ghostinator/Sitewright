@@ -19,6 +19,15 @@ class MonitorController
         $this->db = Database::getInstance();
     }
 
+    /** WHERE and its values for a site (0 = all) and a search text matched against the address and where the visitor came from. @return array{0:string,1:array<string,mixed>} */
+    private function filter(int $projectId, string $text): array
+    {
+        $w = []; $b = [];
+        if ($projectId > 0) { $w[] = 'project_id = :project_id'; $b['project_id'] = $projectId; }
+        $text = trim($text); if ($text !== '') { $w[] = '(uri LIKE :t1 OR referer LIKE :t2)'; $b['t1'] = $b['t2'] = Validator::like(mb_substr($text, 0, 200)); }
+        return [$w ? ' WHERE ' . implode(' AND ', $w) : '', $b];
+    }
+
     public function getLogs(array $params): never
     {
         $orderBy = in_array(Request::query('order_by'), self::ORDER_COLUMNS, true) ? Request::query('order_by') : 'last_accessed';
@@ -28,8 +37,7 @@ class MonitorController
         $projectId = Request::queryInt('project_id', 0, 0, PHP_INT_MAX);
 
         $t = $this->db->t('404_monitor');
-        $where = $projectId > 0 ? ' WHERE project_id = :project_id' : '';
-        $q = $projectId > 0 ? ['project_id' => $projectId] : [];
+        [$where, $q] = $this->filter($projectId, (string)Request::query('q', ''));
 
         $total = (int)($this->db->fetchOne("SELECT COUNT(*) AS c FROM `$t`$where", $q)['c'] ?? 0);
         $logs = $this->db->fetchAll(
@@ -103,10 +111,9 @@ class MonitorController
     {
         $projectId = Request::queryInt('project_id', 0, 0, PHP_INT_MAX);
         $t = $this->db->t('404_monitor');
-        $rows = $this->db->fetchAll(
-            "SELECT id, uri, referer, hits, last_accessed, created_at FROM `$t`" . ($projectId > 0 ? ' WHERE project_id = :p' : '') . ' ORDER BY last_accessed DESC LIMIT 100000',
-            $projectId > 0 ? ['p' => $projectId] : []
-        );
+        [$where, $q] = $this->filter($projectId, (string)Request::query('q', ''));
+        $by = in_array(Request::query('order_by'), self::ORDER_COLUMNS, true) ? Request::query('order_by') : 'last_accessed'; $dir = strtoupper((string)Request::query('order', 'DESC')) === 'ASC' ? 'ASC' : 'DESC';
+        $rows = $this->db->fetchAll("SELECT id, uri, referer, hits, last_accessed, created_at FROM `$t`$where ORDER BY `$by` $dir, id DESC LIMIT 100000", $q);
         $out = fopen('php://temp', 'w+');
         fputcsv($out, ['ID', 'URI', 'Referer', 'Hits', 'Last Accessed', 'Created At'], ',', '"', '');
         foreach ($rows as $r) {

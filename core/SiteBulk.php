@@ -17,6 +17,11 @@ final class SiteBulk
         'sync' => 'Sync (sites with the plugin)',
         'watch' => 'Watch the home page',
         'connectors' => 'Read the Discourse and Piwigo connections',
+        'cloudflare' => 'Read Cloudflare again',
+        'alias_on' => 'Mark as alias',
+        'alias_off' => 'Not an alias',
+        'tie_host' => 'Tie to a hosting account',
+        'untie_host' => 'Untie from its hosting account',
     ];
     public const MAX_SITES = 500;
 
@@ -24,9 +29,11 @@ final class SiteBulk
      * @param list<int>|null $siteIds null means every site
      * @return array{action:string,label:string,queued:int,skipped:list<array{site:string,reason:string}>,unknown:int,queue:?array{running:int,waiting:int,limit:int}} (queue: audits only, after queueing)
      */
-    public static function run(string $action, ?array $siteIds, ?int $userId): array
+    public static function run(string $action, ?array $siteIds, ?int $userId, ?int $param = null): array
     {
         if (!isset(self::ACTIONS[$action])) { Validator::fail('action', 'unknown action'); }
+        if ($action === 'tie_host' && ($param === null || $param < 1)) { Validator::fail('account_id', 'choose the hosting account'); }
+        if ($action === 'tie_host' && !Database::getInstance()->fetchOne('SELECT 1 x FROM `' . Database::getInstance()->t('hosting_accounts') . '` WHERE id = :i', ['i' => $param])) { Validator::fail('account_id', 'that hosting account does not exist'); }
         $db = Database::getInstance(); $st = $db->t('sites');
         $all = $db->fetchAll("SELECT id, name, base_url, sync_enabled FROM `$st` ORDER BY id");
         $byId = array_column($all, null, 'id');
@@ -36,7 +43,7 @@ final class SiteBulk
         foreach ($wanted as $id) {
             $site = $byId[$id] ?? null;
             if ($site === null) { $unknown++; continue; }
-            try { $why = self::one($action, $site, $userId); }
+            try { $why = self::one($action, $site, $userId, $param); }
             catch (ResponseException $e) { $why = (string)(json_decode($e->body, true)['message'] ?? 'refused'); }   // a limit that refuses one site must not abandon the others (or hide that it did)
             if ($why === null) { $queued++; } else { $skipped[] = ['site' => (string)$site['name'], 'reason' => $why]; }
         }
@@ -44,10 +51,21 @@ final class SiteBulk
     }
 
     /** @return string|null why this site was skipped, or null when the action was queued */
-    private static function one(string $action, array $site, ?int $userId): ?string
+    private static function one(string $action, array $site, ?int $userId, ?int $param = null): ?string
     {
         $db = Database::getInstance(); $id = (int)$site['id'];
         switch ($action) {
+            case 'cloudflare':
+                if (!CloudflareEdit::configured()) { return 'the Cloudflare token is not set (Settings, Integrations)'; }
+                if (CloudflareSnapshot::openJob($id) !== null) { return 'it is already being read'; }
+                Jobs::enqueue('cloudflare_snapshot', ['site_id' => $id], $userId, 0, 1); return null;
+            case 'alias_on': case 'alias_off':
+                $on = $action === 'alias_on'; $db->update('sites', ['is_alias' => $on ? 1 : 0], ['id' => $id]);
+                if ($on) { $db->delete('site_expiry', ['site_id' => $id, 'kind' => 'cert']); }
+                Audit::log($on ? 'site_alias_on' : 'site_alias_off', null, '', (string)$site['name']); return null;
+            case 'tie_host': case 'untie_host':
+                try { $user = Auth::user() ?? []; } catch (\Throwable) { $user = []; }   // no session when run from the command line
+                HostingAccounts::link($id, $action === 'tie_host' ? $param : null, $user); return null;
             case 'audit':
                 try { SiteAudit::start($id, (string)$site['base_url'], $userId); return null; }
                 catch (AuditBusyException) { return 'an audit of this site is already waiting or running'; }

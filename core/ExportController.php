@@ -103,6 +103,56 @@ final class ExportController
     }
 
     /** @param string[] $header @param iterable<array<int,mixed>> $rows */
+    /** Every site with its host, Cloudflare, jobs, mailboxes and expiry dates (administrators: it comes from host and Cloudflare reads). */
+    public function sites(array $params): never
+    {
+        $db = Database::getInstance(); $facts = DashboardHealth::all()['sites'];
+        $exp = []; foreach ($db->fetchAll('SELECT site_id, kind, expires_at FROM `' . $db->t('site_expiry') . '`') as $e) { $exp[(int)$e['site_id']][(string)$e['kind']] = $e['expires_at']; }
+        $rows = [];
+        foreach ($db->fetchAll('SELECT id, name, base_url, is_alias, sync_enabled, plugin_version, last_status, last_sync_at FROM `' . $db->t('sites') . '` ORDER BY name') as $x) {
+            $f = $facts[(int)$x['id']] ?? []; $id = (int)$x['id'];
+            $rows[] = [$x['name'], $x['base_url'], (int)$x['is_alias'] ? 'Yes' : 'No', (int)$x['sync_enabled'] ? 'WordPress plugin ' . $x['plugin_version'] : 'No plugin', $x['last_status'], $x['last_sync_at'], $f['host'] ?? '', isset($f['on_cloudflare']) ? ($f['on_cloudflare'] ? 'Yes' : 'No') : '', $f['cf_plan'] ?? '', $f['dns_records'] ?? '', $f['cron'] ?? '', $f['mailboxes'] ?? '', $f['cert_days'] ?? '', $exp[$id]['cert'] ?? '', $exp[$id]['domain'] ?? ''];
+        }
+        $this->send('sites', ['Site', 'Address', 'Alias', 'Plugin', 'Sync status', 'Last sync', 'Host account', 'On Cloudflare', 'Cloudflare plan', 'DNS records', 'Scheduled jobs', 'Mailboxes', 'Host certificate days left', 'Certificate expires', 'Domain expires'], $rows);
+    }
+
+    /** One row per site tied to a hosting account: what Sitewright last read from that host. */
+    public function hosting(array $params): never
+    {
+        $db = Database::getInstance(); $facts = DashboardHealth::all()['sites']; $usage = []; $bk = [];
+        foreach ($db->fetchAll('SELECT site_id, kind, data_json FROM `' . $db->t('site_hosting_facts') . "` WHERE kind IN ('usage', 'account')") as $f) {
+            $d = (array)json_decode((string)$f['data_json'], true);
+            if ($f['kind'] === 'usage') { $usage[(int)$f['site_id']] = $d['disk']['percent'] ?? ''; } else { $days = array_filter(array_map(static fn ($x) => $x['newest_days'] ?? null, (array)($d['backups']['folders'] ?? [])), static fn ($v) => $v !== null); $bk[(int)$f['site_id']] = $days ? min($days) : ''; }
+        }
+        $rows = [];
+        foreach ($db->fetchAll('SELECT a.name an, a.kind, a.last_test_ok, a.last_test_at, s.id, s.name, s.hosting_docroot, s.is_alias FROM `' . $db->t('hosting_accounts') . '` a LEFT JOIN `' . $db->t('sites') . '` s ON s.hosting_account_id = a.id ORDER BY a.name, s.name') as $r) {
+            $id = (int)($r['id'] ?? 0); $f = $facts[$id] ?? [];
+            $rows[] = [$r['an'], $r['kind'], $r['last_test_at'] === null ? 'Not tested' : ((int)$r['last_test_ok'] === 1 ? 'Connected' : 'Not working'), $r['last_test_at'], $r['name'] ?? '', (int)($r['is_alias'] ?? 0) ? 'Yes' : '', $r['hosting_docroot'] ?? '', $usage[$id] ?? '', $bk[$id] ?? '', $f['cert_days'] ?? '', $f['cron'] ?? '', $f['mailboxes'] ?? ''];
+        }
+        $this->send('hosting', ['Account', 'Kind', 'Connection', 'Tested at (UTC)', 'Site', 'Alias', 'Folder on the host', 'Disk used (%)', 'Newest backup (days old)', 'Certificate days left', 'Scheduled jobs', 'Mailboxes'], $rows);
+    }
+
+    /** Everything that needs attention now (administrators), as the Overview and Alerts pages list it. */
+    public function problems(array $params): never
+    {
+        $this->send('open-problems', ['Site', 'Level', 'Kind', 'What', 'Where to fix it'], array_map(static fn (array $i): array => [$i['name'], $i['level'], $i['kind'], $i['text'], $i['go']], DashboardHealth::all()['items']));
+    }
+
+    /** Certificate and domain expiry dates of every site, soonest first. Aliases are included: their domain expiry is still watched. */
+    public function expiry(array $params): never
+    {
+        $this->send('expiry-dates', ['Site', 'Alias', 'What', 'Ends (UTC)', 'Days left', 'State', 'Detail', 'Checked at (UTC)'], array_map(static fn (array $r): array => [$r['site'], $r['alias'] ? 'Yes' : '', $r['kind'], $r['ends'], $r['days'] ?? '', $r['state'], $r['detail'], $r['checked']], SiteExpiry::rows()));
+    }
+
+    /** The audit log (administrators), filtered the way the page is: action, search text, sort. No addresses. */
+    public function auditLog(array $params): never
+    {
+        $db = Database::getInstance(); $action = Request::query('action'); [$w, $b] = AuditController::filter(is_string($action) ? $action : '', (string)Request::query('q', ''));
+        $by = in_array(Request::query('sort'), ['id', 'created_at', 'username', 'action'], true) ? Request::query('sort') : 'id'; $dir = strtolower((string)Request::query('dir', 'desc')) === 'asc' ? 'ASC' : 'DESC';
+        $rows = array_map(static fn (array $r): array => [$r['created_at'], $r['username'], $r['action'], $r['detail']], $db->fetchAll('SELECT created_at, username, action, detail FROM `' . $db->t('audit_log') . '`' . ($w ? ' WHERE ' . implode(' AND ', $w) : '') . " ORDER BY `$by` $dir, id DESC LIMIT 100000", $b));
+        $this->send('audit-log', ['Time (UTC)', 'User', 'Action', 'Detail'], $rows);
+    }
+
     private function send(string $name, array $header, iterable $rows): never
     {
         $out = fopen('php://temp', 'w+');

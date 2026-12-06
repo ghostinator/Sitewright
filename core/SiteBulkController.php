@@ -19,7 +19,8 @@ final class SiteBulkController
             if (!$ids) { Validator::fail('site_ids', 'choose at least one site, or all sites'); }
         }
         try { $uid = PHP_SAPI === 'cli' ? null : ((int)(Auth::user()['id'] ?? 0) ?: null); } catch (\Throwable) { $uid = null; }
-        $r = SiteBulk::run((string)$action, $ids, $uid);
+        $acct = isset($in['account_id']) && $in['account_id'] !== '' && $in['account_id'] !== null ? (int)$in['account_id'] : null;
+        $r = SiteBulk::run((string)$action, $ids, $uid, $acct);
         Audit::log('sites_bulk', null, '', $r['label'] . ': ' . $r['queued'] . ' queued, ' . count($r['skipped']) . ' skipped' . ($all ? ' (all sites)' : ''));
         $n = $r['queued']; $s = count($r['skipped']);
         Response::success(($n === 0 ? 'Nothing was queued' : $n . ' queued') . ($s ? ', ' . $s . ' skipped' : '') . '.', $r, 202);

@@ -35,6 +35,16 @@ final class SiteExpiry
         return 'Cloudflare';
     }
 
+    /** Every certificate and domain date Sitewright holds, soonest first (aliases included: their domain date is watched). @return list<array{site:string,alias:bool,kind:string,ends:?string,days:?int,state:string,detail:?string,checked:string}> */
+    public static function rows(?int $now = null): array
+    {
+        $db = Database::getInstance(); $now ??= time(); $out = [];
+        foreach ($db->fetchAll('SELECT s.name, s.is_alias, e.kind, e.state, e.expires_at, e.detail, e.checked_at FROM `' . $db->t('site_expiry') . '` e JOIN `' . $db->t('sites') . '` s ON s.id = e.site_id ORDER BY e.expires_at IS NULL, e.expires_at, s.name') as $r) {
+            $out[] = ['site' => (string)$r['name'], 'alias' => (bool)(int)$r['is_alias'], 'kind' => self::KINDS[$r['kind']] ?? (string)$r['kind'], 'ends' => $r['expires_at'], 'days' => $r['expires_at'] === null ? null : (int)floor((strtotime($r['expires_at'] . ' UTC') - $now) / 86400), 'state' => (string)$r['state'], 'detail' => $r['detail'], 'checked' => (string)$r['checked_at']];
+        }
+        return $out;
+    }
+
     /** Test seam: fn(string $host, array $ips): array{expires?:int,issuer?:string,names?:string,trusted?:bool,problem?:?string,error?:string}. */
     public static $certReader = null;
     /** Test seam: the TLS port (always 443 in real use). */

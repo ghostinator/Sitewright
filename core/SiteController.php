@@ -113,6 +113,9 @@ final class SiteController
         Response::success('The plugin is now expected on this site. Install it, put this secret into it, then tick what to share. The secret is not shown again.', ['secret' => $secret]);
     }
 
+    /** Certificate and domain dates of every site, soonest first. */
+    public function expiry(array $params): never { Response::success('Expiry dates', ['rows' => SiteExpiry::rows()]); }
+
     /** Mark a site as an alias (it only redirects to another site) or put it back. Aliases skip every check except the domain's expiry date. */
     public function alias(array $params): never
     {

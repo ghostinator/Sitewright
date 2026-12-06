@@ -363,6 +363,7 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
                     <button type="button" class="btn btn-danger" data-action="clear-404">Clear All</button>
                     <form id="log404-form" class="form form-inline"><div class="form-group"><label for="log404-uri">Add entry (path)</label><input id="log404-uri" placeholder="/missing-page" required maxlength="1000"></div><button type="submit" class="btn btn-primary">Add</button></form>
                     <div id="404-logs" class="list-area"></div>
+                    <button type="button" class="btn btn-secondary hidden" id="404-more" data-action="404-more">Show more</button>
                 </div>
                 <div class="card">
                     <h3>Suggested redirects</h3>
@@ -462,7 +463,9 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
                     <h3>Certificates</h3>
                     <p class="text-muted">Sitewright gets and renews free certificates from Let's Encrypt for names in your own DNS, proving ownership with a short-lived DNS record (so nothing has to be reachable from the internet). It keeps the private keys encrypted and never logs in to your servers: each server runs a small script that fetches its certificate with its own token, installs it, reloads the web server and reports back. Sites that sit behind Cloudflare or a tunnel need no certificate of their own.</p>
                     <p class="text-muted"><small>DNS accounts are under Settings, Connections.</small></p>
+                    <p class="no-print"><a class="btn btn-secondary btn-sm" href="<?= $h($base) ?>/api/export/expiry">Export certificate and domain expiry dates (CSV)</a></p>
                     <div id="cert-host"></div>
+                    <details class="fold card" id="expiry-fold"><summary>Certificate and domain expiry dates (all sites)</summary><div id="expiry-list" class="list-area"></div></details>
                     <div id="cert-secret" class="hidden"></div>
                     <div id="cert-area" class="list-area"></div>
                 </div></div>
@@ -471,6 +474,7 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
                     <h3>Hosting</h3>
                     <p class="text-muted">The server behind your sites. <em>Site tools</em> work on the site chosen in the Site menu at the top right: publish files, disk and bandwidth. <em>Settings</em> is where you add a cPanel or Spaceship account once and tie every site that lives on it.</p>
                 </div>
+                <?php if ($user && $user['role'] === 'admin'): ?><p class="no-print"><a class="btn btn-secondary btn-sm" href="<?= $h($base) ?>/api/export/hosting">Export hosting overview (CSV)</a></p><?php endif; ?>
                 <div id="hosting-area" class="list-area"></div></div>
 
                 <div class="view" id="view-alerts"><div class="card">
@@ -525,7 +529,7 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
                     <h3>Audit log</h3>
                     <p class="text-muted">Sign-ins, failures, MFA, deletions, imports and account changes. Passwords and keys are never recorded.</p>
                     <div class="form-inline"><div class="form-group"><label for="audit-action">Action filter</label><input id="audit-action" placeholder="e.g. login_failed" maxlength="40"></div>
-                    <button type="button" class="btn btn-secondary" data-action="audit-refresh">Refresh</button></div>
+                    <button type="button" class="btn btn-secondary" data-action="audit-refresh">Refresh</button> <a class="btn btn-secondary" id="export-audit" href="<?= $h($base) ?>/api/export/audit-log">Export CSV</a></div>
                     <div id="audit-list" class="list-area"></div>
                     <button type="button" class="btn btn-secondary hidden" id="audit-more" data-action="audit-more">Load older entries</button>
                 </div></div>

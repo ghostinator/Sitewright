@@ -138,6 +138,9 @@ final class Validator
         return (int)$v;
     }
 
+    /** A LIKE pattern that finds the text anywhere: the user's % and _ and backslashes are plain characters. */
+    public static function like(string $s): string { return '%' . addcslashes($s, '\\%_') . '%'; }
+
     /** Neutralise spreadsheet formula injection for CSV cells (SEC-012). */
     public static function csvCell(mixed $v): string
     {

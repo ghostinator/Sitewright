@@ -228,7 +228,7 @@ final class CloudflareSnapshot
         return $n;
     }
 
-    private static function openJob(int $siteId): ?int
+    public static function openJob(int $siteId): ?int
     {
         $db = Database::getInstance();
         $open = $db->fetchOne('SELECT id FROM `' . $db->t('jobs') . "` WHERE type = 'cloudflare_snapshot' AND status IN ('queued','running') AND payload = :p", ['p' => (string)json_encode(['site_id' => $siteId])]);

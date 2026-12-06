@@ -84,6 +84,7 @@
         box.value = state[key].q || ''; box.addEventListener('input', () => { state[key].q = box.value; apply(table); });
         btn.addEventListener('click', () => { const v = table.closest('.view'); download(((v ? v.id.replace(/^view-/, '') : 'table') + '-' + new Date().toISOString().slice(0, 10)) + '.csv', csv(toRows(table))); });
         const tools = el('div', { class: 'tbl-tools no-print' }, box, ' ', count, ' ', btn); table._tools = tools;
+        table._views = { key, get: () => ({ col: state[key].col === undefined ? null : state[key].col, dir: state[key].dir || 'asc', q: state[key].q || '' }), set: v => { state[key].col = v.col === null || v.col === undefined ? undefined : v.col; state[key].dir = v.dir || 'asc'; state[key].q = v.q || ''; box.value = state[key].q; apply(table); } };
         const anchor = table.parentNode && table.parentNode.classList.contains('table-wrap') ? table.parentNode : table; anchor.parentNode.insertBefore(tools, anchor);
         apply(table); return true;
     }
@@ -113,10 +114,16 @@
         const sort = el('select', { 'aria-label': 'Sort this list' }); [['', 'Original order'], ['asc', 'Name A to Z'], ['desc', 'Name Z to A']].forEach(([val, t]) => { const o = el('option', { value: val }, t); sort.append(o); });
         box.value = state[key].q || ''; box.addEventListener('input', () => { state[key].q = box.value; applyList(c); }); sort.addEventListener('change', () => { state[key].dir = sort.value; applyList(c); });
         btn.addEventListener('click', () => { download(((v ? v.id.replace(/^view-/, '') : 'list') + '-' + new Date().toISOString().slice(0, 10)) + '.csv', csv([['Name', 'Details']].concat(itemsOf(c).filter(i => !i.hidden).map(i => [itemName(i), itemRest(i)])))); });
-        const tools = el('div', { class: 'tbl-tools no-print' }, box, ' ', sort, ' ', count, ' ', btn); c._tools = tools; c.parentNode.insertBefore(tools, c); applyList(c); return true;
+        const tools = el('div', { class: 'tbl-tools no-print' }, box, ' ', sort, ' ', count, ' ', btn); c._tools = tools;
+        c._views = { key, get: () => ({ dir: state[key].dir || '', q: state[key].q || '' }), set: v => { state[key].dir = v.dir || ''; state[key].q = v.q || ''; box.value = state[key].q; applyList(c); } }; c.parentNode.insertBefore(tools, c); applyList(c); return true;
     }
     function el(tag, attrs, ...kids) { const e = document.createElement(tag); Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v)); kids.forEach(k => e.append(k)); return e; }
-    function scan(rootEl) { const r = rootEl || document; r.querySelectorAll('table').forEach(t => { try { enhance(t); } catch (e) { /* a table that cannot be enhanced stays as it is */ } }); r.querySelectorAll('.list-area, .list-area *, ul.attn-list, ul.hst-sites').forEach(c => { try { enhanceList(c); } catch (e) { /* the list stays as it is */ } }); }
+    /** Adds the saved-views control (made by the app, once it is loaded) to every table and list toolbar that does not have it yet. */
+    function attachViews(rootEl) {
+        if (typeof root.SWTables.makeViews !== 'function') return;
+        (rootEl || document).querySelectorAll('table, .list-area, .list-area *, ul.attn-list, ul.hst-sites').forEach(n => { const v = n._views; if (v && n._tools && !n._tools._hasViews) { n._tools._hasViews = true; n._tools.append(' ', root.SWTables.makeViews('t:' + v.key, v.get, v.set)); } });
+    }
+    function scan(rootEl) { const r = rootEl || document; r.querySelectorAll('table').forEach(t => { try { enhance(t); } catch (e) { /* a table that cannot be enhanced stays as it is */ } }); r.querySelectorAll('.list-area, .list-area *, ul.attn-list, ul.hst-sites').forEach(c => { try { enhanceList(c); } catch (e) { /* the list stays as it is */ } }); attachViews(r); }
 
     root.SWTables = { enhanceList, value, compare, csvField, csv, enhance, scan, state, toRows };
     if (typeof MutationObserver !== 'undefined' && root.document) {
