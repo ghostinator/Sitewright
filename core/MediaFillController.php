@@ -30,7 +30,7 @@ final class MediaFillController
     {
         $id = $this->site($params);
         $conf = (string)Request::query('confidence', 'all');
-        Response::success('Images without alt text', ['summary' => MediaFill::summary($id), 'items' => MediaFill::items($id, $conf, Request::queryInt('limit', 50, 1, 200), Request::queryInt('offset', 0, 0, 1000000))]);
+        Response::success('Images without alt text', ['summary' => MediaFill::summary($id), 'matched' => MediaFill::matched($id, $conf, (string)Request::query('q', '')), 'items' => MediaFill::items($id, $conf, Request::queryInt('limit', 50, 1, 200), Request::queryInt('offset', 0, 0, 1000000), (string)Request::query('q', ''), (string)Request::query('sort', ''), (string)Request::query('dir', 'asc'))]);
     }
 
     public function apply(array $params): never

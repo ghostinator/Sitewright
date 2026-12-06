@@ -76,12 +76,28 @@ final class MediaFill
     }
 
     /** @return list<array<string,mixed>> open images, optionally of one confidence */
-    public static function items(int $siteId, string $confidence, int $limit, int $offset): array
+    /** WHERE and values for a site's open images, a confidence and a search text (address, title, page, suggestion). @return array{0:string,1:array<string,mixed>} */
+    private static function filter(int $siteId, string $confidence, string $text): array
+    {
+        $w = in_array($confidence, ['good', 'fair', 'none'], true) ? ' AND confidence = :c' : ''; $q = ['s' => $siteId] + ($w !== '' ? ['c' => $confidence] : []);
+        $text = trim($text); if ($text !== '') { $w .= ' AND (url LIKE :t1 OR title LIKE :t2 OR parent_title LIKE :t3 OR suggestion LIKE :t4)'; $q += ['t1' => Validator::like(mb_substr($text, 0, 200)), 't2' => Validator::like(mb_substr($text, 0, 200)), 't3' => Validator::like(mb_substr($text, 0, 200)), 't4' => Validator::like(mb_substr($text, 0, 200))]; }
+        return [$w, $q];
+    }
+
+    /** How many open images match (for paging when a search is on). */
+    public static function matched(int $siteId, string $confidence, string $text = ''): int
+    {
+        $db = Database::getInstance(); [$w, $q] = self::filter($siteId, $confidence, $text);
+        return (int)($db->fetchOne('SELECT COUNT(*) n FROM `' . $db->t('media_missing') . "` WHERE site_id = :s AND status = 'open'$w", $q)['n'] ?? 0);
+    }
+
+    public static function items(int $siteId, string $confidence, int $limit, int $offset, string $text = '', string $sort = '', string $dir = 'asc'): array
     {
         $db = Database::getInstance();
-        $w = in_array($confidence, ['good', 'fair', 'none'], true) ? ' AND confidence = :c' : '';
-        $q = ['s' => $siteId] + ($w !== '' ? ['c' => $confidence] : []);
-        return $db->fetchAll('SELECT attachment_id id, url, title, parent_title, parent_url, suggestion, confidence FROM `' . $db->t('media_missing') . "` WHERE site_id = :s AND status = 'open'$w ORDER BY FIELD(confidence, 'good', 'fair', 'none'), attachment_id LIMIT " . max(1, min(200, $limit)) . ' OFFSET ' . max(0, $offset), $q);
+        [$w, $q] = self::filter($siteId, $confidence, $text);
+        $cols = ['attachment_id' => 'attachment_id', 'url' => 'url', 'title' => 'title', 'page' => 'parent_title', 'confidence' => 'confidence'];
+        $order = isset($cols[$sort]) ? '`' . $cols[$sort] . '` ' . (strtolower($dir) === 'desc' ? 'DESC' : 'ASC') . ', attachment_id' : "FIELD(confidence, 'good', 'fair', 'none'), attachment_id";
+        return $db->fetchAll('SELECT attachment_id id, url, title, parent_title, parent_url, suggestion, confidence FROM `' . $db->t('media_missing') . "` WHERE site_id = :s AND status = 'open'$w ORDER BY $order LIMIT " . max(1, min(200, $limit)) . ' OFFSET ' . max(0, $offset), $q);
     }
 
     /**

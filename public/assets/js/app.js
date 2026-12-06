@@ -2450,7 +2450,8 @@
         st.count = el('small', { class: 'tbl-count text-muted' }); st.bar = el('div', { class: 'tbl-tools no-print' }, q, ' ', by, ' ', dir, ' ', st.count, ' ', viewsControl('r:' + name, () => ({ q: st.q, sort: st.sort, dir: st.dir }), v => { st.q = v.q || ''; st.sort = v.sort || sorts[0][0]; st.dir = v.dir || 'desc'; q.value = st.q; by.value = st.sort; dir.value = st.dir; onChange(); }));
         box.classList.add('no-enhance'); box.parentNode.insertBefore(st.bar, box); return st;
     }
-    const remoteCount = (st, shown, total) => { st.shown = shown; st.total = total; st.count.textContent = (st.q ? 'Showing ' + shown + ' of ' + total + ' matching entries' : 'Showing ' + shown + ' of ' + total + ' entries'); };
+    const remoteCount = (st, shown, total, offset) => { st.shown = shown; st.total = total; st.count.textContent = offset ? 'Showing ' + (offset + 1) + ' to ' + (offset + shown) + ' of ' + total + (st.q ? ' matching' : '') : (st.q ? 'Showing ' + shown + ' of ' + total + ' matching entries' : 'Showing ' + shown + ' of ' + total + ' entries'); };
+    const remoteParams = st => '&q=' + encodeURIComponent(st.q) + (st.sort ? '&sort=' + encodeURIComponent(st.sort) + '&dir=' + st.dir : '');
     const load404 = (more) => { syncExportLinks(); loadSuggestions(); return load404Rows(more === true); };
     const load404Rows = async (more) => {
         const box = document.getElementById('404-logs'); if (!box) return;
@@ -2540,14 +2541,16 @@
     const loadPiwigoPhotos = async () => {
         const box = document.getElementById('piwigo-photos'); if (!box || !piwigoSiteId) return;
         const site = siteList.find(s => s.id === Number(piwigoSiteId)); if (!site) return;
-        try { renderPiwigoPhotos(box, site, await apiRequest('GET', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/photos?issue=' + piwigoPhotos.issue + '&limit=' + piwigoPhotos.limit + '&offset=' + piwigoPhotos.offset + '&album=' + piwigoAlbum), piwigoPhotos); }
+        const st = remoteBar('piwigo-photos', 'piwigo-photos', [['', 'Photo number'], ['name', 'Name'], ['file', 'File'], ['issues', 'Problem']], () => { piwigoPhotos.offset = 0; loadPiwigoPhotos(); });
+        try { const d = await apiRequest('GET', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/photos?issue=' + piwigoPhotos.issue + '&limit=' + piwigoPhotos.limit + '&offset=' + piwigoPhotos.offset + '&album=' + piwigoAlbum + remoteParams(st)); renderPiwigoPhotos(box, site, d, piwigoPhotos); remoteCount(st, d.items.length, d.matched, piwigoPhotos.offset); }
         catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
     };
     const piwigoSuggest = { state: 'pending', offset: 0, editing: null };
     const loadPiwigoSuggest = async () => {
         const box = document.getElementById('piwigo-suggest'); if (!box || !piwigoSiteId) return;
         const site = siteList.find(s => s.id === Number(piwigoSiteId)); if (!site) return;
-        try { const d = await apiRequest('GET', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/suggestions?state=' + piwigoSuggest.state + '&limit=25&offset=' + piwigoSuggest.offset + '&album=' + piwigoAlbum); const wb = document.getElementById('piwigo-wording'); if (wb) renderPiwigoWording(wb, site, d); renderPiwigoSuggestions(box, site, d, piwigoSuggest.editing); }
+        const st = remoteBar('piwigo-suggest', 'piwigo-suggest', [['', 'Photo number'], ['name', 'Name'], ['file', 'File'], ['title', 'Suggested title']], () => { piwigoSuggest.offset = 0; loadPiwigoSuggest(); });
+        try { const d = await apiRequest('GET', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/suggestions?state=' + piwigoSuggest.state + '&limit=25&offset=' + piwigoSuggest.offset + '&album=' + piwigoAlbum + remoteParams(st)); remoteCount(st, d.items.length, d.matched, piwigoSuggest.offset); const wb = document.getElementById('piwigo-wording'); if (wb) renderPiwigoWording(wb, site, d); renderPiwigoSuggestions(box, site, d, piwigoSuggest.editing); }
         catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
     };
     async function runSuggest(siteId, photoIds) {
@@ -2629,7 +2632,8 @@
     const loadMediaFill = async () => {
         const box = document.getElementById('media-fill'); if (!box) return;
         if (!siteId || !isAdmin()) { setContent(box, ...(isAdmin() ? [muted('Choose a site in the header to see its images without alt text.')] : [])); return; }
-        try { renderMediaFill(box, await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/media-missing?confidence=' + mediaFill.conf + '&limit=' + mediaFill.limit + '&offset=' + mediaFill.offset), mediaFill); }
+        const st = remoteBar('media', 'media-fill', [['', 'Best match first'], ['url', 'Image address'], ['title', 'Title'], ['page', 'Page'], ['attachment_id', 'Number']], () => { mediaFill.offset = 0; loadMediaFill(); });
+        try { const d = await apiRequest('GET', '/sites/' + encodeURIComponent(siteId) + '/media-missing?confidence=' + mediaFill.conf + '&limit=' + mediaFill.limit + '&offset=' + mediaFill.offset + remoteParams(st)); if (st.q && d.summary) d.summary = Object.assign({}, d.summary, { open: d.matched }); renderMediaFill(box, d, mediaFill); remoteCount(st, d.items.length, d.matched, mediaFill.offset); }
         catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
     };
     const pickedMedia = () => [...document.querySelectorAll('#media-fill .media-pick:checked')].map(c => ({ id: Number(c.value), alt: c.closest('tr').querySelector('.media-alt').value.trim() }));

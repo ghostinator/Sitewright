@@ -280,13 +280,29 @@ final class Piwigo
     }
 
     /** @return list<array<string,mixed>> photos with a given issue (or any issue), lowest id first */
-    public static function photos(int $siteId, string $issue, int $limit, int $offset, int $albumId = 0): array
+    /** WHERE and values for a gallery's photos with a problem, an album and a search text (name, file). @return array{0:string,1:array<string,mixed>} */
+    private static function photoFilter(int $siteId, string $issue, int $albumId, string $text): array
     {
-        $db = Database::getInstance();
         $w = in_array($issue, ['title', 'description', 'tags'], true) ? ' AND FIND_IN_SET(:i, p.issues) > 0' : " AND p.issues <> ''";
         $q = ['s' => $siteId] + ($w !== " AND p.issues <> ''" ? ['i' => $issue] : []);
         $w .= self::inAlbum($siteId, $albumId, 'p.photo_id');
-        return $db->fetchAll('SELECT p.photo_id id, p.name, p.file, p.issues, p.page_url, p.thumb_url FROM `' . $db->t('piwigo_photos') . "` p WHERE p.site_id = :s$w ORDER BY p.photo_id LIMIT " . max(1, min(200, $limit)) . ' OFFSET ' . max(0, $offset), $q);
+        $text = trim($text); if ($text !== '') { $w .= ' AND (p.name LIKE :t1 OR p.file LIKE :t2)'; $q += ['t1' => Validator::like(mb_substr($text, 0, 200)), 't2' => Validator::like(mb_substr($text, 0, 200))]; }
+        return [$w, $q];
+    }
+
+    /** How many photos match (paging with a search on). */
+    public static function photosMatched(int $siteId, string $issue, int $albumId = 0, string $text = ''): int
+    {
+        $db = Database::getInstance(); [$w, $q] = self::photoFilter($siteId, $issue, $albumId, $text);
+        return (int)($db->fetchOne('SELECT COUNT(*) n FROM `' . $db->t('piwigo_photos') . "` p WHERE p.site_id = :s$w", $q)['n'] ?? 0);
+    }
+
+    public static function photos(int $siteId, string $issue, int $limit, int $offset, int $albumId = 0, string $text = '', string $sort = '', string $dir = 'asc'): array
+    {
+        $db = Database::getInstance();
+        [$w, $q] = self::photoFilter($siteId, $issue, $albumId, $text);
+        $cols = ['photo_id' => 'p.photo_id', 'name' => 'p.name', 'file' => 'p.file', 'issues' => 'p.issues']; $order = (isset($cols[$sort]) ? $cols[$sort] . ' ' . (strtolower($dir) === 'desc' ? 'DESC' : 'ASC') . ', ' : '') . 'p.photo_id';
+        return $db->fetchAll('SELECT p.photo_id id, p.name, p.file, p.issues, p.page_url, p.thumb_url FROM `' . $db->t('piwigo_photos') . "` p WHERE p.site_id = :s$w ORDER BY $order LIMIT " . max(1, min(200, $limit)) . ' OFFSET ' . max(0, $offset), $q);
     }
 
     /** SQL that keeps only photos in an album or below it (an album id of 0 keeps all). The column is the photo id column of the statement's table. */

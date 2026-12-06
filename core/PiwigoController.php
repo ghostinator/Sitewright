@@ -63,7 +63,7 @@ final class PiwigoController
         $id = $this->site($params);
         $issue = (string)Request::query('issue', 'any');
         $album = Request::queryInt('album', 0, 0, PHP_INT_MAX);
-        Response::success('Photos', ['albums' => PiwigoSuggest::albums($id), 'album' => $album, 'scan_hours' => Piwigo::scanHours($id), 'scan_choices' => Piwigo::SCAN_CHOICES, 'summary' => Piwigo::photoSummary($id), 'items' => Piwigo::photos($id, $issue, Request::queryInt('limit', 50, 1, 200), Request::queryInt('offset', 0, 0, 1000000), $album)]);
+        Response::success('Photos', ['albums' => PiwigoSuggest::albums($id), 'album' => $album, 'scan_hours' => Piwigo::scanHours($id), 'scan_choices' => Piwigo::SCAN_CHOICES, 'summary' => Piwigo::photoSummary($id), 'matched' => Piwigo::photosMatched($id, $issue, $album, (string)Request::query('q', '')), 'items' => Piwigo::photos($id, $issue, Request::queryInt('limit', 50, 1, 200), Request::queryInt('offset', 0, 0, 1000000), $album, (string)Request::query('q', ''), (string)Request::query('sort', ''), (string)Request::query('dir', 'asc'))]);
     }
 
     public function suggest(array $params): never
@@ -78,7 +78,7 @@ final class PiwigoController
     public function suggestions(array $params): never
     {
         $id = $this->site($params);
-        Response::success('Suggestions', PiwigoSuggest::view($id, (string)Request::query('state', 'pending'), Request::queryInt('limit', 25, 1, 100), Request::queryInt('offset', 0, 0, 1000000), Request::queryInt('album', 0, 0, PHP_INT_MAX)));
+        Response::success('Suggestions', PiwigoSuggest::view($id, (string)Request::query('state', 'pending'), Request::queryInt('limit', 25, 1, 100), Request::queryInt('offset', 0, 0, 1000000), Request::queryInt('album', 0, 0, PHP_INT_MAX), (string)Request::query('q', ''), (string)Request::query('sort', ''), (string)Request::query('dir', 'asc')));
     }
 
     /** Writes the chosen suggestions to the gallery (the only call here that changes it). */

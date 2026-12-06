@@ -77,3 +77,18 @@ test('expiry dates: every certificate and domain date soonest first, with days l
     $r = Sitewright\Core\SiteExpiry::rows(strtotime('2026-12-31 00:00:00 UTC')); eq(array_column($r, 'site'), ['b.example', 'a.example']); eq(array_column($r, 'days'), [1, 32]); eq($r[0]['alias'], true);
     eq(count(call(Sitewright\Core\SiteController::class, 'expiry', [])['json']['data']['rows']), 2);
 });
+
+test('image and photo worklists: search covers every row, sort comes from a whitelist, and the match count is given for paging', function () use ($db) {
+    foreach (['sites', 'media_missing', 'piwigo_photos', 'piwigo_suggestions'] as $t) { $db->query("TRUNCATE sw_$t"); }
+    $s = (int)$db->insert('sites', ['name' => 'g.example', 'base_url' => 'https://g.example', 'secret_enc' => '']); $now = gmdate('Y-m-d H:i:s');
+    foreach ([[1, '/up/sunset.jpg', 'Sunset', 'good'], [2, '/up/50%_off.jpg', 'Sale', 'none'], [3, '/up/barn.jpg', 'Barn', 'fair']] as [$id, $u, $t, $c]) { $db->insert('media_missing', ['site_id' => $s, 'attachment_id' => $id, 'url' => $u, 'title' => $t, 'confidence' => $c, 'status' => 'open', 'scanned_at' => $now]); }
+    eq(array_column(Sitewright\Core\MediaFill::items($s, 'all', 50, 0), 'id'), [1, 3, 2], 'default order: best match first');
+    eq(array_column(Sitewright\Core\MediaFill::items($s, 'all', 50, 0, 'up/', 'title', 'asc'), 'id'), [3, 2, 1]); eq(array_column(Sitewright\Core\MediaFill::items($s, 'all', 50, 0, '', 'title; DROP', 'desc'), 'id'), [1, 3, 2], 'an unknown sort column is ignored');
+    eq(array_column(Sitewright\Core\MediaFill::items($s, 'all', 50, 0, '%_'), 'id'), [2]); eq(Sitewright\Core\MediaFill::matched($s, 'all', 'barn'), 1); eq(Sitewright\Core\MediaFill::matched($s, 'none', ''), 1);
+    foreach ([[1, 'Sunset', 'IMG_1.jpg', 'title'], [2, 'Barn', 'IMG_2.jpg', 'tags'], [3, 'Hall', 'barn_3.jpg', 'title']] as [$id, $n, $f, $i]) { $db->insert('piwigo_photos', ['site_id' => $s, 'photo_id' => $id, 'name' => $n, 'file' => $f, 'issues' => $i, 'scanned_at' => $now]); }
+    eq(array_column(Sitewright\Core\Piwigo::photos($s, 'any', 50, 0, 0, 'barn'), 'id'), [2, 3]); eq(Sitewright\Core\Piwigo::photosMatched($s, 'any', 0, 'barn'), 2); eq(array_column(Sitewright\Core\Piwigo::photos($s, 'any', 50, 0, 0, '', 'name', 'asc'), 'id'), [2, 3, 1]);
+    eq(array_column(Sitewright\Core\Piwigo::photos($s, 'title', 50, 0, 0, 'barn'), 'id'), [3], 'the issue filter and the search work together');
+    foreach ([[1, 'Golden sunset over the barn'], [2, 'Hall of mirrors']] as [$id, $t]) { $db->insert('piwigo_suggestions', ['site_id' => $s, 'photo_id' => $id, 'state' => 'pending', 'title' => $t, 'created_at' => $now]); }
+    $v = Sitewright\Core\PiwigoSuggest::view($s, 'pending', 25, 0, 0, 'barn'); eq(array_column($v['items'], 'photo_id'), [1, 2], 'matches the photo name or the suggested title'); eq($v['matched'], 2);
+    $v = Sitewright\Core\PiwigoSuggest::view($s, 'pending', 25, 0, 0, 'mirrors', 'name', 'desc'); eq(array_column($v['items'], 'photo_id'), [2]); eq($v['matched'], 1);
+});

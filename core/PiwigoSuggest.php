@@ -213,21 +213,25 @@ final class PiwigoSuggest
     // ------------------------------------------------------------------ reviewing
 
     /** @return array{counts:array<string,int>,left:int,items:list<array<string,mixed>>,azure:bool} */
-    public static function view(int $siteId, string $state, int $limit, int $offset, int $albumId = 0): array
+    public static function view(int $siteId, string $state, int $limit, int $offset, int $albumId = 0, string $text = '', string $sort = '', string $dir = 'asc'): array
     {
         $db = Database::getInstance(); $sg = $db->t('piwigo_suggestions'); $ph = $db->t('piwigo_photos');
         $counts = array_fill_keys(['pending', 'applied', 'dismissed', 'failed'], 0);
         $inA = static fn (string $col): string => Piwigo::inAlbum($siteId, $albumId, $col);
         foreach ($db->fetchAll("SELECT state, COUNT(*) n FROM `$sg` s WHERE site_id = :s" . $inA('s.photo_id') . " GROUP BY state", ['s' => $siteId]) as $r) { $counts[(string)$r['state']] = (int)$r['n']; }
         $state = isset($counts[$state]) ? $state : 'pending';
+        $tw = ''; $tq = []; $text = trim($text);   // a search text matches the photo's name and file and the suggested title and description
+        if ($text !== '') { $tw = ' AND (p.name LIKE :t1 OR p.file LIKE :t2 OR s.title LIKE :t3 OR s.description LIKE :t4)'; $like = Validator::like(mb_substr($text, 0, 200)); $tq = ['t1' => $like, 't2' => $like, 't3' => $like, 't4' => $like]; }
+        $cols = ['photo_id' => 's.photo_id', 'name' => 'p.name', 'file' => 'p.file', 'title' => 's.title']; $order = (isset($cols[$sort]) ? $cols[$sort] . ' ' . (strtolower($dir) === 'desc' ? 'DESC' : 'ASC') . ', ' : '') . 's.photo_id';
+        $matched = (int)($db->fetchOne("SELECT COUNT(*) n FROM `$sg` s LEFT JOIN `$ph` p ON p.site_id = s.site_id AND p.photo_id = s.photo_id WHERE s.site_id = :s AND s.state = :t" . $inA('s.photo_id') . $tw, ['s' => $siteId, 't' => $state] + $tq)['n'] ?? 0);
         $items = array_map(static function (array $r): array {
             return ['id' => (int)$r['id'], 'photo_id' => (int)$r['photo_id'], 'name' => $r['name'], 'file' => $r['file'], 'issues' => (string)$r['issues'], 'title' => $r['title'], 'description' => $r['description'], 'tags' => (array)json_decode((string)$r['tags'], true), 'state' => (string)$r['state'], 'error' => $r['error'], 'applied_at' => $r['applied_at'], 'thumb' => $r['thumb_url'], 'page_url' => $r['page_url']];
-        }, $db->fetchAll("SELECT s.id, s.photo_id, p.name, p.file, p.issues, p.thumb_url, p.page_url, s.title, s.description, s.tags, s.state, s.error, s.applied_at FROM `$sg` s LEFT JOIN `$ph` p ON p.site_id = s.site_id AND p.photo_id = s.photo_id WHERE s.site_id = :s AND s.state = :t" . $inA('s.photo_id') . " ORDER BY s.photo_id LIMIT " . max(1, min(100, $limit)) . ' OFFSET ' . max(0, $offset), ['s' => $siteId, 't' => $state]));
+        }, $db->fetchAll("SELECT s.id, s.photo_id, p.name, p.file, p.issues, p.thumb_url, p.page_url, s.title, s.description, s.tags, s.state, s.error, s.applied_at FROM `$sg` s LEFT JOIN `$ph` p ON p.site_id = s.site_id AND p.photo_id = s.photo_id WHERE s.site_id = :s AND s.state = :t" . $inA('s.photo_id') . $tw . " ORDER BY $order LIMIT " . max(1, min(100, $limit)) . ' OFFSET ' . max(0, $offset), ['s' => $siteId, 't' => $state] + $tq));
         $left = (int)($db->fetchOne("SELECT COUNT(*) n FROM `$ph` p LEFT JOIN `$sg` s ON s.site_id = p.site_id AND s.photo_id = p.photo_id WHERE p.site_id = :s AND p.issues <> '' AND s.photo_id IS NULL" . $inA('p.photo_id'), ['s' => $siteId])['n'] ?? 0);
         $own = ['style' => '', 'location' => ''];
         if ($albumId > 0) { $r = $db->fetchOne('SELECT style, location FROM `' . $db->t('piwigo_albums') . '` WHERE site_id = :s AND album_id = :a', ['s' => $siteId, 'a' => $albumId]); $own = ['style' => trim((string)($r['style'] ?? '')), 'location' => trim((string)($r['location'] ?? ''))]; } else { $own = self::galleryStyle($siteId); }
         $eff = $albumId > 0 ? self::styleForAlbum($siteId, $albumId) : self::galleryStyle($siteId) + ['style_from' => null, 'location_from' => null];
-        return ['counts' => $counts, 'left' => $left, 'items' => $items, 'azure' => Azure::configured(), 'state' => $state, 'album' => $albumId, 'albums' => self::albums($siteId), 'style' => $own + ['from' => ['style' => $eff['style_from'], 'location' => $eff['location_from']], 'presets' => array_map(static fn (array $p): array => ['label' => $p[0], 'text' => $p[1]], array_values(self::PRESETS))]];
+        return ['counts' => $counts, 'matched' => $matched, 'left' => $left, 'items' => $items, 'azure' => Azure::configured(), 'state' => $state, 'album' => $albumId, 'albums' => self::albums($siteId), 'style' => $own + ['from' => ['style' => $eff['style_from'], 'location' => $eff['location_from']], 'presets' => array_map(static fn (array $p): array => ['label' => $p[0], 'text' => $p[1]], array_values(self::PRESETS))]];
     }
 
     /** The person edited a suggestion before applying it (or only fixed a word). */
