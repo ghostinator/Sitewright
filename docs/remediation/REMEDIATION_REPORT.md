@@ -1,6 +1,7 @@
 # Remediation report
 
 > The project was renamed from "RankMath SEO Webapp" to **Sitewright** after this report was first written; identifiers below use the new names (`SW_*` environment variables, `Sitewright\...` namespace, `sw_` table prefix). Files under `docs/audit/` and `docs/history/` keep the old name because they describe the old project.
+> The baseline audit and the old reports named below (`docs/audit/`, `docs/history/`) were removed from the tree on 2026-12-07; they remain in git history.
 
 Branch `remediation/audit-2026-11` (start tag `pre-remediation-24209d6`). Baseline audit: `docs/audit/AUDIT_REPORT.md`; brief: `docs/audit/REMEDIATION_PROMPT.md`.
 
