@@ -342,13 +342,6 @@ final class Auth
         return $sent !== null && $sent !== '' && isset($_SESSION['csrf']) && hash_equals((string)$_SESSION['csrf'], $sent);
     }
 
-    /** Test seam: forget per-request caches. */
-    public static function resetCache(): void
-    {
-        self::$user = null;
-        self::$userChecked = false;
-    }
-
     private static function clearAuth(): void
     {
         unset($_SESSION['uid'], $_SESSION['created'], $_SESSION['last'], $_SESSION['pwf'], $_SESSION['mfa_uid'], $_SESSION['mfa_until']);

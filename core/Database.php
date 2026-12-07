@@ -80,11 +80,6 @@ final class Database
         return $this->pdo;
     }
 
-    public function getPrefix(): string
-    {
-        return $this->prefix;
-    }
-
     /** Prefixed table name, e.g. t('seo_analysis') => sw_seo_analysis. */
     public function t(string $table): string
     {

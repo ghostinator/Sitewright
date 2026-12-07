@@ -40,11 +40,6 @@ final class Response
         self::error($message, 401);
     }
 
-    public static function serverError(string $message = 'Internal error'): never
-    {
-        self::error($message, 500);
-    }
-
     /** Non-JSON body (XML, CSV, plain text). */
     public static function raw(string $body, string $contentType, array $headers = [], int $status = 200): never
     {
