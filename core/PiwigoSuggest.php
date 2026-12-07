@@ -220,8 +220,8 @@ final class PiwigoSuggest
         $inA = static fn (string $col): string => Piwigo::inAlbum($siteId, $albumId, $col);
         foreach ($db->fetchAll("SELECT state, COUNT(*) n FROM `$sg` s WHERE site_id = :s" . $inA('s.photo_id') . " GROUP BY state", ['s' => $siteId]) as $r) { $counts[(string)$r['state']] = (int)$r['n']; }
         $state = isset($counts[$state]) ? $state : 'pending';
-        $tw = ''; $tq = []; $text = trim($text);   // a search text matches the photo's name and file and the suggested title and description
-        if ($text !== '') { $tw = ' AND (p.name LIKE :t1 OR p.file LIKE :t2 OR s.title LIKE :t3 OR s.description LIKE :t4)'; $like = Validator::like(mb_substr($text, 0, 200)); $tq = ['t1' => $like, 't2' => $like, 't3' => $like, 't4' => $like]; }
+        // a search text matches the photo's name and file and the suggested title and description
+        [$tw, $tq] = Validator::search(['p.name', 'p.file', 's.title', 's.description'], $text); if ($tw !== '') { $tw = ' AND ' . $tw; }
         $cols = ['photo_id' => 's.photo_id', 'name' => 'p.name', 'file' => 'p.file', 'title' => 's.title']; $order = (isset($cols[$sort]) ? $cols[$sort] . ' ' . (strtolower($dir) === 'desc' ? 'DESC' : 'ASC') . ', ' : '') . 's.photo_id';
         $matched = (int)($db->fetchOne("SELECT COUNT(*) n FROM `$sg` s LEFT JOIN `$ph` p ON p.site_id = s.site_id AND p.photo_id = s.photo_id WHERE s.site_id = :s AND s.state = :t" . $inA('s.photo_id') . $tw, ['s' => $siteId, 't' => $state] + $tq)['n'] ?? 0);
         $items = array_map(static function (array $r): array {

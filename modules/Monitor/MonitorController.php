@@ -24,7 +24,7 @@ class MonitorController
     {
         $w = []; $b = [];
         if ($projectId > 0) { $w[] = 'project_id = :project_id'; $b['project_id'] = $projectId; }
-        $text = trim($text); if ($text !== '') { $w[] = '(uri LIKE :t1 OR referer LIKE :t2)'; $b['t1'] = $b['t2'] = Validator::like(mb_substr($text, 0, 200)); }
+        [$c, $p] = Validator::search(['uri', 'referer'], $text); if ($c !== '') { $w[] = $c; $b += $p; }
         return [$w ? ' WHERE ' . implode(' AND ', $w) : '', $b];
     }
 

@@ -141,6 +141,15 @@ final class Validator
     /** A LIKE pattern that finds the text anywhere: the user's % and _ and backslashes are plain characters. */
     public static function like(string $s): string { return '%' . addcslashes($s, '\\%_') . '%'; }
 
+    /** "(a LIKE :t1 OR b LIKE :t2)" and its values for a search text over the given columns; ['', []] when the text is empty. @return array{0:string,1:array<string,string>} */
+    public static function search(array $columns, string $text): array
+    {
+        $text = trim($text); if ($text === '') { return ['', []]; }
+        $like = self::like(mb_substr($text, 0, 200)); $parts = []; $b = [];
+        foreach (array_values($columns) as $i => $c) { $parts[] = "$c LIKE :t" . ($i + 1); $b['t' . ($i + 1)] = $like; }
+        return ['(' . implode(' OR ', $parts) . ')', $b];
+    }
+
     /** Neutralise spreadsheet formula injection for CSV cells (SEC-012). */
     public static function csvCell(mixed $v): string
     {

@@ -21,14 +21,14 @@ final class AuditController
         Response::success('Audit log', ['rows' => $rows, 'total' => $total, 'next_before_id' => count($rows) === $limit ? (int)end($rows)['id'] : null, 'next_offset' => $offset + count($rows) < $total ? $offset + count($rows) : null]);
     }
 
-    private const SORTS = ['id', 'created_at', 'username', 'action'];
+    public const SORTS = ['id', 'created_at', 'username', 'action'];
 
     /** WHERE parts for an action and a search text (action, user, detail). @return array{0:list<string>,1:array<string,mixed>} */
     public static function filter(string $action, string $text): array
     {
         $w = []; $b = [];
         if (preg_match('/^[a-z0-9_]{1,40}$/D', $action)) { $w[] = 'action = :a'; $b['a'] = $action; }
-        $text = trim($text); if ($text !== '') { $w[] = '(action LIKE :t1 OR username LIKE :t2 OR detail LIKE :t3)'; $b['t1'] = $b['t2'] = $b['t3'] = Validator::like(mb_substr($text, 0, 200)); }
+        [$c, $p] = Validator::search(['action', 'username', 'detail'], $text); if ($c !== '') { $w[] = $c; $b += $p; }
         return [$w, $b];
     }
 }

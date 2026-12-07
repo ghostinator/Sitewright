@@ -148,7 +148,7 @@ final class ExportController
     public function auditLog(array $params): never
     {
         $db = Database::getInstance(); $action = Request::query('action'); [$w, $b] = AuditController::filter(is_string($action) ? $action : '', (string)Request::query('q', ''));
-        $by = in_array(Request::query('sort'), ['id', 'created_at', 'username', 'action'], true) ? Request::query('sort') : 'id'; $dir = strtolower((string)Request::query('dir', 'desc')) === 'asc' ? 'ASC' : 'DESC';
+        $by = in_array(Request::query('sort'), AuditController::SORTS, true) ? Request::query('sort') : 'id'; $dir = strtolower((string)Request::query('dir', 'desc')) === 'asc' ? 'ASC' : 'DESC';
         $rows = array_map(static fn (array $r): array => [$r['created_at'], $r['username'], $r['action'], $r['detail']], $db->fetchAll('SELECT created_at, username, action, detail FROM `' . $db->t('audit_log') . '`' . ($w ? ' WHERE ' . implode(' AND ', $w) : '') . " ORDER BY `$by` $dir, id DESC LIMIT 100000", $b));
         $this->send('audit-log', ['Time (UTC)', 'User', 'Action', 'Detail'], $rows);
     }

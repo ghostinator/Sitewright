@@ -80,7 +80,7 @@ final class MediaFill
     private static function filter(int $siteId, string $confidence, string $text): array
     {
         $w = in_array($confidence, ['good', 'fair', 'none'], true) ? ' AND confidence = :c' : ''; $q = ['s' => $siteId] + ($w !== '' ? ['c' => $confidence] : []);
-        $text = trim($text); if ($text !== '') { $w .= ' AND (url LIKE :t1 OR title LIKE :t2 OR parent_title LIKE :t3 OR suggestion LIKE :t4)'; $q += ['t1' => Validator::like(mb_substr($text, 0, 200)), 't2' => Validator::like(mb_substr($text, 0, 200)), 't3' => Validator::like(mb_substr($text, 0, 200)), 't4' => Validator::like(mb_substr($text, 0, 200))]; }
+        [$c, $p] = Validator::search(['url', 'title', 'parent_title', 'suggestion'], $text); if ($c !== '') { $w .= ' AND ' . $c; $q += $p; }
         return [$w, $q];
     }
 

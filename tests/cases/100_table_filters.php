@@ -10,6 +10,16 @@ $rows = function (string $body): array { $f = fopen('php://memory', 'w+'); fwrit
 test('a search text finds % and _ as plain characters', function () {
     eq(Validator::like('50%_off\\'), '%50\\%\\_off\\\\%');
 });
+test('Validator::search builds one clause with unique parameters, escapes, cuts at 200, and is empty for blank text', function () {
+    eq(Validator::search(['a', 'b'], '  '), ['', []]);
+    eq(Validator::search(['a', 'b'], '50%'), ['(a LIKE :t1 OR b LIKE :t2)', ['t1' => '%50\\%%', 't2' => '%50\\%%']]);
+    eq(strlen(Validator::search(['a'], str_repeat('x', 300))[1]['t1']), 202);
+});
+test('the bulk action list in app.js matches SiteBulk::ACTIONS', function () {
+    preg_match('/const BULK_ACTIONS = \[(.*?)\];/s', file_get_contents(__DIR__ . '/../../public/assets/js/app.js'), $m);
+    preg_match_all("/\['(\w+)', '([^']+)'\]/", $m[1], $p);
+    eq(array_combine($p[1], $p[2]), \Sitewright\Core\SiteBulk::ACTIONS);
+});
 test('404 log: search covers every row, sort comes from a whitelist, the total counts matches, and export follows the same filter', function () use ($db, $rows) {
     $db->query('TRUNCATE sw_404_monitor');
     foreach ([['/a-page', 5], ['/b_page', 9], ['/100%-sure', 1], ['/other', 3]] as [$u, $h]) { $db->insert('404_monitor', ['uri' => $u, 'hits' => $h, 'last_accessed' => '2026-12-01 10:00:00', 'project_id' => 1]); }
@@ -29,6 +39,7 @@ test('audit log: search, sort, offset and a total; export is for the same filter
     $r = call(AuditController::class, 'list', ['query' => ['limit' => 2]])['json']['data']; eq($r['next_offset'], 2);
     $r = call(AuditController::class, 'list', ['query' => ['action' => 'login', 'q' => 'a']])['json']['data']; eq(array_column($r['rows'], 'action'), ['login']);
     $x = call(ExportController::class, 'auditLog', ['query' => ['q' => 'cmd']]); $o = $rows($x['body']); eq($o[0], ['Time (UTC)', 'User', 'Action', 'Detail']); eq(count($o), 2); eq($o[1][3], "'=cmd"); ok(!str_contains($x['body'], '203.0.113.9'));
+    $x = call(ExportController::class, 'auditLog', ['query' => ['sort' => 'bogus; DROP']]); eq($x['status'] ?? 200, 200, 'an unknown export sort falls back to id');
 });
 test('the whole-app exports: sites, hosting, open problems and expiry dates are CSV, with the alias flag, and are limited to the right roles', function () use ($db, $rows) {
     foreach (['sites', 'hosting_accounts', 'site_expiry', 'site_hosting_facts', 'cloudflare_snapshot', 'watch_items', 'site_remote', 'ssh_scans'] as $t) { $db->query("TRUNCATE sw_$t"); }

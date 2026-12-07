@@ -286,7 +286,7 @@ final class Piwigo
         $w = in_array($issue, ['title', 'description', 'tags'], true) ? ' AND FIND_IN_SET(:i, p.issues) > 0' : " AND p.issues <> ''";
         $q = ['s' => $siteId] + ($w !== " AND p.issues <> ''" ? ['i' => $issue] : []);
         $w .= self::inAlbum($siteId, $albumId, 'p.photo_id');
-        $text = trim($text); if ($text !== '') { $w .= ' AND (p.name LIKE :t1 OR p.file LIKE :t2)'; $q += ['t1' => Validator::like(mb_substr($text, 0, 200)), 't2' => Validator::like(mb_substr($text, 0, 200))]; }
+        [$c, $p] = Validator::search(['p.name', 'p.file'], $text); if ($c !== '') { $w .= ' AND ' . $c; $q += $p; }
         return [$w, $q];
     }
 
