@@ -3051,7 +3051,6 @@
     });
     document.addEventListener('change', e => {
         if (pickPhotos(e.target)) return;
-        if (pk) { const all = document.querySelector('#piwigo-photos .photo-pick-all'), boxes = [...document.querySelectorAll('#piwigo-photos .photo-pick')]; if (pk === all) boxes.forEach(c => { c.checked = all.checked; }); else { all.checked = boxes.every(c => c.checked); all.indeterminate = !all.checked && boxes.some(c => c.checked); } return; }
         if (e.target.id === 'settings-only') { settingsState.only = e.target.checked; if (settingsData) drawSettings(); return; }
         if (e.target.dataset && e.target.dataset.change === 'settings-group-select') { settingsState.group = e.target.value; settingsState.q = ''; document.getElementById('settings-search').value = ''; drawSettings(); return; }
         if (e.target.matches && e.target.matches('[data-setting]')) settingFromControl(e.target);
