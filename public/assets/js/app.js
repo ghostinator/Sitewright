@@ -1103,6 +1103,13 @@
      * A gallery's photos that need attention. data = {summary:{total,title,description,tags,tags_known,scanned_at}, items:[{id,name,file,issues,page_url}]}; state = {issue, offset, limit}.
      * Read-only: each photo links to its edit page in Piwigo.
      */
+    /** A tick-box in the photo table changed: the header box ticks every row; a row box updates the header box. @return {boolean} true when it was one of them */
+    function pickPhotos(t) {
+        const pk = t.closest && t.closest('#piwigo-photos .photo-pick-all, #piwigo-photos .photo-pick'); if (!pk) return false;
+        const all = document.querySelector('#piwigo-photos .photo-pick-all'), boxes = [...document.querySelectorAll('#piwigo-photos .photo-pick')];
+        if (pk === all) boxes.forEach(c => { c.checked = all.checked; }); else { all.checked = boxes.every(c => c.checked); all.indeterminate = !all.checked && boxes.some(c => c.checked); }
+        return true;
+    }
     function renderPiwigoPhotos(container, site, data, state = { issue: 'any', offset: 0, limit: 50 }) {
         const s = data.summary, items = data.items || [], head = [el('h4', { text: 'Photos that need attention' })];
         if (!s.scanned_at) return setContent(container, ...head, muted('Not read yet. Sitewright can list the photos whose title is only the file name, that have no description, or that have no tags, with a link to edit each one in Piwigo. It only reads; nothing in the gallery is changed.'), el('p', {}, smallButton('Read the photos', 'piwigo-scan', site.id, 'btn-primary')));
@@ -1120,8 +1127,8 @@
         const more = items.length === state.limit;
         if (albumName) head.push(el('p', {}, el('strong', { text: 'Album: ' + albumName }), el('small', { class: 'text-muted', text: ' (change it in the card above)' })));
         setContent(container, ...head, el('p', { text: fmtInt(s.total) + ' photos read on ' + s.scanned_at + ' UTC: ' + fmtInt(s.title) + ' with the file name as the title, ' + fmtInt(s.description) + ' without a description, ' + (s.tags_known ? fmtInt(s.tags) + ' without tags.' : 'tags could not be read, so photos without tags are not listed.') }),
-            el('p', {}, smallButton('Read the photos again', 'piwigo-scan', site.id), ' ', el('label', { class: 'inline-label' }, 'Refresh on its own: ', timer), ' ', sel, ' ', smallButton('Select all shown', 'piwigo-pick-all', site.id), ' ', smallButton('Suggest for the selected', 'piwigo-suggest-selected', site.id, 'btn-primary')),
-            rows.length ? tableOf(['', 'Photo', 'What is missing', ''], rows) : muted(shown ? 'Nothing to show here.' : 'Every photo has a title, a description and tags.'),
+            el('p', {}, smallButton('Read the photos again', 'piwigo-scan', site.id), ' ', el('label', { class: 'inline-label' }, 'Refresh on its own: ', timer), ' ', sel, ' ', smallButton('Suggest for the selected', 'piwigo-suggest-selected', site.id, 'btn-primary')),
+            rows.length ? (t => { t.querySelector('th').append(el('input', { class: 'photo-pick-all', attrs: { type: 'checkbox', 'aria-label': 'Select every photo shown' } })); return t; })(tableOf(['', 'Photo', 'What is missing', ''], rows)) : muted(shown ? 'Nothing to show here.' : 'Every photo has a title, a description and tags.'),
             el('p', {}, state.offset > 0 ? smallButton('Previous ' + state.limit, 'piwigo-photos-prev', site.id) : null, ' ', more ? smallButton('Next ' + state.limit, 'piwigo-photos-next', site.id) : null));
     }
 
@@ -2204,7 +2211,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { el, renderScan, renderHosting, renderDnsAccounts, renderFoundSites, setSiteView, renderHostTraffic, renderHostCert, renderHostUsage, renderHostLog, renderHostAccessLog, renderHostForm, renderCloudflareConsole, workersInfo, sshCard, copyBox, renderAttention, renderSiteRuns, healthState, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, aiSettings, renderRedirectAll, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { pickPhotos, el, renderScan, renderHosting, renderDnsAccounts, renderFoundSites, setSiteView, renderHostTraffic, renderHostCert, renderHostUsage, renderHostLog, renderHostAccessLog, renderHostForm, renderCloudflareConsole, workersInfo, sshCard, copyBox, renderAttention, renderSiteRuns, healthState, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, aiSettings, renderRedirectAll, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -3043,6 +3050,8 @@
         if (e.target.matches && e.target.matches('[data-setting]')) settingFromControl(e.target);
     });
     document.addEventListener('change', e => {
+        if (pickPhotos(e.target)) return;
+        if (pk) { const all = document.querySelector('#piwigo-photos .photo-pick-all'), boxes = [...document.querySelectorAll('#piwigo-photos .photo-pick')]; if (pk === all) boxes.forEach(c => { c.checked = all.checked; }); else { all.checked = boxes.every(c => c.checked); all.indeterminate = !all.checked && boxes.some(c => c.checked); } return; }
         if (e.target.id === 'settings-only') { settingsState.only = e.target.checked; if (settingsData) drawSettings(); return; }
         if (e.target.dataset && e.target.dataset.change === 'settings-group-select') { settingsState.group = e.target.value; settingsState.q = ''; document.getElementById('settings-search').value = ''; drawSettings(); return; }
         if (e.target.matches && e.target.matches('[data-setting]')) settingFromControl(e.target);
@@ -3135,7 +3144,6 @@
             if (!ids.length) { showToast('Tick the photos you want suggestions for first.', 'error'); return; }
             return runSuggest(t.dataset.id, ids);
         },
-        'piwigo-pick-all': () => { const boxes = [...document.querySelectorAll('#piwigo-photos .photo-pick')]; const all = boxes.every(c => c.checked); boxes.forEach(c => { c.checked = !all; }); },
         'piwigo-sg-apply': async t => { await applySuggestions([Number(t.dataset.id)]); },
         'piwigo-sg-apply-all': async () => {
             const ids = [...document.querySelectorAll('#piwigo-suggest [data-action="piwigo-sg-apply"]')].map(b => Number(b.dataset.id));

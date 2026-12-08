@@ -24,7 +24,7 @@ function load(site) {
 }
 
 function assertInert(box, payload, where) {
-  const bad = [...box.querySelectorAll('img,script,svg,iframe,object,embed,style,link,form,input,base,meta')].filter(n => !(n.tagName === 'INPUT' && n.classList.contains('photo-pick') && n.getAttribute('type') === 'checkbox'));   // the photo tick-boxes are the one input this renderer makes, always a checkbox
+  const bad = [...box.querySelectorAll('img,script,svg,iframe,object,embed,style,link,form,input,base,meta')].filter(n => !(n.tagName === 'INPUT' && (n.classList.contains('photo-pick') || n.classList.contains('photo-pick-all')) && n.getAttribute('type') === 'checkbox'));   // the photo tick-boxes are the one input this renderer makes, always a checkbox
   assert.equal(bad.length, 0, `${where}: injected element <${bad[0] && bad[0].tagName}> for ${payload}`);
   for (const n of box.querySelectorAll('*')) {
     for (const a of n.attributes) {
@@ -78,6 +78,17 @@ for (const p of PAYLOADS) {
     assert.ok(doc.getElementById('recent-activity').textContent.includes(p));
   });
 }
+
+test('Image SEO photos: the header tick-box ticks and unticks every row, and follows the rows', () => {
+  const { SW, box } = load(), doc = box.ownerDocument, w = doc.createElement('div'); w.id = 'piwigo-photos'; doc.body.append(w);
+  SW.renderPiwigoPhotos(w, { id: 7, name: 'Art', base_url: 'https://art.example' }, { summary: { total: 3, title: 3, description: 0, tags: 0, tags_known: true, scanned_at: 'x' }, items: [1, 2, 3].map(id => ({ id, name: 'P' + id, file: 'p.jpg', issues: 'title' })) });
+  const all = w.querySelector('thead .photo-pick-all'), rows = [...w.querySelectorAll('tbody .photo-pick')], fire = c => assert.equal(SW.pickPhotos(c), true);
+  assert.ok(all, 'a tick-box in the header'); assert.equal(rows.length, 3);
+  all.checked = true; fire(all); assert.deepEqual(rows.map(c => c.checked), [true, true, true]);
+  rows[1].checked = false; fire(rows[1]); assert.equal(all.checked, false); assert.equal(all.indeterminate, true);
+  rows[1].checked = true; fire(rows[1]); assert.equal(all.checked, true);
+  all.checked = false; fire(all); assert.deepEqual(rows.map(c => c.checked), [false, false, false]);
+});
 
 test('delete buttons carry ids only in data-* attributes (delegated listeners, no inline handlers)', () => {
   const { SW, box } = load();
