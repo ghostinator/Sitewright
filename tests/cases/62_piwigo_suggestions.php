@@ -184,4 +184,6 @@ test('clearing suggestions: the chosen state only (never applied ones), for an a
     throws(JobFailedException::class, fn () => PiwigoSuggest::clear($id, 'applied')); eq((int)$db->fetchOne("SELECT COUNT(*) n FROM sw_piwigo_suggestions WHERE state = 'applied'")['n'], 1, 'applied ones stay');
     $r = PiwigoSuggest::undoAll($id); eq([$r['undone'] + $r['failed'], $r['left']], [1, 1], 'nothing stored to put back: counted as failed, still there');
     $routes = require __DIR__ . '/../../config/routes.php'; foreach (['suggestions/clear', 'suggestions/undo-all'] as $x) { $m = array_values(array_filter($routes, fn ($r) => str_contains($r[1], $x))); eq(count($m), 1); eq($m[0][3]['role'], 'admin'); }
+    foreach (['suggestions/apply', 'suggestions/undo', 'suggestions/undo-all'] as $x) { $m = array_values(array_filter($routes, fn ($r) => str_ends_with($r[1], '/piwigo/' . $x))); eq(count($m), 1); eq(isset($m[0][3]['limit']), false, "$x is not rate limited: one click at a time must never be throttled"); }
+    eq(array_values(array_filter($routes, fn ($r) => str_ends_with($r[1], '/piwigo/suggest')))[0][3]['limit'], 'media', 'the AI call itself stays limited');
 });
