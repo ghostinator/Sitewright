@@ -13,6 +13,9 @@ final class SshHost
 {
     public const WORDS = ['facts', 'containers'];
     public const CHECKS = ['services', 'web', 'sites', 'php', 'db', 'ports'];
+    /** The one user the certificate key logs in as: it runs sudo for exactly one script (deploy/ssh-host/sitewright-cert), not the read-only user. */
+    public const CERT_USER = 'sitewright-cert';
+    public const CERT_TARGET = '/^[A-Za-z0-9][A-Za-z0-9_.-]{0,60}$/D';
     private const USER = '/^[a-z_][a-z0-9_-]{0,31}$/D';
     /** Replaces the process runner in tests: fn(array $argv, ?string $stdin, int $timeout): array{code:int,out:string,err:string} @var ?callable */
     public static $exec = null;
@@ -68,11 +71,11 @@ final class SshHost
     }
 
     /** The line for authorized_keys: no shell, no forwarding, only the wrapper, only from this Sitewright server (its Tailscale address, when this server knows it). */
-    public static function line(string $pub): string
+    public static function line(string $pub, string $command = '/usr/local/bin/sitewright-ro'): string
     {
         $r = self::run(['tailscale', 'ip', '-4'], null, 5); $from = $r['code'] === 0 ? trim(strtok($r['out'], "\n") ?: '') : '';
         if (!self::tailnet($from) || preg_match('/^ssh-ed25519 [A-Za-z0-9+\/=]+ sitewright$/D', $pub) !== 1) { throw new JobFailedException('This Sitewright server could not say its own Tailscale address (is tailscale installed and running here?), and a key line without it would work from anywhere. Nothing was added.', 500); }
-        return 'restrict,from="' . $from . '",command="/usr/local/bin/sitewright-ro" ' . $pub;
+        return 'restrict,from="' . $from . '",command="' . $command . '" ' . $pub;
     }
 
     /** @return array<string,mixed> */
@@ -125,6 +128,24 @@ final class SshHost
         return ['authorized_keys' => $line];
     }
 
+    /** The second key, for installing certificates only: its line forces sudo on sitewright-cert, which only installs into folders the owner listed. Replaces an older one. @return array{authorized_keys:string} */
+    public static function certKey(int $id, array $actor): array
+    {
+        $a = self::account($id); [$priv, $pub] = self::newKey(); $line = self::line($pub, '/usr/bin/sudo -n /usr/local/sbin/sitewright-cert');
+        Database::getInstance()->update('hosting_accounts', ['cert_pub' => $line, 'cert_key_enc' => Crypto::encrypt($priv, 'hosting-cert:' . $id)], ['id' => $id]);
+        Audit::log('hosting_edit', isset($actor['id']) ? (int)$actor['id'] : null, (string)($actor['username'] ?? ''), 'made the certificate key for ' . $a['name']);
+        return ['authorized_keys' => $line];
+    }
+
+    /** Installs a certificate and its key on the server as the named target (a file the owner wrote there). The key goes on stdin only. @return string the sha256 of the installed certificate @throws JobFailedException */
+    public static function pushCert(int $id, string $target, string $chain, string $key): string
+    {
+        if (preg_match(self::CERT_TARGET, $target) !== 1) { throw new JobFailedException('The target name may use letters, numbers, dots, dashes and underscores (up to 61).', 400); }
+        $out = trim(self::remote($id, 'install ' . $target, 'cert', rtrim($chain) . "\n" . rtrim($key) . "\n", 90));
+        if (preg_match('/^ok ([a-f0-9]{64})$/D', $out, $m) === 1) { return $m[1]; }
+        throw new JobFailedException(mb_substr(str_starts_with($out, 'failed ') ? substr($out, 7) : 'The server gave no usable answer.', 0, 200), 502);
+    }
+
     /** @return array{0:string,1:string} private and public half */
     private static function newKey(): array
     {
@@ -144,17 +165,22 @@ final class SshHost
     }
 
     /** Sends one command string (an allowed word, or "logs <container name>") through the pinned, key-only connection. */
-    private static function remote(int $id, string $word): string
+    private static function remote(int $id, string $word, string $kind = 'ro', ?string $stdin = null, int $timeout = 25): string
     {
         $a = self::account($id); if ((string)$a['ssh_hostkey'] === '') { throw new JobFailedException('Confirm the server\'s host key first.', 409); }
         if (!self::tailnet((string)$a['host'])) { throw new JobFailedException('This address is not a Tailscale address.', 400); }
-        $key = HostingAccounts::token($id);
-        $r = self::tmp(function (string $d) use ($a, $key, $word): array {
+        if ($kind === 'cert') {
+            $enc = (string)(Database::getInstance()->fetchOne('SELECT cert_key_enc FROM `' . Database::getInstance()->t('hosting_accounts') . '` WHERE id = :i', ['i' => $id])['cert_key_enc'] ?? '');
+            if ($enc === '') { throw new JobFailedException('Make this server\'s certificate key first (Hosting, the server\'s card).', 409); }
+            $key = Crypto::decrypt($enc, 'hosting-cert:' . $id); $a['username'] = self::CERT_USER;
+        } else { $key = HostingAccounts::token($id); }
+        $r = self::tmp(function (string $d) use ($a, $key, $word, $stdin, $timeout): array {
             file_put_contents($d . '/k', rtrim($key) . "\n"); chmod($d . '/k', 0600); file_put_contents($d . '/kh', $a['ssh_hostkey'] . "\n");
             return self::run(['ssh', '-F', '/dev/null', '-i', $d . '/k', '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=' . $d . '/kh', '-o', 'GlobalKnownHostsFile=/dev/null',
-                '-o', 'ControlMaster=no', '-o', 'ProxyCommand=none', '-o', 'ConnectTimeout=10', '-o', 'LogLevel=ERROR', '-p', (string)(int)$a['port'], '--', $a['username'] . '@' . $a['host'], $word], null, 25);
+                '-o', 'ControlMaster=no', '-o', 'ProxyCommand=none', '-o', 'ConnectTimeout=10', '-o', 'LogLevel=ERROR', '-p', (string)(int)$a['port'], '--', $a['username'] . '@' . $a['host'], $word], $stdin, $timeout);
         });
         if ($r['code'] !== 0 && (stripos($r['err'], 'host key verification failed') !== false || stripos($r['err'], 'identification has changed') !== false)) { throw new JobFailedException('The server\'s host key is no longer the one that was pinned. Nothing was sent. If you reinstalled that server, press Check host key and pin the new one; if you did not, treat it as a problem.', 409); }
+        if ($kind === 'cert' && $r['code'] === 1 && str_starts_with(trim($r['out']), 'failed ')) { return $r['out']; }   // the script's own refusal, with its reason
         if ($r['code'] !== 0) { throw new JobFailedException('The server did not answer "' . (str_starts_with($word, 'logs ') ? 'logs' : $word) . '"' . ($r['code'] === 124 ? ' in time' : '') . ': ' . ($r['err'] !== '' ? $r['err'] : 'exit ' . $r['code']), 502); }
         return $r['out'];
     }

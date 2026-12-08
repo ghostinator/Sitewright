@@ -1680,6 +1680,28 @@ test('Hosting: an SSH server card shows the key line until the host key is pinne
   assert.ok(!n.querySelector('textarea')); assert.match(n.textContent, /Host key pinned/); assert.match(n.textContent, /up 10 days/); assert.match(n.textContent, /restart needed/); assert.match(n.textContent, /90%/); assert.match(n.textContent, /Up 3 days/); assert.equal(n.querySelectorAll('img').length, 0);
 });
 
+test('SSH server card: the certificate key section installs the script with a checked sudo rule, then shows the key command only once a key exists', () => {
+  const { SW } = load(); const a = { id: 3, name: 'Web', kind: 'ssh', host: '100.64.1.2', port: 22, username: 'sitewright', ssh_pinned: true, ssh_line: null, cert_line: null };
+  let n = SW.certKeyCard(a); assert.equal(n.querySelectorAll('textarea').length, 1, 'only the install command before a key exists'); const inst = n.querySelector('textarea').value;
+  assert.match(inst, /visudo -cf/); assert.match(inst, /sitewright-cert\.sudoers/); assert.match(inst, /\/usr\/local\/sbin\/sitewright-cert/); assert.match(inst, /\/etc\/sitewright-cert\/targets/);
+  assert.ok(inst.indexOf('visudo -cf') < inst.indexOf('install -m 440'), 'the rule is checked before it is installed'); assert.match(n.querySelector('[data-action="ssh-cert-key"]').textContent, /Make the certificate key/); assert.equal(n.querySelector('[data-action="ssh-cert-key"]').dataset.id, '3');
+  const line = 'restrict,from="100.100.0.9",command="/usr/bin/sudo -n /usr/local/sbin/sitewright-cert" ssh-ed25519 AAAA sitewright'; n = SW.certKeyCard({ ...a, cert_line: line });
+  assert.equal(n.querySelectorAll('textarea').length, 2); assert.ok([...n.querySelectorAll('textarea')][1].value.includes(line)); assert.match([...n.querySelectorAll('textarea')][1].value, /sitewright-cert/); assert.match(n.querySelector('[data-action="ssh-cert-key"]').textContent, /Make a new certificate key/); assert.match(n.querySelector('summary').textContent, /key made/);
+});
+test('certificates: a certificate can be pushed to an SSH server; push rows say so, can be installed again, and the add form lists only servers that have a certificate key', () => {
+  const { SW, box } = load(); const d = certData({ ssh_servers: [{ id: 3, name: 'LLP web', has_cert_key: true }, { id: 4, name: '<img src=x onerror=alert(1)>', has_cert_key: true }, { id: 5, name: 'No key yet', has_cert_key: false }] });
+  d.certificates[0].targets.push({ id: 30, name: 'LLP web: art', push: true, push_name: 'art', allow_cidrs: '', last_pull_at: null, last_pull_ip: null, installed_at: null, install_status: null, install_error: null, up_to_date: false },
+    { id: 31, name: 'LLP web: forum', push: true, push_name: 'forum', allow_cidrs: '', last_pull_at: null, last_pull_ip: null, installed_at: '2026-12-08 09:00:00', install_status: 'failed', install_error: 'the reload command failed', up_to_date: false });
+  SW.renderCertificates(box, d); const web = [...box.querySelectorAll('.list-item')].find(i => /Web/.test(i.textContent) && i.querySelector('.cert-push-add'));
+  const rows = [...web.querySelectorAll('.list-item')]; const art = rows.find(r => /LLP web: art/.test(r.textContent)), forum = rows.find(r => /LLP web: forum/.test(r.textContent));
+  assert.match(art.textContent, /not installed yet/); assert.match(art.textContent, /pushed over SSH to the target "art"/); assert.doesNotMatch(art.textContent, /never fetched|last contact/); assert.equal(art.querySelector('[data-action="cert-target-push"]').dataset.id, '30');
+  assert.match(forum.textContent, /failed/); assert.match(forum.textContent, /the reload command failed/); assert.equal(rows.find(r => /web1/.test(r.textContent)).querySelector('[data-action="cert-target-push"]'), null, 'a pull row has no Install now');
+  const opts = [...web.querySelectorAll('.cert-push-add select option')].map(o => o.textContent); assert.deepEqual(opts, ['LLP web', '<img src=x onerror=alert(1)>']); assert.equal(web.querySelectorAll('.cert-push-add img').length, 0);
+  assert.ok(web.querySelector('.cert-push-add [data-role="target"]')); assert.equal(web.querySelector('[data-action="cert-push-add"]').dataset.id, '9');
+  const mail = [...box.querySelectorAll('.list-item')].find(i => /Mail/.test(i.textContent) && /ACME service/.test(i.textContent)); assert.ok(mail.querySelector('.cert-push-add'));
+  box.replaceChildren(); SW.renderCertificates(box, certData({ ssh_servers: [{ id: 5, name: 'No key yet', has_cert_key: false }] })); assert.equal(box.querySelectorAll('.cert-push-add').length, 0); assert.match(box.textContent, /make its certificate key first/);
+});
+
 test('SSH card gives a paste-ready command with a Copy button, and copy-box copies plain text', () => {
   const { SW } = load();
   const a = { id: 3, kind: 'ssh', username: 'sitewright', host: '100.1.1.1', port: 22, ssh_pinned: false, ssh_line: 'restrict,from="100.2.2.2",command="/usr/local/bin/sitewright-ro" ssh-ed25519 AAAA sitewright' };

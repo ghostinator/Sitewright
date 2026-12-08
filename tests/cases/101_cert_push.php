@@ -1,0 +1,88 @@
+<?php
+use Sitewright\Core\{Acme, Certificates, Config, Crypto, DnsProvider, HostingAccounts, JobFailedException, ResponseException, SshHost};
+
+// Certificates pushed to an owner's own SSH server: a second, separate key; one fixed word with the PEM on stdin; per-target status, retry and the refusals.
+if (!dbAvailable()) { test('database available', fn () => ok(false, 'MariaDB not reachable')); return; }
+$db = freshDb(); Config::set('app_key', Crypto::generateKey()); $ed = ['id' => 5, 'username' => 'adm', 'role' => 'admin'];
+DnsProvider::$factories['fake'] = static fn (array $c) => new class($c) extends DnsProvider {
+    public function __construct(private array $c) {}
+    public function addTxt(string $name, string $value): string { return $name; }
+    public function removeTxt(string $handle): void {}
+    public function verify(): string { return 'fake ok'; }
+    public function domains(): ?array { return null; }
+    public function elsewhere(): array { return []; }
+};
+$KEY = "-----BEGIN OPENSSH PRIVATE KEY-----\nCERTKEYCERTKEY\n-----END OPENSSH PRIVATE KEY-----\n"; $PUB = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAK sitewright';
+$HK = '[100.64.1.2]:22 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHOSTHOSTHOSTHOSTHOSTHOSTHOSTHOSTHOSTHOSTHOST';
+$sent = []; $answer = ['code' => 0, 'out' => '', 'err' => ''];
+SshHost::$exec = function (array $argv, ?string $in, int $t) use (&$sent, &$answer, $KEY, $PUB, $HK): array {
+    $c = $argv[0];
+    if ($c === 'ssh-keygen' && $argv[1] === '-q') { file_put_contents(end($argv), $KEY); file_put_contents(end($argv) . '.pub', $PUB . "\n"); return ['code' => 0, 'out' => '', 'err' => '']; }
+    if ($c === 'ssh-keygen') { return ['code' => 0, 'out' => "256 SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP+ [100.64.1.2]:22 (ED25519)\n", 'err' => '']; }
+    if ($c === 'ssh-keyscan') { return ['code' => 0, 'out' => "$HK\n", 'err' => '']; }
+    if ($c === 'tailscale') { return ['code' => 0, 'out' => "100.100.0.9\n", 'err' => '']; }
+    if ($c === 'ssh') { $sent[] = ['argv' => $argv, 'in' => $in, 'timeout' => $t]; return is_callable($answer) ? $answer($argv, $in) : $answer; }
+    return ['code' => 1, 'out' => '', 'err' => 'unexpected ' . $c];
+};
+$reset = function () use ($db) { foreach (['hosting_accounts', 'dns_providers', 'certificates', 'cert_targets', 'jobs', 'alert_log', 'ssh_scans', 'sites'] as $t) { $db->query("TRUNCATE sw_$t"); } };
+$server = function (bool $pin = true, bool $certKey = true) use ($ed): int { $id = SshHost::create('Web', '100.64.1.2', 22, 'sitewright', $ed)['id']; if ($pin) { SshHost::pin($id, 'SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP+', $ed); } if ($certKey) { SshHost::certKey($id, $ed); } return $id; };
+$seed = function (bool $staging = false) use ($db): array {
+    $k = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']); $csr = openssl_csr_new(['commonName' => 'seed.example.test'], $k); $crt = openssl_csr_sign($csr, null, $k, 90); openssl_x509_export($crt, $chain); openssl_pkey_export($k, $kp);
+    $row = $db->fetchOne('SELECT id FROM sw_dns_providers LIMIT 1'); $pid = $row ? (int)$row['id'] : Certificates::createProvider('P', 'fake', []);
+    $id = Certificates::create('Web ' . bin2hex(random_bytes(2)), ['seed.example.test'], $pid); $info = Acme::describe($chain);
+    $db->update('certificates', ['state' => 'issued', 'directory' => $staging ? 'https://acme-staging-v02.api.letsencrypt.org/directory' : 'https://acme-v02.api.letsencrypt.org/directory', 'key_enc' => Crypto::encrypt($kp, 'cert:' . $id), 'chain_pem' => $chain, 'not_before' => $info['not_before'], 'not_after' => $info['not_after'], 'fingerprint' => $info['fingerprint'], 'issued_at' => gmdate('Y-m-d H:i:s', time() - 86400)], ['id' => $id]);
+    return ['id' => $id, 'chain' => $chain, 'key' => $kp, 'fp' => $info['fingerprint']];
+};
+
+test('the certificate key is its own key: a line that forces sudo on sitewright-cert, a different line from the read-only one, kept encrypted, replaced by the next', function () use ($reset, $server, $db, $ed) {
+    $reset(); $id = $server(true, false); $ro = (string)$db->fetchOne('SELECT ssh_pub FROM sw_hosting_accounts')['ssh_pub'];
+    $l = SshHost::certKey($id, $ed)['authorized_keys']; ok(str_starts_with($l, 'restrict,from="100.100.0.9",command="/usr/bin/sudo -n /usr/local/sbin/sitewright-cert" ssh-ed25519 '), $l); ok($l !== $ro && str_contains($ro, 'sitewright-ro') && !str_contains($l, 'sitewright-ro'));
+    $r = $db->fetchOne('SELECT cert_pub, cert_key_enc FROM sw_hosting_accounts'); eq($r['cert_pub'], $l); ok(!str_contains($r['cert_key_enc'], 'PRIVATE KEY') && !str_contains($r['cert_key_enc'], 'CERTKEY')); eq(Crypto::decrypt($r['cert_key_enc'], 'hosting-cert:' . $id), $GLOBALS['KEY'] ?? "-----BEGIN OPENSSH PRIVATE KEY-----\nCERTKEYCERTKEY\n-----END OPENSSH PRIVATE KEY-----\n");
+    $before = $r['cert_key_enc']; SshHost::certKey($id, $ed); ok($db->fetchOne('SELECT cert_key_enc FROM sw_hosting_accounts')['cert_key_enc'] !== $before, 'a new key replaces the old');
+    $a = array_values(array_filter(HostingAccounts::list(), fn ($x) => (int)$x['id'] === $id))[0]; eq($a['cert_line'], $db->fetchOne('SELECT cert_pub FROM sw_hosting_accounts')['cert_pub']); ok(!array_key_exists('cert_pub', $a) && !array_key_exists('cert_key_enc', $a));
+});
+test('pushing sends one fixed word as the certificate user, the PEM only on stdin, and reports what the script said', function () use ($reset, $server, $seed, &$sent, &$answer) {
+    $reset(); $id = $server(); $c = $seed(); $sent = [];
+    $answer = ['code' => 0, 'out' => 'ok ' . $c['fp'] . "\n", 'err' => ''];
+    eq(SshHost::pushCert($id, 'art', $c['chain'], $c['key']), $c['fp']);
+    $s = $sent[0]; eq(end($s['argv']), 'install art'); ok(in_array('sitewright-cert@100.64.1.2', $s['argv'], true), 'logs in as the certificate user'); ok(!str_contains(implode(' ', $s['argv']), 'BEGIN'), 'no PEM in the command line');
+    ok(str_contains($s['in'], 'BEGIN CERTIFICATE') && str_contains($s['in'], 'PRIVATE KEY') && strpos($s['in'], 'BEGIN CERTIFICATE') < strpos($s['in'], 'PRIVATE KEY'), 'chain first, then the key, on stdin'); ok($s['timeout'] >= 60, 'time for a reload');
+    $answer = ['code' => 1, 'out' => "failed the private key does not belong to the certificate\n", 'err' => ''];
+    try { SshHost::pushCert($id, 'art', $c['chain'], $c['key']); ok(false); } catch (JobFailedException $e) { eq($e->getMessage(), 'the private key does not belong to the certificate'); ok(!str_contains($e->getMessage(), 'BEGIN')); }
+    $answer = ['code' => 1, 'out' => '', 'err' => 'sudo: a password is required']; try { SshHost::pushCert($id, 'art', $c['chain'], $c['key']); ok(false); } catch (JobFailedException $e) { ok(str_contains($e->getMessage(), 'password is required') && !str_contains($e->getMessage(), 'BEGIN')); }
+    $answer = ['code' => 0, 'out' => 'whatever', 'err' => '']; try { SshHost::pushCert($id, 'art', $c['chain'], $c['key']); ok(false); } catch (JobFailedException $e) { eq($e->httpStatus, 502); }
+    $n = count($sent); foreach (['../x', 'a b', 'a;id', '', '-n', str_repeat('a', 70)] as $bad) { try { SshHost::pushCert($id, $bad, $c['chain'], $c['key']); ok(false, $bad); } catch (JobFailedException $e) { eq($e->httpStatus, 400, $bad); } } eq(count($sent), $n, 'a bad target name starts no process');
+});
+test('no push without a pinned host key or without the certificate key', function () use ($reset, $server, $seed, &$sent) {
+    $reset(); $c = $seed(); $sent = [];
+    $a = $server(false, true); try { SshHost::pushCert($a, 'art', $c['chain'], $c['key']); ok(false); } catch (JobFailedException $e) { eq($e->httpStatus, 409); }
+    $reset(); $b = $server(true, false); try { SshHost::pushCert($b, 'art', $c['chain'], $c['key']); ok(false); } catch (JobFailedException $e) { eq($e->httpStatus, 409); ok(str_contains($e->getMessage(), 'certificate key')); } eq($sent, []);
+});
+test('push targets: only SSH accounts that have the certificate key, a clean name, no duplicates; a pull can never sign in as a push row; the account cannot be deleted while used', function () use ($reset, $server, $seed, $db, $ed) {
+    $reset(); $c = $seed(); $id = $server(true, false);
+    throws(ResponseException::class, fn () => Certificates::createPushTarget($c['id'], $id, 'art'));   // no certificate key yet
+    SshHost::certKey($id, $ed);
+    foreach ([[$c['id'], $id + 99, 'art'], [$c['id'] + 99, $id, 'art'], [$c['id'], $id, '../x'], [$c['id'], $id, 'a b'], [$c['id'], $id, '']] as [$x, $y, $z]) { throws(ResponseException::class, fn () => Certificates::createPushTarget($x, $y, $z)); }
+    $db->insert('hosting_accounts', ['name' => 'cp', 'kind' => 'cpanel', 'host' => 'h.example', 'port' => 2083, 'username' => 'u', 'secret_enc' => '']); $cp = (int)$db->fetchOne("SELECT id FROM sw_hosting_accounts WHERE kind = 'cpanel'")['id'];
+    throws(ResponseException::class, fn () => Certificates::createPushTarget($c['id'], $cp, 'art'));
+    $t = Certificates::createPushTarget($c['id'], $id, 'art'); throws(ResponseException::class, fn () => Certificates::createPushTarget($c['id'], $id, 'art'));
+    $row = $db->fetchOne('SELECT * FROM sw_cert_targets WHERE id = :i', ['i' => $t]); eq([(int)$row['account_id'], $row['push_name']], [$id, 'art']); eq(Certificates::authTarget($t, 'Bearer swc_' . str_repeat('a', 48), '1.2.3.4'), null);
+    try { HostingAccounts::delete($id, $ed); ok(false); } catch (\Throwable $e) { ok(true); } eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_hosting_accounts WHERE id = ' . $id)['n'], 1);
+    Certificates::delete($c['id']); eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_cert_targets')['n'], 0, 'deleting the certificate removes its push rows');
+});
+test('after an issue every push target gets the certificate; a failure is kept on the row with its reason; the hourly retry only picks rows that are behind and not tried within an hour; a test certificate is not pushed', function () use ($reset, $server, $seed, $db, $ed, &$sent, &$answer) {
+    $reset(); $id = $server(); $c = $seed(); $t = Certificates::createPushTarget($c['id'], $id, 'art'); $sent = [];
+    $answer = ['code' => 1, 'out' => "failed the reload command failed, the previous certificate was put back: nginx: down\n", 'err' => ''];
+    Certificates::pushAll($c['id']); eq(count($sent), 1); $r = $db->fetchOne('SELECT * FROM sw_cert_targets'); eq($r['install_status'], 'failed'); ok(str_contains($r['install_error'], 'put back') && !str_contains($r['install_error'], 'BEGIN')); ok($r['push_attempt_at'] !== null);
+    eq(Certificates::pushDue(), 0, 'not again within an hour'); eq(count($sent), 1);
+    $db->update('cert_targets', ['push_attempt_at' => gmdate('Y-m-d H:i:s', time() - 7200)], ['id' => $t]);
+    $answer = ['code' => 0, 'out' => 'ok ' . $c['fp'] . "\n", 'err' => '']; eq(Certificates::pushDue(), 1); $r = $db->fetchOne('SELECT * FROM sw_cert_targets'); eq([$r['install_status'], $r['installed_fingerprint'], $r['install_error']], ['ok', $c['fp'], null]);
+    $db->update('cert_targets', ['push_attempt_at' => gmdate('Y-m-d H:i:s', time() - 7200)], ['id' => $t]); eq(Certificates::pushDue(), 0, 'up to date: nothing to send'); eq(count($sent), 2);
+    $db->update('certificates', ['fingerprint' => str_repeat('b', 64)], ['id' => $c['id']]); eq(Certificates::pushDue(), 1, 'a newer certificate is behind');
+    $s = $seed(true); $t2 = Certificates::createPushTarget($s['id'], $id, 'forum'); $n = count($sent); Certificates::pushAll($s['id']); eq(count($sent), $n, 'a TEST certificate never leaves Sitewright'); eq($db->fetchOne('SELECT install_status st FROM sw_cert_targets WHERE id = :i', ['i' => $t2])['st'], null, 'nothing was tried'); throws(JobFailedException::class, fn () => Certificates::pushTarget($t2));
+});
+test('the stale alert for a push row names the SSH push, not the pull timer', function () use ($reset, $server, $seed, $db) {
+    $reset(); Config::set('alerts', ['email_to' => [], 'teams_webhook' => 'https://example.webhook.office.com/x', 'telegram_token' => '', 'telegram_chat_id' => '', 'cooldown' => 0, 'login_failures' => 3, 'events' => ['cert_target_stale']]);
+    $id = $server(); $c = $seed(); Certificates::createPushTarget($c['id'], $id, 'art'); $db->update('certificates', ['issued_at' => gmdate('Y-m-d H:i:s', time() - 30 * 86400)], ['id' => $c['id']]);
+    eq(Certificates::checkTargets(), 1); $p = json_decode($db->fetchOne("SELECT payload FROM sw_jobs WHERE type = 'alert'")['payload'], true); ok(str_contains(json_encode($p), 'over SSH') && !str_contains(json_encode($p), 'sw-cert-pull'), json_encode($p));
+});

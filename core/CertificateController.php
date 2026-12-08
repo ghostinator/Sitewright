@@ -11,14 +11,14 @@ final class CertificateController
         $db = Database::getInstance();
         $now = time();
         $targets = [];
-        foreach ($db->fetchAll('SELECT id, certificate_id, name, allow_cidrs, last_pull_at, last_pull_ip, installed_fingerprint, installed_at, install_status, install_error, created_at FROM `' . $db->t('cert_targets') . '` ORDER BY id') as $t) { $targets[(int)$t['certificate_id']][] = $t; }
+        foreach ($db->fetchAll('SELECT id, certificate_id, name, allow_cidrs, account_id, push_name, last_pull_at, last_pull_ip, installed_fingerprint, installed_at, install_status, install_error, created_at FROM `' . $db->t('cert_targets') . '` ORDER BY id') as $t) { $targets[(int)$t['certificate_id']][] = $t; }
         $certs = [];
         foreach ($db->fetchAll('SELECT c.id, c.name, c.names, c.dns_provider_id, c.site_id, c.directory, c.state, c.not_before, c.not_after, c.fingerprint, c.last_error, c.attempts, c.next_attempt_at, c.issued_at, c.created_at, p.name provider
             FROM `' . $db->t('certificates') . '` c LEFT JOIN `' . $db->t('dns_providers') . '` p ON p.id = c.dns_provider_id ORDER BY c.name') as $c) {
             $c['id'] = (int)$c['id']; $c['names'] = (array)json_decode((string)$c['names'], true);
             $c['days_left'] = $c['not_after'] !== null ? (int)floor((strtotime($c['not_after'] . ' UTC') - $now) / 86400) : null;
             $c['test'] = $c['directory'] !== '' && str_contains((string)$c['directory'], 'staging');
-            $c['targets'] = array_map(static fn (array $t): array => ['id' => (int)$t['id'], 'name' => $t['name'], 'allow_cidrs' => $t['allow_cidrs'], 'last_pull_at' => $t['last_pull_at'], 'last_pull_ip' => $t['last_pull_ip'],
+            $c['targets'] = array_map(static fn (array $t): array => ['id' => (int)$t['id'], 'name' => $t['name'], 'allow_cidrs' => $t['allow_cidrs'], 'push' => $t['account_id'] !== null, 'push_name' => $t['push_name'], 'last_pull_at' => $t['last_pull_at'], 'last_pull_ip' => $t['last_pull_ip'],
                 'installed_at' => $t['installed_at'], 'install_status' => $t['install_status'], 'install_error' => $t['install_error'], 'up_to_date' => $c['fingerprint'] !== null && $t['installed_fingerprint'] === $c['fingerprint'] && $t['install_status'] === 'ok'], $targets[$c['id']] ?? []);
             unset($c['directory']);
             $certs[] = $c;
@@ -27,6 +27,7 @@ final class CertificateController
             'check_ok' => $p['check_ok'] === null ? null : (bool)$p['check_ok'], 'check_msg' => $p['check_msg']], $db->fetchAll('SELECT id, name, type, checked_at, check_ok, check_msg FROM `' . $db->t('dns_providers') . '` ORDER BY name'));
         $fields = []; foreach (array_keys(DnsProvider::TYPES) as $t) { $fields[$t] = DnsProvider::fields($t); }
         Response::success('Certificates', ['certificates' => $certs, 'dns_accounts' => $providers, 'provider_types' => DnsProvider::TYPES, 'provider_fields' => $fields,
+            'ssh_servers' => array_map(static fn (array $a): array => ['id' => (int)$a['id'], 'name' => (string)$a['name'], 'has_cert_key' => (string)$a['cert_pub'] !== ''], $db->fetchAll('SELECT id, name, cert_pub FROM `' . $db->t('hosting_accounts') . "` WHERE kind = 'ssh' ORDER BY name")),
             'environment' => (string)Config::get('acme.environment'), 'custom_service' => (string)Config::get('acme.directory') !== '', 'encryption_ready' => Crypto::configured()]);
     }
 
@@ -107,6 +108,22 @@ final class CertificateController
         $dest = '/etc/sitewright-certs/' . preg_replace('/[^A-Za-z0-9._-]+/', '-', strtolower((string)$in['name']));
         Response::success('Server added. Copy the token now; it is not shown again.', ['id' => $t['id'], 'token' => $t['token'], 'config' =>
             "URL=$url\nTOKEN={$t['token']}\nDEST=$dest\nRELOAD=\"systemctl reload nginx\"\n"], 201);
+    }
+
+    /** Ties the certificate to a target on an SSH server and sends it now when it is issued. */
+    public function createPushTarget(array $params): never
+    {
+        $id = Validator::id($params['id'] ?? null); $c = $this->find($id); $in = Request::json();
+        $tid = Certificates::createPushTarget($id, Validator::id($in['account_id'] ?? null), (string)($in['target'] ?? ''));
+        Audit::log('cert_target_added', null, '', $c['name'] . ' -> SSH target ' . (string)$in['target']);
+        $note = ''; try { Certificates::pushTarget($tid); } catch (JobFailedException $e) { $note = $e->getMessage(); }
+        Response::success($note === '' ? 'Added and installed on the server.' : 'Added. Not installed yet: ' . $note, ['id' => $tid, 'installed' => $note === '', 'error' => $note], 201);
+    }
+
+    public function pushTarget(array $params): never
+    {
+        try { $m = Certificates::pushTarget(Validator::id($params['id'] ?? null)); } catch (JobFailedException $e) { Response::error($e->getMessage(), $e->httpStatus >= 400 && $e->httpStatus < 600 ? $e->httpStatus : 502); }
+        Response::success($m, []);
     }
 
     public function deleteTarget(array $params): never

@@ -1,0 +1,85 @@
+#!/bin/sh
+# sitewright-cert: the only thing Sitewright's CERTIFICATE key may run on this server, as root, through sudo. It installs a certificate into a folder
+# you chose and reloads the service you chose, and nothing else. Two words:
+#
+#   install <target>       the certificate chain and then its private key arrive on stdin; prints "ok <sha256 of the certificate>" or "failed <reason>"
+#   fingerprint <target>   prints the sha256 of the installed certificate, or "none"
+#
+# <target> only names a file you wrote: /etc/sitewright-cert/targets/<target>.conf (root-owned, not writable by anyone else), with one KEY=value per line:
+#   DEST=/etc/ssl/sitewright/art        folder that holds fullchain.pem and privkey.pem (absolute, exists, root-owned, not a symlink)
+#   RELOAD="nginx -s reload"            run after the new pair is in place (optional)
+#   GROUP=ssl-cert                      group that may read the key (optional; the key is 0640 with it, 0600 without)
+#   NAMES="art.example.com www.art.example.com"   the certificate must cover these (optional)
+# Sitewright never names a path or a command. Installed as /usr/local/sbin/sitewright-cert (root, mode 0755); see docs/SSH_HOSTS.md.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+CONFDIR=/etc/sitewright-cert/targets
+
+deny() { echo "not allowed" >&2; exit 2; }
+bad() { echo "failed $(printf '%s' "$1" | tr -cd '[:print:]' | cut -c1-200)"; exit 1; }
+sane() { [ ! -L "$1" ] && [ "$(stat -c %u "$1")" = 0 ] && case "$(stat -c %A "$1")" in ?????w*|????????w*) false ;; *) true ;; esac; }
+fingerprint_of() { openssl x509 -in "$1" -noout -fingerprint -sha256 2>/dev/null | sed 's/.*=//' | tr -d ':' | tr 'A-F' 'a-f'; }
+
+cmd=${SSH_ORIGINAL_COMMAND:-}
+case "$cmd" in install\ *|fingerprint\ *) verb=${cmd%% *}; target=${cmd#* } ;; *) deny ;; esac
+case "$target" in ''|.*|-*|*[!A-Za-z0-9_.-]*) deny ;; esac
+[ "${#target}" -le 61 ] || deny
+
+conf="$CONFDIR/$target.conf"
+[ -f "$conf" ] || deny
+sane "$CONFDIR" && sane "$conf" || bad "the target file or its folder is not owned by root, or others can write to it"
+DEST=''; RELOAD=''; GROUP=''; NAMES=''
+while IFS= read -r line || [ -n "$line" ]; do
+  case "$line" in ''|'#'*) continue ;; esac
+  key=${line%%=*}; val=${line#*=}
+  case "$val" in \"*\") val=${val#\"}; val=${val%\"} ;; esac
+  case "$key" in DEST) DEST=$val ;; RELOAD) RELOAD=$val ;; GROUP) GROUP=$val ;; NAMES) NAMES=$val ;; esac
+done < "$conf"
+case "$DEST" in /*) ;; *) bad "DEST in the target file must be an absolute path" ;; esac
+[ -d "$DEST" ] && sane "$DEST" || bad "DEST must be an existing folder owned by root, not a symlink, that others cannot write to"
+
+if [ "$verb" = fingerprint ]; then
+  if [ -f "$DEST/fullchain.pem" ]; then fingerprint_of "$DEST/fullchain.pem"; else echo none; fi
+  exit 0
+fi
+
+exec 9< "$CONFDIR"; flock -w 120 9 || bad "another install is running"
+TMP=$(mktemp -d "$DEST/.new.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT INT TERM
+head -c 65536 | awk -v chain="$TMP/fullchain.pem" -v key="$TMP/privkey.pem" '
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/ { k = 1 }
+  { if (k) print > key; else print > chain }
+  /-----END [A-Z ]*PRIVATE KEY-----/ { k = 0 }'
+[ -s "$TMP/fullchain.pem" ] && [ -s "$TMP/privkey.pem" ] || bad "the certificate and the private key were not both sent"
+
+want=$(fingerprint_of "$TMP/fullchain.pem"); printf '%s' "$want" | grep -Eq '^[a-f0-9]{64}$' || bad "the certificate is unreadable"
+openssl x509 -in "$TMP/fullchain.pem" -noout -checkend 86400 >/dev/null 2>&1 || bad "the certificate expires within a day or is unreadable"
+a=$(openssl x509 -in "$TMP/fullchain.pem" -noout -pubkey 2>/dev/null | openssl sha256 2>/dev/null) || bad "the certificate is unreadable"
+b=$(openssl pkey -in "$TMP/privkey.pem" -pubout 2>/dev/null | openssl sha256 2>/dev/null) || bad "the private key is unreadable"
+[ -n "$a" ] && [ "$a" = "$b" ] || bad "the private key does not belong to the certificate"
+for n in $NAMES; do
+  openssl x509 -in "$TMP/fullchain.pem" -noout -checkhost "$n" 2>/dev/null | grep -q 'does match' || bad "the certificate does not cover $n"
+done
+
+# keep the previous pair so a failed reload can be undone
+rm -rf "$DEST/previous"
+if [ -f "$DEST/fullchain.pem" ] && [ -f "$DEST/privkey.pem" ]; then
+  mkdir "$DEST/previous"; cp -p "$DEST/fullchain.pem" "$DEST/privkey.pem" "$DEST/previous/"
+fi
+if [ -n "$GROUP" ]; then chgrp "$GROUP" "$TMP/privkey.pem" && chmod 0640 "$TMP/privkey.pem" || bad "could not give group $GROUP access to the key"; else chmod 0600 "$TMP/privkey.pem"; fi
+chmod 0644 "$TMP/fullchain.pem"
+mv -f "$TMP/privkey.pem" "$DEST/privkey.pem"
+mv -f "$TMP/fullchain.pem" "$DEST/fullchain.pem"
+
+if [ -n "$RELOAD" ]; then
+  if ! out=$(sh -c "$RELOAD" 2>&1); then
+    if [ -f "$DEST/previous/fullchain.pem" ]; then
+      mv -f "$DEST/previous/privkey.pem" "$DEST/privkey.pem"; mv -f "$DEST/previous/fullchain.pem" "$DEST/fullchain.pem"
+      sh -c "$RELOAD" >/dev/null 2>&1 || true
+      bad "the reload command failed, the previous certificate was put back: $out"
+    fi
+    bad "the reload command failed: $out"
+  fi
+fi
+echo "ok $want"

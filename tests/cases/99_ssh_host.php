@@ -97,6 +97,32 @@ test('the real sitewright-ro answers its words and refuses hostile logs requests
     }
     $o = []; exec('SSH_ORIGINAL_COMMAND=' . escapeshellarg('logs nothere') . ' sh ' . escapeshellarg($w) . ' 2>&1', $o, $code); eq($code, 0); eq($o, []);
 });
+test('the real sitewright-cert refuses hostile requests and installs only what its target file allows', function () {
+    if (posix_geteuid() !== 0) { ok(true, 'needs root to prove the root-owned checks'); return; }
+    $root = sys_get_temp_dir() . '/swc-' . bin2hex(random_bytes(6)); $conf = $root . '/targets'; $dest = $root . '/dest'; mkdir($conf, 0755, true); mkdir($dest, 0755);
+    $src = (string)file_get_contents(__DIR__ . '/../../deploy/ssh-host/sitewright-cert'); $copy = str_replace('CONFDIR=/etc/sitewright-cert/targets', 'CONFDIR=' . $conf, $src, $n); eq($n, 1, 'the conf folder is one constant'); file_put_contents($root . '/run.sh', $copy);
+    $pem = function (string $cn, int $days) use ($root): array { $b = $root . '/' . bin2hex(random_bytes(4)); exec('openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout ' . $b . '.key -out ' . $b . '.crt -subj /CN=' . $cn . ' -addext subjectAltName=DNS:' . $cn . ' -days ' . $days . ' 2>/dev/null'); return [(string)file_get_contents($b . '.crt'), (string)file_get_contents($b . '.key')]; };
+    $run = function (string $cmd, string $stdin = '') use ($root): array { $p = proc_open(['sh', $root . '/run.sh'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pp, null, ['SSH_ORIGINAL_COMMAND' => $cmd, 'PATH' => '/usr/bin:/bin']); fwrite($pp[0], $stdin); fclose($pp[0]); $o = trim((string)stream_get_contents($pp[1])); stream_get_contents($pp[2]); return [proc_close($p), $o]; };
+    $fp = fn (string $crt): string => (string)\Sitewright\Core\Acme::describe($crt)['fingerprint'];
+    [$c1, $k1] = $pem('art.example.test', 30); [$c2, $k2] = $pem('art.example.test', 30); [$cx, $kx] = $pem('art.example.test', 1); [$co, $ko] = $pem('other.example.test', 30);
+    file_put_contents($conf . '/art.conf', "DEST=$dest\nRELOAD=\"true\"\nNAMES=\"art.example.test\"\n"); chmod($conf . '/art.conf', 0644);
+    foreach (['install ../x', 'install a;id', 'install $(id)', 'install a b', 'install', 'install ', 'install .hidden', "install a\nb", 'shell', '', 'fingerprint ../art', 'install nothere', 'install ' . str_repeat('a', 80)] as $cmd) { [$code, $out] = $run($cmd, $c1 . $k1); eq([$code, $out], [2, ''], $cmd); }
+    eq(glob($dest . '/*'), [], 'nothing written by a refused request');
+    eq($run('fingerprint art'), [0, 'none']);
+    eq($run('install art', $c1 . $k1), [0, 'ok ' . $fp($c1)], 'a good pair installs and the fingerprint is the one Sitewright knows'); eq(file_get_contents($dest . '/fullchain.pem'), $c1); eq(decoct(fileperms($dest . '/privkey.pem') & 0777), '600');
+    eq($run('fingerprint art'), [0, $fp($c1)]);
+    foreach ([['key of another certificate', $c2 . $k1, 'does not belong'], ['expires within a day', $cx . $kx, 'expires within a day'], ['not covering NAMES', $co . $ko, 'does not cover'], ['only a certificate', $c2, 'not both sent']] as [$why, $in, $word]) {
+        [$code, $out] = $run('install art', $in); eq($code, 1, $why); ok(str_starts_with($out, 'failed ') && str_contains($out, $word), "$why: $out"); eq(file_get_contents($dest . '/fullchain.pem'), $c1, "$why: the old pair stays"); eq(file_get_contents($dest . '/privkey.pem'), $k1, "$why: the old key stays");
+    }
+    eq($run('install art', $c2 . $k2), [0, 'ok ' . $fp($c2)], 'a second install over the first');
+    file_put_contents($conf . '/bad.conf', "DEST=$dest\nRELOAD=\"false\"\n"); chmod($conf . '/bad.conf', 0644);
+    [$code, $out] = $run('install bad', $c1 . $k1); eq($code, 1); ok(str_contains($out, 'previous certificate was put back'), $out); eq(file_get_contents($dest . '/fullchain.pem'), $c2, 'a failed reload puts the old pair back');
+    chmod($conf . '/art.conf', 0666); [$code, $out] = $run('install art', $c1 . $k1); eq($code, 1, 'a target file others can write is not trusted'); ok(str_contains($out, 'not owned by root'), $out); chmod($conf . '/art.conf', 0644);
+    chmod($dest, 0777); [$code] = $run('install art', $c1 . $k1); eq($code, 1, 'a DEST others can write is not trusted'); chmod($dest, 0755);
+    file_put_contents($conf . '/rel.conf', "DEST=relative/dir\n"); [$code, $out] = $run('install rel', $c1 . $k1); eq($code, 1); ok(str_contains($out, 'absolute'), $out);
+    symlink($dest, $root . '/link'); file_put_contents($conf . '/link.conf', "DEST=" . $root . "/link\n"); [$code] = $run('install link', $c1 . $k1); eq($code, 1, 'a DEST that is a symlink is refused');
+    exec('rm -rf ' . escapeshellarg($root));
+});
 test('the discovery scan: only ticked checks run, web names are matched to Sitewright sites, parsers keep only what they know, an old wrapper says so', function () use ($reset, $db, $ed) {
     $reset(); $db->query('TRUNCATE sw_sites'); $id = SshHost::create('Web', '100.64.1.2', 22, 'sitewright', $ed)['id']; SshHost::pin($id, 'x ' . 'SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP+', $ed);
     $db->insert('sites', ['name' => 'Art', 'base_url' => 'https://art.example.test', 'secret_enc' => '', 'sync_enabled' => 0]);

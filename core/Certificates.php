@@ -211,7 +211,7 @@ final class Certificates
             'fingerprint' => $info['fingerprint'], 'last_error' => null, 'attempts' => 0, 'next_attempt_at' => null, 'issued_at' => gmdate('Y-m-d H:i:s', $now)], ['id' => $id]);
         $staging = str_contains($dir, 'staging');
         Alerts::notify('cert_issued', 'Certificate "' . $c['name'] . '" ' . ($c['issued_at'] === null ? 'was issued' : 'was renewed') . ($staging ? ' (a TEST certificate: browsers do not trust it)' : '') . '. Valid until ' . substr($info['not_after'], 0, 10) . ' UTC. Servers that fetch it will pick it up.', 'info', 'certi' . $id);
-        HostingCerts::autoPush($id);
+        HostingCerts::autoPush($id); self::pushAll($id);
         return ['ok' => true, 'message' => 'Issued; valid until ' . substr($info['not_after'], 0, 10)];
     }
 
@@ -301,6 +301,51 @@ final class Certificates
         return ['id' => $id, 'token' => $token];
     }
 
+    /** Ties a certificate to a target on an SSH server account that has its certificate key. Nothing is sent yet. @return int the new row's id @throws ResponseException */
+    public static function createPushTarget(int $certificateId, int $accountId, string $target): int
+    {
+        $db = Database::getInstance();
+        if (!$db->fetchOne('SELECT 1 x FROM `' . $db->t('certificates') . '` WHERE id = :i', ['i' => $certificateId])) { Validator::fail('certificate_id', 'unknown certificate'); }
+        $a = $db->fetchOne('SELECT name, cert_pub FROM `' . $db->t('hosting_accounts') . "` WHERE id = :i AND kind = 'ssh'", ['i' => $accountId]);
+        if ($a === null) { Validator::fail('account_id', 'choose a server added over SSH (Hosting)'); }
+        if ((string)$a['cert_pub'] === '') { Validator::fail('account_id', 'make this server\'s certificate key first (Hosting, the server\'s card)'); }
+        if (preg_match(SshHost::CERT_TARGET, $target) !== 1) { Validator::fail('target', 'use letters, numbers, dots, dashes and underscores (up to 61): the name of the target file on the server'); }
+        if ($db->fetchOne('SELECT 1 x FROM `' . $db->t('cert_targets') . '` WHERE certificate_id = :c AND account_id = :a AND push_name = :t', ['c' => $certificateId, 'a' => $accountId, 't' => $target])) { Validator::fail('target', 'this certificate already goes to that target'); }
+        return (int)$db->insert('cert_targets', ['certificate_id' => $certificateId, 'name' => mb_substr((string)$a['name'] . ': ' . $target, 0, 100), 'token_hash' => hash('sha256', random_bytes(32)), 'account_id' => $accountId, 'push_name' => $target]);   // a random hash: no pull request can ever sign in as a push row
+    }
+
+    /** Sends the newest certificate to one push target and records what the server answered. @return string a sentence @throws JobFailedException */
+    public static function pushTarget(int $targetId): string
+    {
+        $db = Database::getInstance();
+        $t = $db->fetchOne('SELECT t.id, t.certificate_id, t.account_id, t.push_name, c.directory FROM `' . $db->t('cert_targets') . '` t JOIN `' . $db->t('certificates') . '` c ON c.id = t.certificate_id WHERE t.id = :i AND t.account_id IS NOT NULL', ['i' => $targetId]) ?? throw new JobFailedException('Unknown server.', 404);
+        $b = self::bundle((int)$t['certificate_id']);
+        if ($b === null) { throw new JobFailedException('This certificate is not issued yet.', 409); }
+        if (str_contains((string)$t['directory'], 'staging')) { throw new JobFailedException('This is a TEST certificate (Let\'s Encrypt staging): browsers do not trust it, so it is not installed on a server. Set the certificate service to production first.', 409); }
+        $db->update('cert_targets', ['push_attempt_at' => gmdate('Y-m-d H:i:s')], ['id' => $targetId]);
+        try { $fp = SshHost::pushCert((int)$t['account_id'], (string)$t['push_name'], $b['chain'], $b['key']); }
+        catch (JobFailedException $e) { self::reportInstalled($targetId, '', 'failed', $e->getMessage()); throw $e; }
+        self::reportInstalled($targetId, $fp, 'ok', '');
+        Audit::log('cert_pushed', null, 'worker', 'certificate #' . (int)$t['certificate_id'] . ' to target ' . (string)$t['push_name']);
+        return 'Installed on the server.';
+    }
+
+    /** After an issue or a renewal: every push target of the certificate. Never throws (a failure is kept on the row and retried by pushDue). */
+    public static function pushAll(int $certificateId): void
+    {
+        $db = Database::getInstance();
+        foreach ($db->fetchAll('SELECT id FROM `' . $db->t('cert_targets') . '` WHERE certificate_id = :c AND account_id IS NOT NULL', ['c' => $certificateId]) as $r) { try { self::pushTarget((int)$r['id']); } catch (\Throwable) { } }
+    }
+
+    /** Worker tick: push targets that do not have the newest certificate (a failed push, a server that was off), tried again at most once an hour. @return int pushes tried */
+    public static function pushDue(?int $now = null): int
+    {
+        $now ??= time(); $db = Database::getInstance(); $n = 0; $cut = gmdate('Y-m-d H:i:s', $now - 3600);
+        foreach ($db->fetchAll('SELECT t.id FROM `' . $db->t('cert_targets') . '` t JOIN `' . $db->t('certificates') . "` c ON c.id = t.certificate_id WHERE t.account_id IS NOT NULL AND c.state = 'issued' AND c.fingerprint IS NOT NULL
+            AND (t.installed_fingerprint IS NULL OR t.installed_fingerprint <> c.fingerprint OR t.install_status <> 'ok') AND (t.push_attempt_at IS NULL OR t.push_attempt_at < :c)", ['c' => $cut]) as $r) { $n++; try { self::pushTarget((int)$r['id']); } catch (\Throwable) { } }
+        return $n;
+    }
+
     /** A server's request: right token for this target, and from an allowed address. Records the pull. @return ?array the target row, null when refused */
     public static function authTarget(int $id, ?string $authorization, string $ip): ?array
     {
@@ -342,10 +387,10 @@ final class Certificates
         $now ??= time();
         $db = Database::getInstance();
         $cut = gmdate('Y-m-d H:i:s', $now - self::STALE_DAYS * 86400); $n = 0;
-        foreach ($db->fetchAll('SELECT t.id, t.name tname, t.installed_fingerprint, t.stale_alerted, c.name cname, c.fingerprint FROM `' . $db->t('cert_targets') . '` t JOIN `' . $db->t('certificates') . "` c ON c.id = t.certificate_id
+        foreach ($db->fetchAll('SELECT t.id, t.name tname, t.account_id, t.installed_fingerprint, t.stale_alerted, c.name cname, c.fingerprint FROM `' . $db->t('cert_targets') . '` t JOIN `' . $db->t('certificates') . "` c ON c.id = t.certificate_id
             WHERE c.state IN ('issued') AND c.fingerprint IS NOT NULL AND c.issued_at < :cut AND (t.installed_fingerprint IS NULL OR t.installed_fingerprint <> c.fingerprint) AND (t.stale_alerted IS NULL OR t.stale_alerted <> c.fingerprint)", ['cut' => $cut]) as $r) {
             $db->update('cert_targets', ['stale_alerted' => $r['fingerprint']], ['id' => (int)$r['id']]);
-            Alerts::notify('cert_target_stale', 'The server "' . $r['tname'] . '" has not installed the newest "' . $r['cname'] . '" certificate ' . self::STALE_DAYS . ' days after it was issued. Check that its sw-cert-pull timer runs (or that the server is on).', 'warning', 'certt' . (int)$r['id']);
+            Alerts::notify('cert_target_stale', 'The server "' . $r['tname'] . '" has not installed the newest "' . $r['cname'] . '" certificate ' . self::STALE_DAYS . ' days after it was issued. ' . ($r['account_id'] !== null ? 'Sitewright pushes it over SSH: is the server on, and does its target file exist?' : 'Check that its sw-cert-pull timer runs (or that the server is on).'), 'warning', 'certt' . (int)$r['id']);
             $n++;
         }
         return $n;

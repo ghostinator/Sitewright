@@ -1,0 +1,5 @@
+# /etc/sudoers.d/sitewright-cert  (root:root, mode 0440; check with: visudo -cf /etc/sudoers.d/sitewright-cert)
+# The certificate key's user may run exactly one script as root, and keep only the one variable that script reads.
+Defaults:sitewright-cert env_keep += "SSH_ORIGINAL_COMMAND"
+Defaults:sitewright-cert !requiretty
+sitewright-cert ALL=(root) NOPASSWD: /usr/local/sbin/sitewright-cert
