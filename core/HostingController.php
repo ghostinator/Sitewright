@@ -63,6 +63,8 @@ final class HostingController
 
     public function sshCertKey(array $params): never { Response::success('The certificate key was made. Run the command on the server.', self::guard(fn () => SshHost::certKey(Validator::id($params['id'] ?? null), $this->user()))); }
 
+    public function sshCertCheck(array $params): never { $r = self::guard(fn () => SshHost::certCheck(Validator::id($params['id'] ?? null))); Response::success($r['note'], $r); }
+
     public function sshScan(array $params): never { Response::success('Host key', self::guard(fn () => SshHost::scan(Validator::id($params['id'] ?? null)))); }
 
     public function sshPin(array $params): never { $in = Request::json(); self::guard(fn () => SshHost::pin(Validator::id($params['id'] ?? null), (string)($in['fingerprint'] ?? ''), $this->user())); Response::success('Host key pinned', []); }

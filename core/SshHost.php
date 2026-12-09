@@ -132,9 +132,19 @@ final class SshHost
     public static function certKey(int $id, array $actor): array
     {
         $a = self::account($id); [$priv, $pub] = self::newKey(); $line = self::line($pub, '/usr/bin/sudo -n /usr/local/sbin/sitewright-cert');
-        Database::getInstance()->update('hosting_accounts', ['cert_pub' => $line, 'cert_key_enc' => Crypto::encrypt($priv, 'hosting-cert:' . $id)], ['id' => $id]);
+        Database::getInstance()->update('hosting_accounts', ['cert_pub' => $line, 'cert_key_enc' => Crypto::encrypt($priv, 'hosting-cert:' . $id), 'cert_check_at' => null, 'cert_check_ok' => null, 'cert_check_note' => null], ['id' => $id]);
         Audit::log('hosting_edit', isset($actor['id']) ? (int)$actor['id'] : null, (string)($actor['username'] ?? ''), 'made the certificate key for ' . $a['name']);
         return ['authorized_keys' => $line];
+    }
+
+    /** Tries the certificate key on the server (asks it what it uses; nothing is written) and keeps the answer on the card. @return array{ok:bool,note:string} */
+    public static function certCheck(int $id): array
+    {
+        self::account($id);
+        try { $r = self::discoverCert($id); $n = count(array_filter($r, static fn (array $x): bool => $x['kind'] === 'nginx')); $d = count($r) - $n; $ok = true; $note = 'Working. The server lists ' . $n . ' nginx site' . ($n === 1 ? '' : 's') . ' and ' . $d . ' Docker container' . ($d === 1 ? '' : 's') . ' that keep a certificate.'; }
+        catch (JobFailedException $e) { $ok = false; $note = mb_substr($e->getMessage(), 0, 290); }
+        Database::getInstance()->update('hosting_accounts', ['cert_check_at' => gmdate('Y-m-d H:i:s'), 'cert_check_ok' => $ok ? 1 : 0, 'cert_check_note' => $note], ['id' => $id]);
+        return ['ok' => $ok, 'note' => $note];
     }
 
     /** Installs a certificate and its key on the server as the named target (a file the owner wrote there). The key goes on stdin only. @return string the sha256 of the installed certificate @throws JobFailedException */

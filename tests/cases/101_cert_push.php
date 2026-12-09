@@ -137,3 +137,12 @@ test('after an issue, a server the owner already set up gets new nginx sites thi
     eq((int)$db->fetchOne('SELECT COUNT(*) n FROM sw_cert_targets WHERE certificate_id = :c', ['c' => $s['id']])['n'], 1);
     eq(array_values(array_unique($hosts)), ['sitewright-cert@100.64.1.2'], 'only the server that was already set up was talked to');
 });
+
+test('checking the certificate key: the answer (working with counts, or the reason) is kept on the card, and a new key clears it', function () use ($reset, $server, $db, $ed, &$answer, $tsv) {
+    $reset(); $id = $server();
+    $answer = fn (array $argv) => ['code' => 0, 'err' => '', 'out' => $tsv(['nginx', 'a.example.test', 'a.example.test', '/e', 'f.pem', 'k.pem', 'ok'], ['docker', 'web1', 'a.example.test', '/d', 'fullchain.pem', 'privkey.pem', 'ok'])];
+    $r = SshHost::certCheck($id); eq($r['ok'], true); ok(str_contains($r['note'], '1 nginx site and 1 Docker container'), $r['note']);
+    $row = HostingAccounts::list()[0]; eq([$row['cert_check_ok'], str_contains((string)$row['cert_check_note'], 'Working')], [true, true]); ok($row['cert_check_at'] !== null);
+    $answer = ['code' => 2, 'out' => '', 'err' => 'not allowed']; $r = SshHost::certCheck($id); eq($r['ok'], false); ok(str_contains($r['note'], 'install command'), $r['note']); eq(HostingAccounts::list()[0]['cert_check_ok'], false);
+    SshHost::certKey($id, $ed); $row = HostingAccounts::list()[0]; eq([$row['cert_check_ok'], $row['cert_check_at']], [null, null], 'a new key has not been checked');
+});

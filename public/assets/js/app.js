@@ -523,9 +523,11 @@
         const nodes = [muted('Sitewright can install this server\'s certificates itself. It uses a second key that can run only one script, as root, which writes a certificate into folders you list and reloads the service you name. It cannot do anything else. One-time setup per server; docs/SSH_HOSTS.md has the details.'),
             el('p', {}, el('strong', { text: 'Step 1. ' }), 'Install the script and its one sudo rule (it checks the rule before installing it):'), copyBox(install, 'Install the certificate script'),
             el('p', {}, el('strong', { text: 'Step 2. ' }), 'Nothing to write. On the Certificates page, press "Find where it goes on this server": Sitewright asks the server which nginx sites and Docker containers keep a certificate, and sets up the ones you tick. (Only an unusual layout needs a target file by hand: docs/SSH_HOSTS.md.)'),
-            el('p', {}, el('strong', { text: 'Step 3. ' }), smallButton(a.cert_line ? 'Make a new certificate key' : 'Make the certificate key', 'ssh-cert-key', a.id, 'btn-secondary'), ' then run the command it shows on the server.')];
+            el('p', {}, el('strong', { text: 'Step 3. ' }), smallButton(a.cert_line ? 'Make a new certificate key' : 'Make the certificate key', 'ssh-cert-key', a.id, 'btn-secondary'), ' then run the command it shows on the server.'),
+            el('p', {}, el('strong', { text: 'Step 4. ' }), smallButton('Check the certificate key', 'ssh-cert-check', a.id, a.cert_line ? 'btn-primary' : 'btn-secondary'), ' ', a.cert_check_at ? el('span', { class: 'badge ' + (a.cert_check_ok ? 'badge-ok' : 'badge-bad'), text: a.cert_check_ok ? 'working' : 'not working' }) : el('span', { class: 'badge', text: a.cert_line ? 'not checked yet' : 'no key yet' }), ' ',
+                el('small', { class: 'text-muted', text: a.cert_check_at ? a.cert_check_note + ' (checked ' + a.cert_check_at + ' UTC)' : 'Reading the server (the other button on this card) does not use this key, so it cannot tell you. This does.' }))];
         if (a.cert_line) nodes.push(copyBox('id -u ' + u + " >/dev/null 2>&1 || sudo adduser --disabled-password --gecos '' " + u + ' && sudo install -d -m 700 -o ' + u + ' -g ' + u + ' ' + home + " && echo '" + a.cert_line + "' | sudo tee " + file + ' >/dev/null && sudo chown ' + u + ':' + u + ' ' + file + ' && sudo chmod 600 ' + file, 'Command to add the certificate key'));
-        return el('details', { class: 'fold' }, el('summary', { text: 'Let Sitewright install certificates on this server' + (a.cert_line ? ' (key made)' : '') }), ...nodes);
+        return el('details', { class: 'fold' }, el('summary', { text: 'Let Sitewright install certificates on this server' + (a.cert_line ? (a.cert_check_at ? (a.cert_check_ok ? ' (working)' : ' (not working)') : ' (key made, not checked)') : '') }), ...nodes);
     }
     /** An SSH server's part of its account card: the key line to add (until the host key is confirmed), the host key check, and what the wrapper last reported. */
     function sshCard(a) {
@@ -3360,6 +3362,11 @@
         'ssh-pin-paste': async t => {
             const v = document.getElementById('ssh-paste-' + t.dataset.id).value.trim(); if (!v) { showToast('Paste the line the server printed first', 'error'); return; } t.disabled = true;
             try { await apiRequest('POST', '/hosting/' + encodeURIComponent(t.dataset.id) + '/ssh-pin', { fingerprint: v }); showToast('Matches: host key pinned. Press Test connection to read the server.'); loadHosting(); } catch (e) { showToast(e.message, 'error'); t.disabled = false; }
+        },
+        'ssh-cert-check': async t => {
+            t.disabled = true;
+            try { const r = await apiRequest('POST', '/hosting/' + encodeURIComponent(t.dataset.id) + '/cert-check', {}); showToast(r.note, r.ok ? undefined : 'error'); } catch (e) { showToast(e.message, 'error'); }
+            loadHosting();
         },
         'ssh-cert-key': async t => {
             if (t.textContent.includes('new') && !confirm('Make a new certificate key? The old one stops working once you run the new command on the server.')) return;

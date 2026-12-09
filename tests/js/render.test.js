@@ -1819,3 +1819,12 @@ test('Certificates: a server\'s list of where a certificate could go: nginx tick
   assert.equal(box.querySelectorAll('img').length, 0);
   SW.renderCertFound(box, 3, 9, [], []); assert.match(box.textContent, /lists no nginx sites or Docker containers/); assert.equal(box.querySelector('[data-action="cert-set-up"]'), null);
 });
+
+test('SSH server card: the certificate key section says whether the key works and has a Check button', () => {
+  const { SW } = load();
+  const state = a => { const n = SW.certKeyCard(a); return { text: n.textContent, btn: n.querySelector('[data-action="ssh-cert-check"]') }; };
+  let r = state({ id: 4, ssh_pinned: true, cert_line: null }); assert.match(r.text, /no key yet/); assert.ok(r.btn);
+  r = state({ id: 4, ssh_pinned: true, cert_line: 'restrict ssh-ed25519 AAAA x' }); assert.match(r.text, /key made, not checked/); assert.match(r.text, /not checked yet/); assert.match(r.text, /does not use this key/);
+  r = state({ id: 4, ssh_pinned: true, cert_line: 'x', cert_check_at: '2026-12-09 10:00:00', cert_check_ok: true, cert_check_note: 'Working. The server lists 2 nginx sites and 0 Docker containers that keep a certificate.' }); assert.match(r.text, /\(working\)/); assert.match(r.text, /2 nginx sites/);
+  r = state({ id: 4, ssh_pinned: true, cert_line: 'x', cert_check_at: '2026-12-09 10:00:00', cert_check_ok: false, cert_check_note: 'The server did not answer discover' }); assert.match(r.text, /not working/); assert.match(r.text, /did not answer discover/);
+});
