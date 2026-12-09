@@ -2574,17 +2574,25 @@
         catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
     };
     const piwigoSuggest = { state: 'pending', offset: 0, editing: null };
-    const loadPiwigoSuggest = async () => {
+    const loadPiwigoSuggest = async (quiet) => {
         const box = document.getElementById('piwigo-suggest'); if (!box || !piwigoSiteId) return;
         const site = siteList.find(s => s.id === Number(piwigoSiteId)); if (!site) return;
         const st = remoteBar('piwigo-suggest', 'piwigo-suggest', [['', 'Photo number'], ['name', 'Name'], ['file', 'File'], ['title', 'Suggested title']], () => { piwigoSuggest.offset = 0; loadPiwigoSuggest(); });
-        try { const d = await apiRequest('GET', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/suggestions?state=' + piwigoSuggest.state + '&limit=25&offset=' + piwigoSuggest.offset + '&album=' + piwigoAlbum + remoteParams(st)); remoteCount(st, d.items.length, d.matched, piwigoSuggest.offset); const wb = document.getElementById('piwigo-wording'); if (wb) renderPiwigoWording(wb, site, d); renderPiwigoSuggestions(box, site, d, piwigoSuggest.editing); }
+        try { const d = await apiRequest('GET', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/suggestions?state=' + piwigoSuggest.state + '&limit=25&offset=' + piwigoSuggest.offset + '&album=' + piwigoAlbum + remoteParams(st)); remoteCount(st, d.items.length, d.matched, piwigoSuggest.offset); const wb = document.getElementById('piwigo-wording'); if (wb && !quiet) renderPiwigoWording(wb, site, d); renderPiwigoSuggestions(box, site, d, piwigoSuggest.editing); }
         catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
     };
     async function runSuggest(siteId, photoIds) {
         const box = document.getElementById('piwigo-suggest');
-        try { const r = await runJob('/sites/' + encodeURIComponent(siteId) + '/piwigo/suggest', photoIds.length ? { photo_ids: photoIds } : (piwigoAlbum > 0 ? { album_id: piwigoAlbum } : {}), box, 'Writing suggestions (a few seconds per photo)'); showToast('Wrote ' + r.made + ' suggestions' + (r.failed ? ', ' + r.failed + ' had nothing usable' : '')); piwigoSuggest.state = 'pending'; piwigoSuggest.offset = 0; } catch (e) { showToast(e.message, 'error'); }
-        loadPiwigoSuggest();
+        // each photo is saved as soon as the model answers it, so the list is refreshed while the job runs and you can approve or skip finished ones; it is left alone while you are editing or have ticked something
+        const note = el('p', { class: 'text-muted', attrs: { id: 'sg-running', role: 'status' } }); box.parentNode.insertBefore(note, box);
+        piwigoSuggest.state = 'pending'; piwigoSuggest.offset = 0; let last = 0;
+        const tick = async job => {
+            note.textContent = 'Writing suggestions' + (job.status === 'queued' ? ' (waiting for a worker…)' : ': new ones appear below as each photo is done.');
+            if (Date.now() - last < 5000 || piwigoSuggest.editing || box.querySelector('input:checked') || document.querySelector('dialog[open]')) return;
+            last = Date.now(); await loadPiwigoSuggest(true);
+        };
+        try { const r = await runJob('/sites/' + encodeURIComponent(siteId) + '/piwigo/suggest', photoIds.length ? { photo_ids: photoIds } : (piwigoAlbum > 0 ? { album_id: piwigoAlbum } : {}), box, '', tick); showToast('Wrote ' + r.made + ' suggestions' + (r.failed ? ', ' + r.failed + ' had nothing usable' : '')); } catch (e) { showToast(e.message, 'error'); }
+        note.remove(); loadPiwigoSuggest();
     }
     async function applySuggestions(ids) {
         try {
@@ -2769,7 +2777,7 @@
     // ------------------------------------------------------------------ background jobs
 
     /** Submit a job (202 + job_id), then poll its status until it finishes. Resolves with the job's result data. */
-    async function runJob(path, body, box, label) {
+    async function runJob(path, body, box, label, onTick) {
         const { job_id: id } = await apiRequest('POST', path, body);
         const started = Date.now();
         for (;;) {
@@ -2778,7 +2786,7 @@
             if (job.status === 'done') return job.result.data;
             if (job.status === 'failed') throw new ApiError(job.error || 'The job failed', job.error_status || 500);
             if (Date.now() - started > 15 * 60 * 1000) throw new ApiError('Still running; check back later (job #' + id + ')', 504);
-            setContent(box, muted(label + (job.status === 'queued' ? ' (waiting for a worker…)' : ' (working…)')));
+            if (onTick) await onTick(job); else setContent(box, muted(label + (job.status === 'queued' ? ' (waiting for a worker…)' : ' (working…)')));
         }
     }
 
