@@ -141,7 +141,7 @@ final class SshHost
     public static function certCheck(int $id): array
     {
         self::account($id);
-        try { $r = self::discoverCert($id); $n = count(array_filter($r, static fn (array $x): bool => $x['kind'] === 'nginx')); $d = count($r) - $n; $ok = true; $note = 'Working. The server lists ' . $n . ' nginx site' . ($n === 1 ? '' : 's') . ' and ' . $d . ' Docker container' . ($d === 1 ? '' : 's') . ' that keep a certificate.'; }
+        try { $r = self::discoverCert($id); $n = count(array_filter($r, static fn (array $x): bool => $x['kind'] === 'nginx' && $x['dest'] !== '-')); $d = count(array_filter($r, static fn (array $x): bool => $x['kind'] === 'docker' && $x['dest'] !== '-')); $ok = true; $note = 'Working. The server lists ' . $n . ' nginx site' . ($n === 1 ? '' : 's') . ' and ' . $d . ' Docker container' . ($d === 1 ? '' : 's') . ' that keep a certificate.'; }
         catch (JobFailedException $e) { $ok = false; $note = mb_substr($e->getMessage(), 0, 290); }
         Database::getInstance()->update('hosting_accounts', ['cert_check_at' => gmdate('Y-m-d H:i:s'), 'cert_check_ok' => $ok ? 1 : 0, 'cert_check_note' => $note], ['id' => $id]);
         return ['ok' => $ok, 'note' => $note];

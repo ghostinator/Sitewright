@@ -1810,11 +1810,12 @@ test('Certificates: a server\'s list of where a certificate could go: nginx tick
     { kind: 'docker', ref: 'web1', key: 'docker:web1', names: ['art.example.test'], dest: '/srv/c', usable: true, covered: true, has_target: false, why: '' },
     { kind: 'nginx', ref: 'lets.example.test', key: 'nginx:lets.example.test', names: ['lets.example.test'], dest: '/etc/le', usable: false, covered: true, has_target: false, why: 'managed by certbot or another tool' },
     { kind: 'nginx', ref: 'other.example.test', key: 'nginx:other.example.test', names: ['other.example.test'], dest: '/etc/o', usable: true, covered: false, has_target: false, why: '' },
+    { kind: 'docker', ref: 'discourse', key: 'docker:discourse', names: [], dest: '-', usable: false, covered: false, has_target: false, takeover: null, why: 'it serves HTTPS but no certificate and key pair is in a folder it mounts, so it most likely gets its own certificate inside' },
     { kind: 'nginx', ref: 'cb.example.test', key: 'nginx:cb.example.test', names: ['cb.example.test'], dest: '/etc/letsencrypt/live/cb', usable: true, covered: true, has_target: false, takeover: 'cb', why: 'certbot renews this today (cb)' },
     { kind: 'nginx', ref: 'done.example.test', key: 'nginx:done.example.test', names: ['done.example.test'], dest: '/etc/d', usable: true, covered: true, has_target: true, why: '' }];
   SW.renderCertFound(box, 3, 9, items, ['<img src=x onerror=alert(1)>']);
   const picks = [...box.querySelectorAll('.cert-pick')];
-  assert.deepEqual(picks.map(p => [p.value, p.checked]), [['nginx:art.example.test', true], ['docker:web1', false], ['nginx:cb.example.test', false]]); assert.match(box.textContent, /certbot renews this today\. Take it over/);
+  assert.deepEqual(picks.map(p => [p.value, p.checked]), [['nginx:art.example.test', true], ['docker:web1', false], ['nginx:cb.example.test', false]]); assert.match(box.textContent, /certbot renews this today\. Take it over/); assert.match(box.textContent, /Docker container discourse.*gets its own certificate inside/s); assert.ok(!/Docker container discourse \(/.test(box.textContent));
   assert.match(box.textContent, /managed by certbot/); assert.match(box.textContent, /does not cover every name/); assert.match(box.textContent, /already set up/); assert.match(box.textContent, /HUP signal/);
   const b = box.querySelector('[data-action="cert-set-up"]'); assert.equal(b.dataset.id, '3'); assert.equal(box.dataset.account, '9');
   assert.equal(box.querySelectorAll('img').length, 0);
