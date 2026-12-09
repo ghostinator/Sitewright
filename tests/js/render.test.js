@@ -1795,3 +1795,10 @@ test('Image SEO photos: a per-page choice and a pager (first, previous, page x o
     SW.renderPiwigoPhotos(box, site, { summary: { scanned_at: 'now', total: 75, title: 75, description: 0, tags: 0, tags_known: true }, items, matched: 75, albums: [] }, { issue: 'any', offset: 0, limit: 25 });
     assert.equal(box.querySelector('[data-action="piwigo-photos-prev"]').disabled, true);
 });
+
+test('Google accounts: one that needs a new sign-in has a Sign in again button that reconnects that account', () => {
+  const { SW, box } = load();
+  SW.renderGsc(box, { configured: true, accounts: [{ id: 4, label: 'Main', email: 'a@b.c', status: 'reauth', error: 'Google access was revoked or expired; connect again.', analytics: true, properties: [] }, { id: 5, label: 'Fine', email: 'd@e.f', status: 'ok', analytics: true, properties: [] }], links: [] }, [], true);
+  const b = [...box.querySelectorAll('button')].filter(x => x.textContent === 'Sign in again');
+  assert.equal(b.length, 1); assert.equal(b[0].dataset.action, 'gsc-connect'); assert.equal(b[0].dataset.id, '4');
+});
