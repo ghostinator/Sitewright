@@ -354,7 +354,7 @@ final class Certificates
             if ($r['has_target']) { continue; }
             $t = self::adoptName($r['kind'], $r['ref']);
             try {
-                try { SshHost::adoptCert($accountId, $t, $r['kind'], $r['ref']); } catch (JobFailedException $e) { if (!str_contains($e->getMessage(), 'already exists')) { throw $e; } }   // set up for another certificate earlier: the same file serves
+                try { SshHost::adoptCert($accountId, $t, $r['kind'], $r['ref'], $r['takeover'] !== null); } catch (JobFailedException $e) { if (!str_contains($e->getMessage(), 'already exists')) { throw $e; } }   // set up for another certificate earlier: the same file serves
                 $tid = self::createPushTarget($certificateId, $accountId, $t);
             } catch (JobFailedException | ResponseException $e) { $notes[] = "$label: " . $e->getMessage(); continue; }
             try { self::pushTarget($tid); $pushed++; } catch (JobFailedException $e) { $notes[] = "$label: set up, not installed yet: " . $e->getMessage(); }
@@ -362,13 +362,13 @@ final class Certificates
         return ['pushed' => $pushed, 'notes' => $notes];
     }
 
-    /** After an issue: on servers the owner has already set up here, new nginx sites this certificate covers are set up too (a first setup on a server is always confirmed by a person; Docker is never automatic). */
+    /** After an issue: on servers the owner has already set up here, new nginx sites this certificate covers are set up too (a first setup on a server is always confirmed by a person; Docker and taking over from certbot are never automatic). */
     public static function autoSetup(int $certificateId): void
     {
         $db = Database::getInstance();
         foreach ($db->fetchAll('SELECT DISTINCT account_id FROM `' . $db->t('cert_targets') . '` WHERE account_id IS NOT NULL') as $a) {
             try {
-                $picks = array_column(array_filter(self::findTargets($certificateId, (int)$a['account_id']), static fn (array $r): bool => $r['kind'] === 'nginx' && $r['usable'] && $r['covered'] && !$r['has_target']), 'key');
+                $picks = array_column(array_filter(self::findTargets($certificateId, (int)$a['account_id']), static fn (array $r): bool => $r['kind'] === 'nginx' && $r['usable'] && $r['takeover'] === null && $r['covered'] && !$r['has_target']), 'key');
                 if ($picks) { self::setUp($certificateId, (int)$a['account_id'], $picks); }
             } catch (\Throwable) { }
         }

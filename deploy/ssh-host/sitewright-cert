@@ -5,6 +5,7 @@
 #   install <target>       the certificate chain and then its private key arrive on stdin; prints "ok <sha256 of the certificate>" or "failed <reason>"
 #   fingerprint <target>   prints the sha256 of the installed certificate, or "none"
 #   discover               read-only: lists where this server already keeps certificates (nginx sites, Docker containers), one line each, and why one cannot be used
+#   takeover <target> <kind> <ref>   the same for a site certbot looks after today: Sitewright then renews it and certbot's renewal for it is switched off after the first good install
 #   adopt <target> <kind> <ref>   writes the target file for one of those, from what this server's own root-owned configuration says (never from the caller), and never over an existing one
 #
 # <target> only names a file you wrote: /etc/sitewright-cert/targets/<target>.conf (root-owned, not writable by anyone else), with one KEY=value per line:
@@ -12,12 +13,14 @@
 #   RELOAD="nginx -s reload"            run after the new pair is in place (optional)
 #   GROUP=ssl-cert                      group that may read the key (optional; the key is 0640 with it, 0600 without)
 #   NAMES="art.example.com www.art.example.com"   the certificate must cover these (optional)
+#   TAKEOVER=<certbot name>   (set by takeover) certbot's renewal for that name is switched off after a good install
 #   CERTFILE=cert.pem  KEYFILE=key.pem   file names inside DEST (default fullchain.pem and privkey.pem)
 # Sitewright never names a path or a command. Installed as /usr/local/sbin/sitewright-cert (root, mode 0755); see docs/SSH_HOSTS.md.
 set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
 CONFDIR=/etc/sitewright-cert/targets
+LEDIR=/etc/letsencrypt
 
 deny() { echo "not allowed" >&2; exit 2; }
 bad() { echo "failed $(printf '%s' "$1" | tr -cd '[:print:]' | cut -c1-200)"; exit 1; }
@@ -28,7 +31,7 @@ set -f
 cmd=${SSH_ORIGINAL_COMMAND:-}
 case "$cmd" in
   discover) verb=discover; target='' ;;
-  adopt\ *) verb=adopt; set -- $cmd; [ "$#" -eq 4 ] || deny; target=$2; kind=$3; ref=$4
+  adopt\ *|takeover\ *) verb=${cmd%% *}; set -- $cmd; [ "$#" -eq 4 ] || deny; target=$2; kind=$3; ref=$4
     case "$kind" in nginx|docker) ;; *) deny ;; esac
     case "$ref" in ''|-*|.*|*[!A-Za-z0-9_.-]*) deny ;; esac; [ "${#ref}" -le 100 ] || deny ;;
   install\ *|fingerprint\ *) verb=${cmd%% *}; target=${cmd#* } ;;
@@ -40,21 +43,34 @@ if [ "$verb" != discover ]; then
 fi
 
 # ---- what this server already uses (read-only). One line per place: kind, ref, names, folder, certificate file, key file, "ok" or why it cannot be used
+certbot_lineage() {   # certificate-path key-path -> prints certbot's name for it when both are certbot's links and its renewal file is safe, else fails
+  for x in "$1" "$2"; do [ -L "$x" ] || return 1; t=$(readlink -f "$x" 2>/dev/null) || return 1; case "$t" in "$LEDIR"/archive/*/*) ;; *) return 1 ;; esac; done
+  l=${1%/*}; l=${l##*/}; case "$l" in ''|*[!A-Za-z0-9_.-]*) return 1 ;; esac
+  case "$1" in "$LEDIR/live/$l/"*) ;; *) return 1 ;; esac; case "$2" in "$LEDIR/live/$l/"*) ;; *) return 1 ;; esac
+  [ -f "$LEDIR/renewal/$l.conf" ] && sane "$LEDIR/renewal/$l.conf" && sane "$LEDIR/renewal" && sane "$LEDIR/live/$l" && sane "$LEDIR/archive/$l" || return 1
+  echo "$l"
+}
+
 why_unusable() {   # certificate-path key-path nginx-file -> prints the reason, or nothing when usable
   c=$1; k=$2; f=$3
   case "$c" in /*) ;; *) echo "the certificate path is not absolute"; return ;; esac
   case "$c$k$f" in *[!A-Za-z0-9_./+@-]*) echo "the path has unusual characters"; return ;; esac
   [ -f "$c" ] && [ -f "$k" ] || { echo "the certificate files are not on this server"; return; }
-  if [ -L "$c" ] || [ -L "$k" ]; then echo "managed by certbot or another tool (the files are symlinks); it renews them itself"; return; fi
+  cb=''
+  if [ -L "$c" ] || [ -L "$k" ]; then
+    if cl=$(certbot_lineage "$c" "$k") && [ "${c%/*}" = "${k%/*}" ]; then cb=$cl; else echo "managed by another tool (the files are links it keeps)"; return; fi
+  fi
   dc=${c%/*}; dk=${k%/*}; [ "$dc" = "$dk" ] || { echo "the certificate and its key are in different folders"; return; }
   case "${c##*/}" in *.pem|*.crt|*.cer) ;; *) echo "the certificate file name is unusual"; return ;; esac
   case "${k##*/}" in *.pem|*.key) ;; *) echo "the key file name is unusual"; return ;; esac
-  sane "$dc" && sane "$c" && sane "$k" || { echo "the folder or files are not owned by root, or others can write to them"; return; }
+  if [ -n "$cb" ]; then sane "$dc" || { echo "the folder is not owned by root, or others can write to it"; return; }
+  else sane "$dc" && sane "$c" && sane "$k" || { echo "the folder or files are not owned by root, or others can write to them"; return; }; fi
   if [ -n "$f" ]; then   # the nginx file that sets this; a link (Debian's sites-enabled) is followed, and both the link's folder and what it points at must be safe
     rf=$f
     if [ -L "$f" ]; then rf=$(readlink -f "$f" 2>/dev/null) || rf=''; sane "${f%/*}" || { echo "the folder holding the link to the nginx file is not owned by root, or others can write to it"; return; }; fi
     [ -n "$rf" ] && [ -f "$rf" ] && sane "$rf" && sane "${rf%/*}" || { echo "the nginx file that sets this is not owned by root, or others can write to it"; return; }
   fi
+  [ -z "$cb" ] || echo "certbot:$cb"
 }
 
 nginx_candidates() {
@@ -116,29 +132,35 @@ docker_candidates() {
 if [ "$verb" = discover ]; then { nginx_candidates; docker_candidates; } | cut -c1-600; exit 0; fi
 
 conf="$CONFDIR/$target.conf"
-if [ "$verb" = adopt ]; then
+if [ "$verb" = adopt ] || [ "$verb" = takeover ]; then
   [ -d "$CONFDIR" ] && sane "$CONFDIR" || bad "the target folder is missing or not owned by root"
   exec 9< "$CONFDIR"; flock -w 120 9 || bad "another install is running"
   [ ! -e "$conf" ] || bad "a target named $target already exists"
   line=$( { nginx_candidates; docker_candidates; } | awk -F'\t' -v k="$kind" -v r="$ref" '$1 == k && $2 == r { print; exit }')
   [ -n "$line" ] || bad "this server does not use $ref for a certificate"
   names=$(printf '%s' "$line" | cut -f3 | tr ',' ' '); dest=$(printf '%s' "$line" | cut -f4); cf=$(printf '%s' "$line" | cut -f5); kf=$(printf '%s' "$line" | cut -f6); status=$(printf '%s' "$line" | cut -f7)
-  [ "$status" = ok ] || bad "cannot be set up: $status"
+  take=''
+  case "$status" in
+    ok) [ "$verb" = adopt ] || bad "this site is not managed by certbot; use the normal setup" ;;
+    certbot:*) [ "$verb" = takeover ] || bad "certbot looks after this site today; taking it over is a separate choice"; take=${status#certbot:} ;;
+    *) bad "cannot be set up: $status" ;;
+  esac
   if [ "$kind" = nginx ]; then reload="nginx -t && nginx -s reload"; else reload="docker kill -s HUP $ref"; fi
-  printf 'DEST=%s\nCERTFILE=%s\nKEYFILE=%s\nRELOAD="%s"\nNAMES="%s"\n' "$dest" "$cf" "$kf" "$reload" "$names" > "$conf.new"
+  { printf 'DEST=%s\nCERTFILE=%s\nKEYFILE=%s\nRELOAD="%s"\nNAMES="%s"\n' "$dest" "$cf" "$kf" "$reload" "$names"; [ -z "$take" ] || printf 'TAKEOVER=%s\n' "$take"; } > "$conf.new"
   chmod 0644 "$conf.new"; mv "$conf.new" "$conf"
   echo "ok $target"; exit 0
 fi
 [ -f "$conf" ] || deny
 sane "$CONFDIR" && sane "$conf" || bad "the target file or its folder is not owned by root, or others can write to it"
-DEST=''; RELOAD=''; GROUP=''; NAMES=''; CERTFILE=fullchain.pem; KEYFILE=privkey.pem
+DEST=''; RELOAD=''; GROUP=''; NAMES=''; TAKEOVER=''; CERTFILE=fullchain.pem; KEYFILE=privkey.pem
 while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in ''|'#'*) continue ;; esac
   key=${line%%=*}; val=${line#*=}
   case "$val" in \"*\") val=${val#\"}; val=${val%\"} ;; esac
-  case "$key" in DEST) DEST=$val ;; RELOAD) RELOAD=$val ;; GROUP) GROUP=$val ;; NAMES) NAMES=$val ;; CERTFILE) CERTFILE=$val ;; KEYFILE) KEYFILE=$val ;; esac
+  case "$key" in DEST) DEST=$val ;; RELOAD) RELOAD=$val ;; GROUP) GROUP=$val ;; NAMES) NAMES=$val ;; CERTFILE) CERTFILE=$val ;; KEYFILE) KEYFILE=$val ;; TAKEOVER) TAKEOVER=$val ;; esac
 done < "$conf"
 case "$DEST" in /*) ;; *) bad "DEST in the target file must be an absolute path" ;; esac
+case "$TAKEOVER" in *[!A-Za-z0-9_.-]*|.*|-*) bad "TAKEOVER must be a plain certbot name" ;; esac
 for fn in "$CERTFILE" "$KEYFILE"; do case "$fn" in ''|.*|*/*|*[!A-Za-z0-9_.-]*) bad "CERTFILE and KEYFILE must be plain file names" ;; esac; done
 [ -d "$DEST" ] && sane "$DEST" || bad "DEST must be an existing folder owned by root, not a symlink, that others cannot write to"
 
@@ -169,7 +191,11 @@ done
 PREV="$DEST/.sitewright-previous-$target"
 rm -rf "$PREV"
 if [ -f "$DEST/$CERTFILE" ] && [ -f "$DEST/$KEYFILE" ]; then
-  mkdir "$PREV"; cp -p "$DEST/$CERTFILE" "$PREV/cert"; cp -p "$DEST/$KEYFILE" "$PREV/key"
+  if [ -L "$DEST/$CERTFILE" ] || [ -L "$DEST/$KEYFILE" ]; then   # still certbot's links: only for the name this target was made for
+    [ -n "$TAKEOVER" ] && [ "$(certbot_lineage "$DEST/$CERTFILE" "$DEST/$KEYFILE")" = "$TAKEOVER" ] || bad "the files are links that certbot or another tool keeps; this target was not made to take them over"
+  fi
+  mkdir "$PREV"; [ ! -L "$DEST/$CERTFILE" ] || readlink "$DEST/$CERTFILE" > "$PREV/cert.link"; [ ! -L "$DEST/$KEYFILE" ] || readlink "$DEST/$KEYFILE" > "$PREV/key.link"
+  cp -p "$DEST/$CERTFILE" "$PREV/cert"; cp -p "$DEST/$KEYFILE" "$PREV/key"
   if [ -z "$GROUP" ]; then chown --reference="$DEST/$KEYFILE" "$TMP/key" 2>/dev/null || true; chmod --reference="$DEST/$KEYFILE" "$TMP/key" 2>/dev/null || true; fi
 fi
 if [ -n "$GROUP" ]; then chgrp "$GROUP" "$TMP/key" && chmod 0640 "$TMP/key" || bad "could not give group $GROUP access to the key"
@@ -181,11 +207,18 @@ mv -f "$TMP/chain" "$DEST/$CERTFILE"
 if [ -n "$RELOAD" ]; then
   if ! out=$(sh -c "$RELOAD" 2>&1); then
     if [ -f "$PREV/cert" ]; then
-      mv -f "$PREV/key" "$DEST/$KEYFILE"; mv -f "$PREV/cert" "$DEST/$CERTFILE"
+      if [ -f "$PREV/key.link" ]; then ln -sfn "$(cat "$PREV/key.link")" "$DEST/$KEYFILE"; else mv -f "$PREV/key" "$DEST/$KEYFILE"; fi
+      if [ -f "$PREV/cert.link" ]; then ln -sfn "$(cat "$PREV/cert.link")" "$DEST/$CERTFILE"; else mv -f "$PREV/cert" "$DEST/$CERTFILE"; fi
       sh -c "$RELOAD" >/dev/null 2>&1 || true
       bad "the reload command failed, the previous certificate was put back: $out"
     fi
     bad "the reload command failed: $out"
+  fi
+fi
+if [ -n "$TAKEOVER" ]; then   # Sitewright renews it from now on: certbot's own renewal for it is switched off (autorenew = False), so only one system manages it
+  rc="$LEDIR/renewal/$TAKEOVER.conf"
+  if [ -f "$rc" ] && sane "$rc" && sane "$LEDIR/renewal" && ! grep -Eq '^autorenew *= *False' "$rc"; then
+    rt=$(mktemp "$LEDIR/renewal/.sw.XXXXXX") && cp -p "$rc" "$rt" && awk '/^autorenew *=/ { print "autorenew = False"; done = 1; next } { print } /^\[renewalparams\]/ && !done { print "autorenew = False"; done = 1 }' "$rc" > "$rt" && mv -f "$rt" "$rc" || { rm -f "$rt"; bad "installed, but certbot's renewal for $TAKEOVER could not be switched off: set autorenew = False in $rc"; }
   fi
 fi
 echo "ok $want"

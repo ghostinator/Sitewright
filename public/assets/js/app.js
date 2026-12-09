@@ -1383,10 +1383,10 @@
     function renderCertFound(box, certId, accountId, items, notes) {
         const rows = (items || []).map(r => {
             const ok = r.usable && r.covered, done = r.has_target;
-            const what = r.kind === 'docker' ? 'Docker container ' + r.ref + ' (' + r.dest + '); reloaded by sending it a HUP signal' : 'nginx site ' + (r.names || []).join(', ') + ' (' + r.dest + '); checked and reloaded with nginx';
+            const cb = !!r.takeover, what = cb ? 'nginx site ' + (r.names || []).join(', ') + ' (' + r.dest + '): certbot renews this today. Take it over: Sitewright installs and renews it from now on, and certbot\'s renewal for it is switched off' : r.kind === 'docker' ? 'Docker container ' + r.ref + ' (' + r.dest + '); reloaded by sending it a HUP signal' : 'nginx site ' + (r.names || []).join(', ') + ' (' + r.dest + '); checked and reloaded with nginx';
             const note = done ? 'already set up' : !r.usable ? (r.why || 'cannot be used') : !r.covered ? 'this certificate does not cover every name this site serves' : '';
             const box1 = ok && !done ? el('input', { attrs: { type: 'checkbox', 'aria-label': 'Set up ' + r.key, value: r.key }, class: 'cert-pick' }) : null;
-            if (box1 && r.kind === 'nginx') box1.checked = true;
+            if (box1 && r.kind === 'nginx' && !r.takeover) box1.checked = true;
             return el('div', { class: 'list-item' }, el('label', {}, box1, box1 ? ' ' : null, el('strong', { text: what })), note ? el('div', { class: 'text-muted', text: note }) : null);
         });
         const ready = rows.length && (items || []).some(r => r.usable && r.covered && !r.has_target);

@@ -92,10 +92,10 @@ test('discovery: the server\'s lines are read and cleaned (junk dropped, names v
     $reset(); $id = $server();
     $answer = fn (array $argv) => end($argv) === 'discover' ? ['code' => 0, 'err' => '', 'out' => $tsv(
         ['nginx', 'seed.example.test', 'seed.example.test,WWW.Seed.Example.Test,bad name,*.x', '/etc/ssl/s', 'fullchain.pem', 'privkey.pem', 'ok'],
-        ['nginx', 'lets.example.test', 'lets.example.test', '/etc/le', 'a.pem', 'b.pem', "managed by certbot\x01"], ['other', 'x', 'x.test', '/', 'a', 'b', 'ok'], ['nginx', 'bad ref', 'a.test', '/', 'a', 'b', 'ok'], ['nginx', 'short']) . "\n"] : ['code' => 1, 'out' => '', 'err' => ''];
-    $r = SshHost::discoverCert($id); eq(count($r), 2);
+        ['nginx', 'lets.example.test', 'lets.example.test', '/etc/le', 'a.pem', 'b.pem', "managed by another tool\x01"], ['nginx', 'cb.example.test', 'cb.example.test', '/etc/letsencrypt/live/cb', 'fullchain.pem', 'privkey.pem', 'certbot:cb'], ['other', 'x', 'x.test', '/', 'a', 'b', 'ok'], ['nginx', 'bad ref', 'a.test', '/', 'a', 'b', 'ok'], ['nginx', 'short']) . "\n"] : ['code' => 1, 'out' => '', 'err' => ''];
+    $r = SshHost::discoverCert($id); eq(count($r), 3);
     eq([$r[0]['kind'], $r[0]['ref'], $r[0]['names'], $r[0]['usable'], $r[0]['why']], ['nginx', 'seed.example.test', ['seed.example.test', 'www.seed.example.test'], true, '']);
-    eq([$r[1]['usable'], $r[1]['why']], [false, 'managed by certbot']);
+    eq([$r[1]['usable'], $r[1]['why'], $r[1]['takeover']], [false, 'managed by another tool', null]); eq([$r[2]['usable'], $r[2]['takeover'], $r[2]['why']], [true, 'cb', 'certbot renews this today (cb)']);
     $answer = ['code' => 2, 'out' => '', 'err' => 'not allowed']; try { SshHost::discoverCert($id); ok(false); } catch (JobFailedException $e) { ok(str_contains($e->getMessage(), 'run the install command on its Hosting card again'), $e->getMessage()); }
     $answer = ['code' => 0, 'out' => '', 'err' => '']; eq(SshHost::discoverCert($id), [], 'neither nginx nor Docker: nothing, not an error');
 });
@@ -107,7 +107,7 @@ test('set up: only what the server lists, usable and covered, is adopted and pus
     $reset(); $id = $server(); $s = $seed(); $sent = []; $adopted = [];
     $answer = function (array $argv) use (&$adopted, $tsv, $s) {
         $w = end($argv);
-        if ($w === 'discover') { return ['code' => 0, 'err' => '', 'out' => $tsv(['nginx', 'seed.example.test', 'seed.example.test', '/e/s', 'fullchain.pem', 'privkey.pem', 'ok'], ['nginx', 'other.example.test', 'other.example.test', '/e/o', 'a.pem', 'b.pem', 'ok'], ['nginx', 'lets.example.test', 'seed.example.test', '/e/l', 'a.pem', 'b.pem', 'managed by certbot'], ['docker', 'web1', 'seed.example.test', '/d/w', 'fullchain.pem', 'privkey.pem', 'ok'])]; }
+        if ($w === 'discover') { return ['code' => 0, 'err' => '', 'out' => $tsv(['nginx', 'seed.example.test', 'seed.example.test', '/e/s', 'fullchain.pem', 'privkey.pem', 'ok'], ['nginx', 'other.example.test', 'other.example.test', '/e/o', 'a.pem', 'b.pem', 'ok'], ['nginx', 'lets.example.test', 'seed.example.test', '/e/l', 'a.pem', 'b.pem', 'managed by another tool'], ['docker', 'web1', 'seed.example.test', '/d/w', 'fullchain.pem', 'privkey.pem', 'ok'])]; }
         if (str_starts_with($w, 'adopt ')) { $adopted[] = $w; return ['code' => 0, 'err' => '', 'out' => 'ok ' . explode(' ', $w)[1]]; }
         if (str_starts_with($w, 'install ')) { return ['code' => 0, 'err' => '', 'out' => 'ok ' . $s['fp']]; }
         return ['code' => 1, 'out' => '', 'err' => ''];
@@ -115,7 +115,7 @@ test('set up: only what the server lists, usable and covered, is adopted and pus
     $f = Certificates::findTargets($s['id'], $id); eq(array_column($f, 'covered'), [true, false, true, true]); eq(array_column($f, 'has_target'), [false, false, false, false]);
     $r = Certificates::setUp($s['id'], $id, ['nginx:seed.example.test', 'nginx:other.example.test', 'nginx:lets.example.test', 'nginx:gone.example.test', 'nginx:../x']);
     eq($r['pushed'], 1); eq($adopted, ['adopt sw-nginx-seed.example.test nginx seed.example.test']); eq(count($r['notes']), 4);
-    ok(str_contains(implode(' ', $r['notes']), 'does not cover every name') && str_contains(implode(' ', $r['notes']), 'managed by certbot') && str_contains(implode(' ', $r['notes']), 'does not list this any more'), implode(' | ', $r['notes']));
+    ok(str_contains(implode(' ', $r['notes']), 'does not cover every name') && str_contains(implode(' ', $r['notes']), 'managed by another tool') && str_contains(implode(' ', $r['notes']), 'does not list this any more'), implode(' | ', $r['notes']));
     $t = $db->fetchOne('SELECT push_name, install_status, installed_fingerprint FROM sw_cert_targets'); eq([$t['push_name'], $t['install_status'], $t['installed_fingerprint']], ['sw-nginx-seed.example.test', 'ok', $s['fp']]);
     $adopted = []; $r = Certificates::setUp($s['id'], $id, ['nginx:seed.example.test']); eq([$r['pushed'], $adopted, (int)$db->fetchOne('SELECT COUNT(*) n FROM sw_cert_targets')['n']], [0, [], 1], 'asking again adds nothing');
     // a target file that exists already (made for another certificate) is reused
@@ -145,4 +145,19 @@ test('checking the certificate key: the answer (working with counts, or the reas
     $row = HostingAccounts::list()[0]; eq([$row['cert_check_ok'], str_contains((string)$row['cert_check_note'], 'Working')], [true, true]); ok($row['cert_check_at'] !== null);
     $answer = ['code' => 2, 'out' => '', 'err' => 'not allowed']; $r = SshHost::certCheck($id); eq($r['ok'], false); ok(str_contains($r['note'], 'install command'), $r['note']); eq(HostingAccounts::list()[0]['cert_check_ok'], false);
     SshHost::certKey($id, $ed); $row = HostingAccounts::list()[0]; eq([$row['cert_check_ok'], $row['cert_check_at']], [null, null], 'a new key has not been checked');
+});
+
+test('taking a site over from certbot: only when a person ticks it, asked of the server as a takeover; never by the automatic setup', function () use ($reset, $server, $seed, $db, &$answer, $tsv) {
+    $reset(); $id = $server(); $first = $seed(); $s = $seed(); $words = [];
+    $answer = function (array $argv) use (&$words, $tsv, $s) {
+        $w = end($argv); $words[] = $w;
+        if ($w === 'discover') { return ['code' => 0, 'err' => '', 'out' => $tsv(['nginx', 'seed.example.test', 'seed.example.test', '/etc/letsencrypt/live/seed', 'fullchain.pem', 'privkey.pem', 'certbot:seed'])]; }
+        if (str_starts_with($w, 'takeover ') || str_starts_with($w, 'adopt ')) { return ['code' => 0, 'err' => '', 'out' => 'ok ' . explode(' ', $w)[1]]; }
+        if (str_starts_with($w, 'install ')) { return ['code' => 0, 'err' => '', 'out' => 'ok ' . $s['fp']]; }
+        return ['code' => 1, 'out' => '', 'err' => ''];
+    };
+    Certificates::createPushTarget($first['id'], $id, 'old'); Certificates::autoSetup($s['id']);
+    eq(array_values(array_filter($words, fn ($w) => str_starts_with($w, 'takeover ') || str_starts_with($w, 'adopt '))), [], 'the automatic setup never takes a site over');
+    $r = Certificates::setUp($s['id'], $id, ['nginx:seed.example.test']); eq($r['pushed'], 1);
+    eq(array_values(array_filter($words, fn ($w) => str_starts_with($w, 'takeover ') || str_starts_with($w, 'adopt '))), ['takeover sw-nginx-seed.example.test nginx seed.example.test'], 'a press asks the server for a takeover');
 });

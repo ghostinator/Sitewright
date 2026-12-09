@@ -3,9 +3,9 @@
 test('the real sitewright-cert discovers nginx sites and Docker containers, adopts only what the server itself uses, and keeps shared folders apart', function () {
     if (posix_geteuid() !== 0) { ok(true, 'needs root to prove the root-owned checks'); return; }
     $root = sys_get_temp_dir() . '/swd-' . bin2hex(random_bytes(6)); $conf = $root . '/targets'; $bin = $root . '/bin';
-    foreach ([$conf, $bin, "$root/conf", "$root/ssl/art", "$root/ssl/shared", "$root/ssl/wr", "$root/le/live", "$root/le/archive", "$root/dk/web1", "$root/wr", "$root/avail", "$root/enabled", "$root/ssl/sl", "$root/ssl/sl2", "$root/avail2"] as $d) { mkdir($d, 0755, true); }
+    foreach ([$conf, $bin, "$root/conf", "$root/ssl/art", "$root/ssl/shared", "$root/ssl/wr", "$root/le/live", "$root/le/archive", "$root/dk/web1", "$root/wr", "$root/avail", "$root/enabled", "$root/ssl/sl", "$root/ssl/sl2", "$root/avail2", "$root/le2/archive/cb", "$root/le2/live/cb", "$root/le2/renewal", "$root/le2/archive/cb2", "$root/le2/live/cb2"] as $d) { mkdir($d, 0755, true); }
     $src = (string)file_get_contents(__DIR__ . '/../../deploy/ssh-host/sitewright-cert');
-    $copy = str_replace(['CONFDIR=/etc/sitewright-cert/targets', 'PATH=/usr/sbin:/usr/bin:/sbin:/bin'], ['CONFDIR=' . $conf, 'PATH=' . $bin . ':/usr/sbin:/usr/bin:/sbin:/bin'], $src, $n); eq($n, 2);
+    $copy = str_replace(['CONFDIR=/etc/sitewright-cert/targets', 'PATH=/usr/sbin:/usr/bin:/sbin:/bin', 'LEDIR=/etc/letsencrypt'], ['CONFDIR=' . $conf, 'PATH=' . $bin . ':/usr/sbin:/usr/bin:/sbin:/bin', 'LEDIR=' . $root . '/le2'], $src, $n); eq($n, 3);
     file_put_contents($root . '/run.sh', $copy);
     $pem = function (array $names, int $days = 30) use ($root): array { $b = $root . '/' . bin2hex(random_bytes(4)); exec('openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout ' . $b . '.key -out ' . $b . '.crt -subj /CN=' . $names[0] . ' -addext subjectAltName=' . implode(',', array_map(fn ($x) => 'DNS:' . $x, $names)) . ' -days ' . $days . ' 2>/dev/null'); return [(string)file_get_contents($b . '.crt'), (string)file_get_contents($b . '.key')]; };
     $put = function (string $path, string $c, string $k) { file_put_contents($path . 'c', $c); file_put_contents($path . 'k', $k); };
@@ -25,12 +25,19 @@ test('the real sitewright-cert discovers nginx sites and Docker containers, adop
         . "server { listen 443 ssl; server_name nocert.example.test; }\n"
         . "server { listen 443 ssl; server_name a.example.test; ssl_certificate $root/ssl/shared/a.pem; ssl_certificate_key $root/ssl/shared/a.key; }\n"
         . "server { listen 443 ssl; server_name b.example.test; ssl_certificate $root/ssl/shared/b.pem; ssl_certificate_key $root/ssl/shared/b.key; }\n"
+        . "server { listen 443 ssl; server_name cb.example.test; ssl_certificate $root/le2/live/cb/fullchain.pem; ssl_certificate_key $root/le2/live/cb/privkey.pem; }\n"
         . "# configuration file $root/enabled/sl:\nserver { listen 443 ssl; server_name sl.example.test; ssl_certificate $root/ssl/sl/c.pem; ssl_certificate_key $root/ssl/sl/k.pem; }\n"
         . "# configuration file $root/enabled/sl2:\nserver { listen 443 ssl; server_name sl2.example.test; ssl_certificate $root/ssl/sl2/c.pem; ssl_certificate_key $root/ssl/sl2/k.pem; }\n"
         . "# configuration file $root/wr/bad.conf:\nserver { listen 443 ssl; server_name wr.example.test; ssl_certificate $root/ssl/wr/c.pem; ssl_certificate_key $root/ssl/wr/c.key; }\n";
     foreach (['sl', 'sl2'] as $d) { file_put_contents("$root/ssl/$d/c.pem", $sa); file_put_contents("$root/ssl/$d/k.pem", $sak); }
     file_put_contents("$root/avail/sl", ''); chmod("$root/avail/sl", 0644); symlink("$root/avail/sl", "$root/enabled/sl");   // a safe link, as Debian's sites-enabled does
     symlink("$root/wr/bad.conf", "$root/enabled/sl2");   // a link to a file others can write
+    [$cbc, $cbk] = $pem(['cb.example.test']); [$cb2c, $cb2k] = $pem(['cb2.example.test']);
+    foreach (['cb' => [$cbc, $cbk], 'cb2' => [$cb2c, $cb2k]] as $l => [$cc, $kk]) {
+        file_put_contents("$root/le2/archive/$l/fullchain1.pem", $cc); file_put_contents("$root/le2/archive/$l/privkey1.pem", $kk);
+        symlink("../../archive/$l/fullchain1.pem", "$root/le2/live/$l/fullchain.pem"); symlink("../../archive/$l/privkey1.pem", "$root/le2/live/$l/privkey.pem");
+        file_put_contents("$root/le2/renewal/$l.conf", "version = 2.0\n[renewalparams]\nauthenticator = webroot\nautorenew = True\n"); chmod("$root/le2/renewal/$l.conf", 0644);
+    }
     file_put_contents($root . '/nginx.out', $nginx); file_put_contents("$root/conf/art.conf", ''); file_put_contents("$root/nginx.conf", ''); file_put_contents("$root/wr/bad.conf", ''); chmod("$root/wr/bad.conf", 0666);
     file_put_contents($bin . '/nginx', "#!/bin/sh\ncase \"\$1\" in -T) cat $root/nginx.out ;; *) echo \"nginx \$*\" >> $root/calls ;; esac\n"); chmod($bin . '/nginx', 0755);
     file_put_contents($bin . '/docker', "#!/bin/sh\ncase \"\$1\" in ps) printf 'web1\\nodd name\\n' ;; inspect) [ \"\$4\" = web1 ] && printf '$root/dk/web1\\n' ;; *) echo \"docker \$*\" >> $root/calls ;; esac\n"); chmod($bin . '/docker', 0755);
@@ -42,7 +49,7 @@ test('the real sitewright-cert discovers nginx sites and Docker containers, adop
     $art = $rows['nginx:art.example.test'] ?? null; ok($art !== null, 'the art site is listed: ' . $out);
     eq([$art[2], $art[3], $art[4], $art[5], $art[6]], ['art.example.test,www.art.example.test', "$root/ssl/art", 'fullchain.pem', 'privkey.pem', 'ok'], 'one candidate per certificate path: port-80 block ignored, wildcard/regex/_ names left out, names unioned');
     ok(str_contains($rows['nginx:vars.example.test'][6], 'variable'), 'a variable in the path is not usable');
-    ok(str_contains($rows['nginx:lets.example.test'][6], 'certbot'), 'symlinked (certbot) files are left alone: ' . $rows['nginx:lets.example.test'][6]);
+    ok(str_contains($rows['nginx:lets.example.test'][6], 'managed by another tool'), 'links that are not certbot\'s are left alone: ' . $rows['nginx:lets.example.test'][6]);
     ok(str_contains($rows['nginx:nocert.example.test'][6], 'no certificate is set'), 'a TLS site with no certificate is explained');
     ok(str_contains($rows['nginx:wr.example.test'][6], 'nginx file that sets this'), 'a group-writable nginx include is not trusted: ' . $rows['nginx:wr.example.test'][6]);
     eq($rows['nginx:sl.example.test'][6], 'ok', 'a site enabled through a symlink to a safe file is usable'); ok(str_contains($rows['nginx:sl2.example.test'][6], 'nginx file that sets this'), 'a link to a file others can write is not: ' . $rows['nginx:sl2.example.test'][6]);
@@ -69,6 +76,22 @@ test('the real sitewright-cert discovers nginx sites and Docker containers, adop
     file_put_contents($conf . '/s2.conf', "DEST=$root/ssl/shared\nCERTFILE=b.pem\nKEYFILE=b.key\nRELOAD=\"false\"\n"); [$n3, $m3] = $pem(['b.example.test']);
     [$code, $out] = $run('install s2', $n3 . $m3); eq($code, 1); ok(str_contains($out, 'put back'), $out);
     eq(file_get_contents("$root/ssl/shared/b.pem"), $n2, 's2 is put back'); eq(file_get_contents("$root/ssl/shared/a.pem"), $n1, "s1's files are untouched"); ok(is_dir("$root/ssl/shared/.sitewright-previous-s1"), "s1's saved copy is still there");
+    // certbot's sites: a deliberate takeover, then Sitewright renews and certbot's renewal is switched off
+    eq($rows['nginx:cb.example.test'][6], 'certbot:cb', 'certbot\'s links are recognised and named');
+    [$code, $out] = $run('adopt t-cb nginx cb.example.test'); eq($code, 1); ok(str_contains($out, 'taking it over'), 'a normal setup refuses a certbot site: ' . $out);
+    [$code, $out] = $run('takeover t-x nginx art.example.test'); eq($code, 1, 'takeover is only for certbot sites');
+    eq(glob($conf . '/t-cb*'), [], 'nothing written by a refused takeover');
+    eq($run('takeover t-cb nginx cb.example.test'), [0, 'ok t-cb']); ok(str_contains((string)file_get_contents($conf . '/t-cb.conf'), "TAKEOVER=cb\n"));
+    [$p1c, $p1k] = $pem(['cb.example.test']); eq($run('install t-cb', $p1c . $p1k), [0, 'ok ' . $fp($p1c)]);
+    ok(!is_link("$root/le2/live/cb/fullchain.pem") && !is_link("$root/le2/live/cb/privkey.pem") && file_get_contents("$root/le2/live/cb/fullchain.pem") === $p1c, 'the links are replaced by the new files'); ok(str_contains((string)file_get_contents("$root/le2/renewal/cb.conf"), "autorenew = False") && !str_contains((string)file_get_contents("$root/le2/renewal/cb.conf"), 'autorenew = True'), 'certbot\'s renewal is switched off'); ok(str_contains((string)file_get_contents("$root/le2/renewal/cb.conf"), 'authenticator = webroot'), 'the rest of its file is kept');
+    [$p2c, $p2k] = $pem(['cb.example.test']); eq($run('install t-cb', $p2c . $p2k)[0], 0, 'and the next renewal is an ordinary install');
+    [$rows2] = [array_column(array_map(fn ($l) => explode("\t", $l), array_filter(explode("\n", $run('discover')[1]))), null, 1)]; eq($rows2['cb.example.test'][6], 'ok', 'after the takeover the site is an ordinary one');
+    // a takeover whose reload fails puts certbot's links back and leaves its renewal on
+    file_put_contents($conf . '/t-cb2.conf', "DEST=$root/le2/live/cb2\nRELOAD=\"false\"\nNAMES=\"cb2.example.test\"\nTAKEOVER=cb2\n"); chmod($conf . '/t-cb2.conf', 0644);
+    [$q1c, $q1k] = $pem(['cb2.example.test']); [$code, $out] = $run('install t-cb2', $q1c . $q1k); eq($code, 1); ok(str_contains($out, 'put back'), $out);
+    ok(is_link("$root/le2/live/cb2/fullchain.pem") && is_link("$root/le2/live/cb2/privkey.pem") && file_get_contents("$root/le2/live/cb2/fullchain.pem") === $cb2c, 'certbot\'s links are back'); ok(str_contains((string)file_get_contents("$root/le2/renewal/cb2.conf"), 'autorenew = True'), 'its renewal stays on when the install failed');
+    // links with no takeover target are never overwritten
+    file_put_contents($conf . '/t-plain.conf', "DEST=$root/le2/live/cb2\nRELOAD=\"true\"\n"); chmod($conf . '/t-plain.conf', 0644); [$code, $out] = $run('install t-plain', $q1c . $q1k); eq($code, 1); ok(str_contains($out, 'links'), $out); ok(is_link("$root/le2/live/cb2/fullchain.pem"));
     // neither nginx nor docker: nothing, and not an error
     unlink($bin . '/nginx'); unlink($bin . '/docker'); eq($run('discover'), [0, '']);
     exec('rm -rf ' . escapeshellarg($root));
