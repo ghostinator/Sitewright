@@ -132,7 +132,7 @@ test('per-album wording: an album\'s own instruction and location win for its ph
         $AZ => function ($r) use (&$sent, $azureAnswer) { $sent[] = json_decode($r['body'], true); return $azureAnswer(['title' => 'Amphibious vehicle', 'description' => 'A vehicle.', 'tags' => ['vehicle']]); }]);
     PiwigoSuggest::handleJob(['site_id' => $id, 'album_id' => 9]); eq(count($sent), 1, 'only photos in the chosen album (or below) are suggested for'); ok(str_contains($sent[0]['messages'][0]['content'], 'Describe the display case.') && str_contains($sent[0]['messages'][0]['content'], 'Dubois, Wyoming'), 'the request to the model carries the album wording');
     PiwigoSuggest::saveStyle($id, 8, '', ''); PiwigoSuggest::saveStyle($id, 9, '', ''); PiwigoSuggest::saveStyle($id, 0, '', ''); eq(PiwigoSuggest::styleForPhoto($id, 1)['style'], '', 'empty clears it');
-    $v = PiwigoSuggest::view($id, 'pending', 25, 0, 20); eq([$v['album'], count($v['albums']), $v['left']], [20, 4, 1], 'the list and the count follow the chosen album'); eq(array_keys($v['style']), ['style', 'location', 'from', 'presets']); ok(count($v['style']['presets']) >= 3 && str_contains($v['style']['presets'][0]['text'], 'main object'));
+    $v = PiwigoSuggest::view($id, 'pending', 25, 0, 20); eq([$v['album'], count($v['albums']), $v['left']], [20, 4, 1], 'the list and the count follow the chosen album'); eq(array_keys($v['style']), ['style', 'location', 'from', 'presets']); ok(count($v['style']['presets']) >= 3 && str_contains(implode(' ', array_column($v['style']['presets'], 'text')), 'main object'));
     eq(PiwigoSuggest::view($id, 'pending', 25, 0, 8)['counts']['pending'], 1, 'an album includes the albums below it (photo 1 sits in Hall A)'); eq(PiwigoSuggest::view($id, 'pending', 25, 0)['left'], 1, 'no album: every photo that needs attention and has no suggestion yet');
     throws(JobFailedException::class, fn () => PiwigoSuggest::saveStyle($id, 4242, 'x', '')); throws(JobFailedException::class, fn () => PiwigoSuggest::saveStyle(99999, 0, 'x', ''));
     $routes = require __DIR__ . '/../../config/routes.php'; foreach (['suggest-style', 'suggest-location'] as $r) { $m = array_values(array_filter($routes, fn ($x) => str_contains($x[1], $r))); eq(count($m), 1); eq($m[0][3]['role'], 'admin'); }
@@ -189,7 +189,7 @@ test('clearing suggestions: the chosen state only (never applied ones), for an a
 });
 
 test('wording templates: saved by name (the same name replaces the text), listed after the built-in examples, deleted, and long instructions are kept', function () use ($reset, $db) {
-    $id = $reset(); $db->query('TRUNCATE sw_piwigo_templates');
+    $id = $reset(); ok(in_array('Landscape photography', array_column(PiwigoSuggest::templates(), 'name'), true), 'the built-in examples are ordinary templates'); $db->query('TRUNCATE sw_piwigo_templates');
     PiwigoSuggest::saveTemplate('  Museums <b>v2</b> ', str_repeat('a', 7000)); PiwigoSuggest::saveTemplate('Museums v2', 'Shorter now.'); PiwigoSuggest::saveTemplate('Birds', 'Name the bird.');
     $t = PiwigoSuggest::templates(); eq(array_column($t, 'name'), ['Birds', 'Museums v2']); eq($t[1]['text'], 'Shorter now.');
     $threw = false; try { PiwigoSuggest::saveTemplate('', 'x'); } catch (JobFailedException $e) { $threw = true; } ok($threw, 'a name is required');

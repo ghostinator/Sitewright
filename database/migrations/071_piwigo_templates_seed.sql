@@ -1,0 +1,6 @@
+-- 071: the built-in wording examples become ordinary templates (so each can be edited under the same name or deleted)
+INSERT IGNORE INTO `{{prefix}}piwigo_templates` (name, body) VALUES
+  ('Objects and artifacts (museums, collections)', 'Focus on the main object only. Say what it is first: its type, and its make, model, era or use when that is recognizable from its shape or from markings, labels or placards visible in the photo. Then how it looks (colour, condition, notable parts). Do not describe the room, the lighting, the floor or the visitors unless the object cannot be understood without them.'),
+  ('Landscape photography', 'Name the kind of landscape and its main features (mountains, canyon, river, forest, desert, coast), the light and the time of day or season when they can be seen, and the mood. Use the location given to be accurate, but do not name specific places that are not in the context.'),
+  ('People and events', 'Say what is happening and the setting in one short sentence. Never name or identify anyone and do not guess ages. Keep it warm and factual.'),
+  ('Wildlife, plants and close-ups', 'Name the animal, plant or fungus when it is clearly identifiable, and what it is doing or showing; otherwise describe it generally. Mention the habitat only if it helps identify the subject.');

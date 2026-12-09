@@ -2587,7 +2587,7 @@
         const note = el('p', { class: 'text-muted', attrs: { id: 'sg-running', role: 'status' } }); box.parentNode.insertBefore(note, box);
         piwigoSuggest.state = 'pending'; piwigoSuggest.offset = 0; let last = 0;
         const tick = async job => {
-            note.textContent = 'Writing suggestions' + (job.status === 'queued' ? ' (waiting for a worker…)' : ': new ones appear below as each photo is done.');
+            const pr = job.result && job.result.progress; note.textContent = job.status === 'queued' ? 'Writing suggestions (waiting for a worker…)' : 'Writing suggestions: ' + (pr ? fmtInt(pr.done) + ' of ' + fmtInt(pr.total) + ' photos done' : 'starting') + '. New ones appear below as each photo is done.';
             if (Date.now() - last < 5000 || piwigoSuggest.editing || box.querySelector('input:checked') || document.querySelector('dialog[open]')) return;
             last = Date.now(); await loadPiwigoSuggest(true);
         };
@@ -3183,7 +3183,7 @@
             try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/templates', { name: document.getElementById('sg-tpl-name').value, text: document.getElementById('sg-style').value }); showToast(r.message || 'Saved.'); loadPiwigoSuggest(); } catch (e) { showToast(e.message, 'error'); }
         },
         'piwigo-tpl-delete': async () => {
-            const p = sgPresets[Number(document.getElementById('sg-style-preset').value)]; if (!p || !p.id) { showToast('Pick one of your saved templates first (the built-in examples cannot be deleted).', 'error'); return; }
+            const p = sgPresets[Number(document.getElementById('sg-style-preset').value)]; if (!p || !p.id) { showToast('Pick a template to delete first.', 'error'); return; }
             if (!confirm('Delete the template "' + p.label + '"?')) return;
             try { await apiRequest('DELETE', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/templates/' + p.id); showToast('Template deleted.'); loadPiwigoSuggest(); } catch (e) { showToast(e.message, 'error'); }
         },

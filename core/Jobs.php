@@ -210,6 +210,14 @@ final class Jobs
         }
     }
 
+    /** A long job reports how far it is (shown by the status endpoint while it runs; the final result replaces it) and counts as alive. */
+    public static function progress(int $done, int $total): void
+    {
+        if (self::$currentJob === null) { return; }
+        $db = Database::getInstance();
+        $db->query('UPDATE `' . $db->t('jobs') . '` SET heartbeat_at = NOW(), result = :r WHERE id = :id AND status = \'running\'', ['id' => self::$currentJob, 'r' => json_encode(['progress' => ['done' => $done, 'total' => $total]])]);
+    }
+
     /** A long job calls this inside its loop so it is not declared stuck (job_stale_seconds). No effect outside a running job. */
     public static function touch(): void
     {

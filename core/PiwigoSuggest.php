@@ -46,14 +46,7 @@ final class PiwigoSuggest
         $db = Database::getInstance(); $db->query('DELETE FROM `' . $db->t('piwigo_templates') . '` WHERE id = :i', ['i' => $id]);
     }
 
-    /** Starting points for the per-gallery instruction; the owner edits them. */
-    public const PRESETS = [
-        'objects' => ['Objects and artifacts (museums, collections)', 'Focus on the main object only. Say what it is first: its type, and its make, model, era or use when that is recognizable from its shape or from markings, labels or placards visible in the photo. Then how it looks (colour, condition, notable parts). Do not describe the room, the lighting, the floor or the visitors unless the object cannot be understood without them.'],
-        'landscape' => ['Landscape photography', 'Name the kind of landscape and its main features (mountains, canyon, river, forest, desert, coast), the light and the time of day or season when they can be seen, and the mood. Use the location given to be accurate, but do not name specific places that are not in the context.'],
-        'people' => ['People and events', 'Say what is happening and the setting in one short sentence. Never name or identify anyone and do not guess ages. Keep it warm and factual.'],
-        'nature' => ['Wildlife, plants and close-ups', 'Name the animal, plant or fungus when it is clearly identifiable, and what it is doing or showing; otherwise describe it generally. Mention the habitat only if it helps identify the subject.'],
-    ];
-
+    
     /** @return array{style:string,location:string} what the owner set for the whole gallery (the default for albums that have nothing of their own) */
     public static function galleryStyle(int $siteId): array
     {
@@ -189,10 +182,10 @@ final class PiwigoSuggest
         } else {
             $todo = $db->fetchAll("SELECT p.photo_id FROM `$ph` p LEFT JOIN `$sg` s ON s.site_id = p.site_id AND s.photo_id = p.photo_id WHERE p.site_id = :s AND p.issues <> '' AND s.photo_id IS NULL" . Piwigo::inAlbum($id, $albumId, 'p.photo_id') . " ORDER BY p.photo_id LIMIT $batch", ['s' => $id]);
         }
-        $made = 0; $failed = 0; $stopped = null;
+        $made = 0; $failed = 0; $stopped = null; $total = count($todo); Jobs::progress(0, $total);
         foreach ($todo as $row) {
             if (microtime(true) > $deadline) { $stopped = 'time'; break; }
-            Jobs::touch(); $pid = (int)$row['photo_id'];
+            Jobs::progress($made + $failed, $total); $pid = (int)$row['photo_id'];
             try {
                 $info = Piwigo::get($base, $key, 'pwg.images.getInfo&image_id=' . $pid, $deadline);
                 $info = is_array($info) ? $info : [];
@@ -255,7 +248,7 @@ final class PiwigoSuggest
         $own = ['style' => '', 'location' => ''];
         if ($albumId > 0) { $r = $db->fetchOne('SELECT style, location FROM `' . $db->t('piwigo_albums') . '` WHERE site_id = :s AND album_id = :a', ['s' => $siteId, 'a' => $albumId]); $own = ['style' => trim((string)($r['style'] ?? '')), 'location' => trim((string)($r['location'] ?? ''))]; } else { $own = self::galleryStyle($siteId); }
         $eff = $albumId > 0 ? self::styleForAlbum($siteId, $albumId) : self::galleryStyle($siteId) + ['style_from' => null, 'location_from' => null];
-        return ['counts' => $counts, 'matched' => $matched, 'left' => $left, 'items' => $items, 'azure' => Azure::configured(), 'state' => $state, 'album' => $albumId, 'albums' => self::albums($siteId), 'style' => $own + ['from' => ['style' => $eff['style_from'], 'location' => $eff['location_from']], 'presets' => array_merge(array_map(static fn (array $p): array => ['label' => $p[0], 'text' => $p[1]], array_values(self::PRESETS)), array_map(static fn (array $t): array => ['label' => $t['name'], 'text' => $t['text'], 'id' => $t['id']], self::templates()))]];
+        return ['counts' => $counts, 'matched' => $matched, 'left' => $left, 'items' => $items, 'azure' => Azure::configured(), 'state' => $state, 'album' => $albumId, 'albums' => self::albums($siteId), 'style' => $own + ['from' => ['style' => $eff['style_from'], 'location' => $eff['location_from']], 'presets' => array_map(static fn (array $t): array => ['label' => $t['name'], 'text' => $t['text'], 'id' => $t['id']], self::templates())]];
     }
 
     /** The person edited a suggestion before applying it (or only fixed a word). */
