@@ -19,9 +19,9 @@ final class DashboardHealth
     /** @return array{items:list<array<string,mixed>>,sites:array<int,array<string,mixed>>} */
     public static function all(?int $now = null): array
     {
-        $now ??= time(); $db = Database::getInstance(); $items = []; $sites = [];
+        $now ??= time(); $db = Database::getInstance(); $items = []; $sites = []; $silenced = [];
         $rows = $db->fetchAll('SELECT s.id, s.name, s.last_status, s.last_error, a.name AS host_account, s.ssh_container, s.ssh_service, a.id AS acct_id, a.kind AS acct_kind, a.ssh_facts, a.ssh_facts_at FROM `' . $db->t('sites') . '` s LEFT JOIN `' . $db->t('hosting_accounts') . '` a ON a.id = s.hosting_account_id WHERE s.is_alias = 0 ORDER BY s.name');
-        $add = static function (array $s, string $level, string $kind, string $text, string $go) use (&$items): void { $items[] = ['site_id' => (int)$s['id'], 'name' => (string)$s['name'], 'level' => $level, 'kind' => $kind, 'text' => $text, 'go' => $go]; };
+        $add = static function (array $s, string $level, string $kind, string $text, string $go, array $quiet = [], int $acct = 0) use (&$items): void { $items[] = ['site_id' => (int)$s['id'], 'name' => (string)$s['name'], 'level' => $level, 'kind' => $kind, 'text' => $text, 'go' => $go, 'account_id' => $acct, 'quiet' => $quiet]; };
         $facts = []; foreach ($db->fetchAll('SELECT site_id, kind, data_json, read_at FROM `' . $db->t('site_hosting_facts') . '`') as $f) { $facts[(int)$f['site_id']][(string)$f['kind']] = ['d' => (array)json_decode((string)$f['data_json'], true), 'at' => (string)$f['read_at']]; }
         $snap = []; foreach ($db->fetchAll('SELECT site_id, area, data, fetched_at FROM `' . $db->t('cloudflare_snapshot') . "` WHERE area IN ('zone', 'workers', 'dns')") as $r) { $snap[(int)$r['site_id']][(string)$r['area']] = ['d' => $r['data'] === null ? null : json_decode((string)$r['data'], true), 'at' => (string)$r['fetched_at']]; }
         $cf = array_column(CloudflareReview::overview(), null, 'site_id'); $upd = OverviewController::updates();
@@ -68,13 +68,14 @@ final class DashboardHealth
             $f = (array)json_decode((string)$a['ssh_facts'], true); $s = ['id' => $a['site_id'], 'name' => $a['site_name']]; $pre = 'Server ' . $a['name'] . ': ';
             $mine = $scans[(int)$a['id']] ?? []; $last = $mine ? max(array_map(static fn ($l) => $l[0]['at'], $mine)) : null;
             if (Config::get('ssh.daily_scan') && $a['scan_at'] !== null && ($last === null || $now - (int)strtotime($last . ' UTC') > 2 * 86400)) { $add($s, 'warn', 'scan', $pre . 'the daily scan has not saved ' . ($last === null ? 'yet' : 'since ' . substr($last, 0, 10)) . ' (does the server have the current sitewright-ro?)', 'hosting'); }
-            foreach (SshHost::scanAlerts($mine, $now, array_keys($svc[(int)$a['id']] ?? [])) as $t) { $add($s, 'warn', 'scan', $pre . $t, 'hosting'); }
+            $q = SshHost::quiet((int)$a['id']); $silenced[(int)$a['id']] = ['name' => (string)$a['name'], 'names' => $q];
+            foreach (SshHost::scanAlerts($mine, $now, array_keys($svc[(int)$a['id']] ?? []), $q) as $t) { $add($s, 'warn', 'scan', $pre . $t, 'hosting', str_starts_with($t, 'Not active:') ? array_column(SshHost::inactiveUnits($mine, $q), 'key') : [], (int)$a['id']); }
             foreach ((array)($f['disks'] ?? []) as $d) { if ((int)($d['percent'] ?? 0) >= self::DISK_WARN) { $add($s, (int)$d['percent'] >= self::DISK_BAD ? 'bad' : 'warn', 'disk', $pre . $d['mount'] . ' is ' . (int)$d['percent'] . '% full', 'hosting'); } }
-            $cs = (array)($f['containers'] ?? []); $stopped = array_filter($cs, static fn ($c) => ($c['state'] ?? '') !== 'running' && !isset($mapped[(int)$a['id']][(string)($c['name'] ?? '')]));
-            if ($stopped) { $add($s, 'warn', 'containers', $pre . count($stopped) . ' of ' . count($cs) . ' containers not running, not tied to a site (' . implode(', ', array_slice(array_map(static fn ($c) => (string)$c['name'], $stopped), 0, 4)) . ')', 'hosting'); }
+            $cs = (array)($f['containers'] ?? []); $stopped = array_filter($cs, static fn ($c) => ($c['state'] ?? '') !== 'running' && !isset($mapped[(int)$a['id']][(string)($c['name'] ?? '')]) && !in_array('container:' . ($c['name'] ?? ''), $q, true));
+            if ($stopped) { $add($s, 'warn', 'containers', $pre . count($stopped) . ' of ' . count($cs) . ' containers not running, not tied to a site (' . implode(', ', array_slice(array_map(static fn ($c) => (string)$c['name'], $stopped), 0, 4)) . ')', 'hosting', array_values(array_map(static fn ($c) => 'container:' . $c['name'], $stopped)), (int)$a['id']); }
         }
         usort($items, static fn ($a, $b) => [self::RANK[$a['level']], $a['name']] <=> [self::RANK[$b['level']], $b['name']]);
-        return ['items' => $items, 'sites' => $sites];
+        return ['items' => $items, 'sites' => $sites, 'silenced' => array_values(array_filter(array_map(static fn (int $id, array $v): array => ['account_id' => $id, 'name' => $v['name'], 'names' => $v['names']], array_keys($silenced), $silenced), static fn (array $v): bool => $v['names'] !== []))];
     }
 
     /** Host kinds that go to the alert channels (the others already have their own event). */

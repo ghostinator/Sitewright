@@ -77,3 +77,19 @@ test('host problems reach the alert channels only when the host_problem event is
     eq(DashboardHealth::alertDue($NOW), 0); eq(count($jobs()), 1);   // once an hour
     $db->query("DELETE FROM sw_rate_limits WHERE bucket = '" . hash('sha256', 'hostalerts') . "'"); eq(DashboardHealth::alertDue($NOW), 1); eq(count($jobs()), 1);   // the same open problem is held back for a day
 });
+
+test('silencing names on a server hides exactly those containers and inactive databases from the list; something new still shows; bringing them back lists them again', function () use ($reset, $db, $NOW) {
+    $id = $reset(); $aid = (int)$db->insert('hosting_accounts', ['name' => 'Mail', 'kind' => 'ssh', 'host' => '100.64.1.2', 'port' => 22, 'username' => 'sitewright', 'secret_enc' => '', 'ssh_facts' => json_encode(['disks' => [], 'containers' => [['name' => 'web', 'state' => 'running'], ['name' => 'old1', 'state' => 'exited'], ['name' => 'old2', 'state' => 'exited']]]), 'ssh_facts_at' => '2026-12-04 10:00:00']);
+    $db->query("UPDATE sw_sites SET hosting_account_id = $aid WHERE id = $id");
+    $db->insert('ssh_scans', ['hosting_account_id' => $aid, 'scan_kind' => 'db', 'data_json' => json_encode([['name' => 'postgresql', 'state' => 'inactive', 'version' => ''], ['name' => 'redis-server', 'state' => 'inactive', 'version' => '']]), 'read_at' => '2026-12-04 10:00:00']);
+    $items = fn () => DashboardHealth::all($NOW)['items']; $by = fn (string $kind) => array_values(array_filter($items(), fn ($i) => $i['kind'] === $kind));
+    $c = $by('containers')[0]; eq($c['quiet'], ['container:old1', 'container:old2']); eq($c['account_id'], $aid);
+    $n = array_values(array_filter($by('scan'), fn ($i) => str_contains($i['text'], 'Not active')))[0]; eq($n['quiet'], ['unit:postgresql', 'unit:redis-server']);
+    \Sitewright\Core\SshHost::silence($aid, $c['quiet'], true); \Sitewright\Core\SshHost::silence($aid, $n['quiet'], true);
+    eq($by('containers'), [], 'silenced containers are gone'); eq(array_filter($by('scan'), fn ($i) => str_contains($i['text'], 'Not active')), [], 'silenced databases are gone');
+    eq(DashboardHealth::all($NOW)['silenced'][0]['names'], ['container:old1', 'container:old2', 'unit:postgresql', 'unit:redis-server']);
+    $db->query("UPDATE sw_hosting_accounts SET ssh_facts = '" . json_encode(['disks' => [], 'containers' => [['name' => 'old1', 'state' => 'exited'], ['name' => 'brand-new', 'state' => 'exited']]]) . "'");
+    eq($by('containers')[0]['quiet'], ['container:brand-new'], 'a container that was not silenced still shows');
+    \Sitewright\Core\SshHost::silence($aid, ['container:old1'], false); eq(count($by('containers')[0]['quiet']), 2, 'brought back');
+    try { \Sitewright\Core\SshHost::silence($aid, ['bad name;rm'], true); ok(false); } catch (\Sitewright\Core\JobFailedException $e) { ok(true); }
+});

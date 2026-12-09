@@ -1666,6 +1666,9 @@ test('Dashboard: Needs attention lists problems worst first with an Open button 
   assert.match(box.querySelector('li').textContent, /urgent.*Shop: 2 watched pages are down/); assert.equal(box.querySelectorAll('img').length, 0);
   const b = box.querySelector('[data-action="attention-go"]'); assert.equal(b.dataset.id, '4'); assert.equal(b.dataset.go, 'watchlist');
   SW.healthState.data = { items: [], sites: {} }; SW.renderAttention(); assert.match(box.textContent, /Nothing needs attention/);
+  SW.healthState.data = { items: [{ site_id: 4, name: 'Shop', level: 'warn', kind: 'containers', text: 'Server Mail: 2 containers not running', go: 'hosting', account_id: 9, quiet: ['container:a', 'container:b'] }, { site_id: 4, name: 'Shop', level: 'warn', kind: 'disk', text: 'full', go: 'hosting', account_id: 0, quiet: [] }], sites: {}, silenced: [{ account_id: 9, name: 'Mail', names: ['unit:postgresql'] }] };
+  SW.renderAttention(); const sil = box.querySelectorAll('[data-action="health-silence"]'); assert.equal(sil.length, 1, 'only an item with names to silence has the button'); assert.deepEqual(JSON.parse(sil[0].dataset.names), ['container:a', 'container:b']); assert.equal(sil[0].dataset.id, '9');
+  assert.match(box.textContent, /Silenced \(1\)/); const un = box.querySelector('[data-action="health-unsilence"]'); assert.deepEqual(JSON.parse(un.dataset.names), ['unit:postgresql']); assert.match(box.textContent, /postgresql on Mail/);
 });
 test('Dashboard: one site shows where it runs and when that was read; a site with no health data shows nothing', () => {
   const { dom, SW } = load(); const doc = dom.window.document; doc.body.insertAdjacentHTML('beforeend', '<div id="site-runs" class="card hidden"></div>');

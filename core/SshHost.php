@@ -308,7 +308,7 @@ final class SshHost
      * Web names and site folders: added or removed since the previous scan. PHP and databases: a service that is not active. Version changes are never alerts.
      * @param array<string,list<array{d:mixed,at:string}>> $by @return list<string>
      */
-    public static function scanAlerts(array $by, int $now, array $skip = []): array
+    public static function scanAlerts(array $by, int $now, array $skip = [], array $quiet = []): array
     {
         $at = array_filter(array_map(static fn ($l) => $l[0]['at'] ?? null, $by)); if (!$at || $now - (int)strtotime(max($at) . ' UTC') > 2 * 86400) { return []; }
         $out = []; $cap = static fn (array $l): string => implode(', ', array_slice($l, 0, 4)) . (count($l) > 4 ? ' and ' . (count($l) - 4) . ' more' : '');
@@ -326,10 +326,35 @@ final class SshHost
             $d = self::diffScan($k, (array)$by[$k][1]['d'], (array)$by[$k][0]['d']); $l = array_merge(array_map(static fn ($x) => '+ ' . $x, $d['added']), array_map(static fn ($x) => '− ' . $x, $d['removed']));
             if ($l) { $out[] = $label . ' (since ' . substr($by[$k][1]['at'], 0, 10) . '): ' . $cap($l); }
         }
-        $off = []; foreach ((array)($by['db'][0]['d'] ?? []) as $x) { if (!in_array($x['state'] ?? '', ['active', 'installed'], true)) { $off[] = ($x['name'] ?? '?') . ' is ' . ($x['state'] ?? '?'); } }
-        foreach ((array)($by['php'][0]['d']['units'] ?? []) as $x) { if (!in_array($x['state'] ?? '', ['active', 'running'], true)) { $off[] = ($x['name'] ?? '?') . ' is ' . ($x['state'] ?? '?'); } }
+        $off = array_map(static fn (array $u): string => $u['name'] . ' is ' . $u['state'], self::inactiveUnits($by, $quiet));
         if ($off) { $out[] = 'Not active: ' . $cap($off); }
         return $out;
+    }
+
+    /** Databases and PHP units that are not active in the newest scan, minus the ones the owner silenced. @param array<string,list<array{d:mixed,at:string}>> $by @param list<string> $quiet @return list<array{key:string,name:string,state:string}> */
+    public static function inactiveUnits(array $by, array $quiet = []): array
+    {
+        $out = [];
+        foreach ((array)($by['db'][0]['d'] ?? []) as $x) { if (!in_array($x['state'] ?? '', ['active', 'installed'], true)) { $out[] = ['key' => 'unit:' . ($x['name'] ?? '?'), 'name' => (string)($x['name'] ?? '?'), 'state' => (string)($x['state'] ?? '?')]; } }
+        foreach ((array)($by['php'][0]['d']['units'] ?? []) as $x) { if (!in_array($x['state'] ?? '', ['active', 'running'], true)) { $out[] = ['key' => 'unit:' . ($x['name'] ?? '?'), 'name' => (string)($x['name'] ?? '?'), 'state' => (string)($x['state'] ?? '?')]; } }
+        return array_values(array_filter($out, static fn (array $u): bool => !in_array($u['key'], $quiet, true)));
+    }
+
+    /** The names silenced on a server ("unit:postgresql", "container:forum3"). @return list<string> */
+    public static function quiet(int $id): array
+    {
+        $db = Database::getInstance(); $r = $db->fetchOne('SELECT quiet_json FROM `' . $db->t('hosting_accounts') . '` WHERE id = :i', ['i' => $id]);
+        return array_values(array_filter((array)json_decode((string)($r['quiet_json'] ?? ''), true), static fn ($k): bool => is_string($k) && preg_match('/^(unit|container):[A-Za-z0-9][A-Za-z0-9_.@:-]{0,99}$/D', $k) === 1));
+    }
+
+    /** Silences (or brings back) names on a server: the dashboard stops listing them and the host alerts stop sending them. A name that comes back later is a different problem and is not silenced. @param list<string> $names @throws JobFailedException */
+    public static function silence(int $id, array $names, bool $on): void
+    {
+        $db = Database::getInstance(); if (!$db->fetchOne('SELECT 1 x FROM `' . $db->t('hosting_accounts') . "` WHERE id = :i AND kind = 'ssh'", ['i' => $id])) { throw new JobFailedException('That is not an SSH server.', 404); }
+        $names = array_values(array_unique(array_filter(array_map('strval', $names), static fn (string $k): bool => preg_match('/^(unit|container):[A-Za-z0-9][A-Za-z0-9_.@:-]{0,99}$/D', $k) === 1)));
+        if ($names === []) { throw new JobFailedException('Nothing to silence.', 400); }
+        $now = self::quiet($id); $next = $on ? array_values(array_unique(array_merge($now, $names))) : array_values(array_diff($now, $names));
+        $db->update('hosting_accounts', ['quiet_json' => $next === [] ? null : json_encode(array_slice($next, 0, 200))], ['id' => $id]);
     }
 
     /** Once a day (22 hours after the last try), scans each pinned SSH server with every check and saves it. A failure is only logged; the try time is written first so it is never repeated every minute. */

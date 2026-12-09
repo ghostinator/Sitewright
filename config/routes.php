@@ -148,6 +148,7 @@ return [
     ['POST',   '/api/sites/{id}/services', $C . 'HostingController@siteServices', ['role' => 'admin']],
     ['POST',   '/api/hosting/{id}/ssh-logs', $C . 'HostingController@sshLogs', ['role' => 'admin', 'limit' => 'media']],
     ['POST',   '/api/hosting/{id}/ssh-discover', $C . 'HostingController@sshDiscover', ['role' => 'admin', 'limit' => 'media']],
+    ['POST',   '/api/hosting/{id}/silence', $C . 'HostingController@sshSilence', ['role' => 'admin']],
     ['POST',   '/api/hosting/{id}/cert-check', $C . 'HostingController@sshCertCheck', ['role' => 'admin']],
     ['POST',   '/api/hosting/{id}/cert-key', $C . 'HostingController@sshCertKey', ['role' => 'admin']],
     ['POST',   '/api/hosting/{id}/ssh-renew', $C . 'HostingController@sshRenew', ['role' => 'admin', 'limit' => 'media']],

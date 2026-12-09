@@ -65,6 +65,15 @@ final class HostingController
 
     public function sshCertCheck(array $params): never { $r = self::guard(fn () => SshHost::certCheck(Validator::id($params['id'] ?? null))); Response::success($r['note'], $r); }
 
+    /** Silences (or brings back) the named containers, databases and PHP units of a server on the dashboard and in the host alerts. */
+    public function sshSilence(array $params): never
+    {
+        $id = Validator::id($params['id'] ?? null); $in = Request::json(); $on = ($in['on'] ?? true) !== false;
+        self::guard(fn () => SshHost::silence($id, is_array($in['names'] ?? null) ? $in['names'] : [], $on));
+        Audit::log($on ? 'host_silenced' : 'host_unsilenced', null, '', 'server #' . $id . ': ' . implode(', ', array_slice(array_map('strval', (array)$in['names']), 0, 10)));
+        Response::success($on ? 'Silenced. Sitewright will not list or alert about these again.' : 'Alerting again.', []);
+    }
+
     public function sshScan(array $params): never { Response::success('Host key', self::guard(fn () => SshHost::scan(Validator::id($params['id'] ?? null)))); }
 
     public function sshPin(array $params): never { $in = Request::json(); self::guard(fn () => SshHost::pin(Validator::id($params['id'] ?? null), (string)($in['fingerprint'] ?? ''), $this->user())); Response::success('Host key pinned', []); }

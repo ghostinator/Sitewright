@@ -313,12 +313,13 @@
         const box = document.getElementById('attention-list'), title = document.getElementById('attention-title'); if (!box) return;
         if (!healthState.data) { box.classList.add('hidden'); if (title) title.textContent = 'Quick Actions'; return; }
         const items = (healthState.data.items || []).filter(i => !siteId || i.site_id === siteId); box.classList.remove('hidden'); if (title) title.textContent = 'Needs attention';
-        setContent(box, attentionList(items, !siteId));
+        const quiet = healthState.data.silenced || [];
+        setContent(box, attentionList(items, !siteId), quiet.length && !siteId ? el('details', { class: 'fold' }, el('summary', { text: 'Silenced (' + quiet.reduce((n, q) => n + q.names.length, 0) + ')' }), ...quiet.flatMap(q => q.names.map(k => el('div', { class: 'list-item' }, el('div', {}, el('strong', { text: k.replace(/^[a-z]+:/, '') }), el('small', { class: 'text-muted', text: ' on ' + q.name })), el('div', { class: 'list-item-actions' }, el('button', { class: 'btn btn-sm btn-secondary', text: 'Alert again', attrs: { type: 'button' }, data: { action: 'health-unsilence', id: q.account_id, names: JSON.stringify([k]) } })))))) : null);
     }
     /** The open problems as a list: a badge, the site (when more than one site is shown), the text and an Open button to the page that fixes it. */
     function attentionList(items, showSite) {
         return items.length ? el('ul', { class: 'attn-list' }, ...items.map(i => el('li', {}, el('span', { class: 'badge ' + (i.level === 'bad' ? 'badge-bad' : ''), text: i.level === 'bad' ? 'urgent' : 'look' }),
-            el('span', { class: 'attn-text' }, showSite ? el('strong', { text: i.name + ': ' }) : null, i.text), el('button', { class: 'btn btn-sm btn-secondary', text: 'Open', attrs: { type: 'button' }, data: { action: 'attention-go', id: i.site_id, go: i.go } })))) : muted('Nothing needs attention in what Sitewright has read. A site with no readings yet is not listed.');
+            el('span', { class: 'attn-text' }, showSite ? el('strong', { text: i.name + ': ' }) : null, i.text), (i.quiet || []).length ? el('button', { class: 'btn btn-sm btn-secondary', text: 'Silence', attrs: { type: 'button', title: 'Stop listing and alerting about ' + i.quiet.map(k => k.replace(/^[a-z]+:/, '')).join(', ') + '. Something new still shows.' }, data: { action: 'health-silence', id: i.account_id, names: JSON.stringify(i.quiet) } }) : null, el('button', { class: 'btn btn-sm btn-secondary', text: 'Open', attrs: { type: 'button' }, data: { action: 'attention-go', id: i.site_id, go: i.go } })))) : muted('Nothing needs attention in what Sitewright has read. A site with no readings yet is not listed.');
     }
     /** One site's header on the dashboard: where it runs (host, Cloudflare, Workers, Pages, databases) and when that was read. */
     function renderSiteRuns() {
@@ -3353,6 +3354,8 @@
                 else showToast(c.reason || 'Nothing to do here.', c.installed ? undefined : 'error');
             } catch (e) { showToast(e.message, 'error'); } finally { t.disabled = false; t.textContent = label; }
         },
+        'health-silence': async t => { t.disabled = true; try { await apiRequest('POST', '/hosting/' + encodeURIComponent(t.dataset.id) + '/silence', { names: JSON.parse(t.dataset.names), on: true }); healthState.data = await apiRequest('GET', '/dashboard/health'); renderAttention(); showToast('Silenced.'); } catch (e) { showToast(e.message, 'error'); t.disabled = false; } },
+        'health-unsilence': async t => { t.disabled = true; try { await apiRequest('POST', '/hosting/' + encodeURIComponent(t.dataset.id) + '/silence', { names: JSON.parse(t.dataset.names), on: false }); healthState.data = await apiRequest('GET', '/dashboard/health'); renderAttention(); showToast('Alerting again.'); } catch (e) { showToast(e.message, 'error'); t.disabled = false; } },
         'attention-go': t => { setSite(t.dataset.id, false); switchView(t.dataset.go, true); },
         'hosting-save-ssh': async t => {
             const v = i => document.getElementById(i).value.trim();
