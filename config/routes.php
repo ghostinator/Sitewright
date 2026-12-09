@@ -110,6 +110,8 @@ return [
     ['GET',    '/api/sites/{id}/piwigo/suggestions', $C . 'PiwigoController@suggestions', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/piwigo/suggestions/apply', $C . 'PiwigoController@apply', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/piwigo/suggest-style', $C . 'PiwigoController@suggestStyle', ['role' => 'admin']],
+    ['POST',   '/api/sites/{id}/piwigo/templates', $C . 'PiwigoController@saveTemplate', ['role' => 'admin']],
+    ['DELETE', '/api/sites/{id}/piwigo/templates/{tid}', $C . 'PiwigoController@deleteTemplate', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/piwigo/suggest-location', $C . 'PiwigoController@suggestLocation', ['role' => 'admin', 'limit' => 'media']],
     ['POST',   '/api/sites/{id}/piwigo/suggestions/clear', $C . 'PiwigoController@clearSuggestions', ['role' => 'admin']],
     ['POST',   '/api/sites/{id}/piwigo/suggestions/undo-all', $C . 'PiwigoController@undoAllSuggestions', ['role' => 'admin']],

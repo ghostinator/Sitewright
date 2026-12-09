@@ -22,6 +22,30 @@ final class PiwigoSuggest
         return $open ? (int)$open['id'] : Jobs::enqueue('piwigo_suggest', ['site_id' => $siteId] + ($ids ? ['photo_ids' => $ids] : []) + ($albumId > 0 ? ['album_id' => $albumId] : []), $userId, 0, 1);
     }
 
+    public const STYLE_MAX = 8000;
+
+    /** @return list<array{id:int,name:string,text:string}> the owner's saved templates, by name */
+    public static function templates(): array
+    {
+        $db = Database::getInstance();
+        return array_map(static fn (array $r): array => ['id' => (int)$r['id'], 'name' => (string)$r['name'], 'text' => (string)$r['body']], $db->fetchAll('SELECT id, name, body FROM `' . $db->t('piwigo_templates') . '` ORDER BY name'));
+    }
+
+    /** Saves a template; the same name replaces the earlier text (that is how a template is improved). @throws JobFailedException when the name or the text is empty */
+    public static function saveTemplate(string $name, string $text): void
+    {
+        $clean = static fn (string $v, int $max): string => mb_substr(trim((string)preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/u', '', strip_tags($v))), 0, $max);
+        $n = $clean($name, 80); $t = $clean($text, self::STYLE_MAX);
+        if ($n === '' || $t === '') { throw new JobFailedException('Give the template a name and some text.', 422); }
+        $db = Database::getInstance();
+        $db->query('INSERT INTO `' . $db->t('piwigo_templates') . '` (name, body) VALUES (:n, :b) ON DUPLICATE KEY UPDATE body = VALUES(body)', ['n' => $n, 'b' => $t]);
+    }
+
+    public static function deleteTemplate(int $id): void
+    {
+        $db = Database::getInstance(); $db->query('DELETE FROM `' . $db->t('piwigo_templates') . '` WHERE id = :i', ['i' => $id]);
+    }
+
     /** Starting points for the per-gallery instruction; the owner edits them. */
     public const PRESETS = [
         'objects' => ['Objects and artifacts (museums, collections)', 'Focus on the main object only. Say what it is first: its type, and its make, model, era or use when that is recognizable from its shape or from markings, labels or placards visible in the photo. Then how it looks (colour, condition, notable parts). Do not describe the room, the lighting, the floor or the visitors unless the object cannot be understood without them.'],
@@ -75,7 +99,7 @@ final class PiwigoSuggest
     public static function saveStyle(int $siteId, int $albumId, string $style, string $location): void
     {
         $clean = static fn (string $v, int $max): ?string => ($t = mb_substr(trim((string)preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/u', '', strip_tags($v))), 0, $max)) === '' ? null : $t;
-        $db = Database::getInstance(); $bind = ['a' => $clean($style, 1000), 'l' => $clean($location, 200), 's' => $siteId];
+        $db = Database::getInstance(); $bind = ['a' => $clean($style, self::STYLE_MAX), 'l' => $clean($location, 200), 's' => $siteId];
         if ($albumId <= 0) {
             if (!$db->fetchOne('SELECT 1 x FROM `' . $db->t('site_piwigo') . '` WHERE site_id = :s', ['s' => $siteId])) { throw new JobFailedException('Connect the gallery first (the Piwigo key).', 409); }
             $db->query('UPDATE `' . $db->t('site_piwigo') . '` SET suggest_style = :a, suggest_location = :l WHERE site_id = :s', $bind); return;
@@ -231,7 +255,7 @@ final class PiwigoSuggest
         $own = ['style' => '', 'location' => ''];
         if ($albumId > 0) { $r = $db->fetchOne('SELECT style, location FROM `' . $db->t('piwigo_albums') . '` WHERE site_id = :s AND album_id = :a', ['s' => $siteId, 'a' => $albumId]); $own = ['style' => trim((string)($r['style'] ?? '')), 'location' => trim((string)($r['location'] ?? ''))]; } else { $own = self::galleryStyle($siteId); }
         $eff = $albumId > 0 ? self::styleForAlbum($siteId, $albumId) : self::galleryStyle($siteId) + ['style_from' => null, 'location_from' => null];
-        return ['counts' => $counts, 'matched' => $matched, 'left' => $left, 'items' => $items, 'azure' => Azure::configured(), 'state' => $state, 'album' => $albumId, 'albums' => self::albums($siteId), 'style' => $own + ['from' => ['style' => $eff['style_from'], 'location' => $eff['location_from']], 'presets' => array_map(static fn (array $p): array => ['label' => $p[0], 'text' => $p[1]], array_values(self::PRESETS))]];
+        return ['counts' => $counts, 'matched' => $matched, 'left' => $left, 'items' => $items, 'azure' => Azure::configured(), 'state' => $state, 'album' => $albumId, 'albums' => self::albums($siteId), 'style' => $own + ['from' => ['style' => $eff['style_from'], 'location' => $eff['location_from']], 'presets' => array_merge(array_map(static fn (array $p): array => ['label' => $p[0], 'text' => $p[1]], array_values(self::PRESETS)), array_map(static fn (array $t): array => ['label' => $t['name'], 'text' => $t['text'], 'id' => $t['id']], self::templates()))]];
     }
 
     /** The person edited a suggestion before applying it (or only fixed a word). */

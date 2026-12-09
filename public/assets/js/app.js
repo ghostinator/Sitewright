@@ -1196,14 +1196,15 @@
         const head = [el('h4', { text: 'Album and wording' })];
         const st = d.style || {}; sgPresets = st.presets || []; const album = (d.albums || []).find(a => a.id === Number(d.album));
         const presets = el('select', { attrs: { id: 'sg-style-preset', 'aria-label': 'Start from' }, data: { change: 'piwigo-sg-preset' } }, el('option', { text: 'Start from an example…', attrs: { value: '' } }), ...(st.presets || []).map((p, n) => el('option', { text: p.label, attrs: { value: String(n) } })));
-        const ta = el('textarea', { attrs: { id: 'sg-style', rows: '5', maxlength: '1000', placeholder: 'For example: focus on the main object, say what it is first, do not describe the room.' } });
+        const ta = el('textarea', { attrs: { id: 'sg-style', rows: '12', maxlength: '8000', placeholder: 'For example: focus on the main object, say what it is first, do not describe the room.' } });
         const loc = el('input', { attrs: { id: 'sg-location', maxlength: '200', placeholder: 'For example: Dubois, Wyoming' } });
         ta.value = st.style || ''; loc.value = st.location || ''; const from = st.from || {};
         const target = album ? album.name : 'all albums (the default)';
         head.splice(1, 0, el('p', {}, el('strong', { text: 'Album: ' }), albumPicker(d.albums, d.album, 'piwigo-album-sg'), el('small', { class: 'text-muted', text: ' The photo list and the suggestions below follow this choice.' })));
         head.push(el('div', { class: 'sg-style' }, el('h5', { text: 'How the suggestions are written for ' + target + (st.style || st.location ? ' (set)' : (from.style || from.location ? ' (inherited)' : '')) }),
             muted('What the model should focus on for the photos in this album and the albums below it, and where they were taken so the wording is accurate. An album without wording uses the nearest album above it, then the all-albums default, then the general voice from Settings. The model is told never to invent names, places or dates beyond what you give. New suggestions use it; ones already written are not changed.' + (!st.style && from.style ? ' Now using the wording of "' + from.style + '".' : '')),
-            el('p', {}, presets), el('label', { text: 'Instruction ', attrs: { for: 'sg-style' } }, ta), el('label', { text: 'Where the photos were taken (optional) ', attrs: { for: 'sg-location' } }, loc),
+            el('p', {}, presets, ' ', smallButton('Delete this template', 'piwigo-tpl-delete', site.id)), el('label', { text: 'Instruction ', attrs: { for: 'sg-style' } }, ta), el('label', { text: 'Where the photos were taken (optional) ', attrs: { for: 'sg-location' } }, loc),
+            el('p', {}, el('input', { attrs: { id: 'sg-tpl-name', maxlength: '80', placeholder: 'Template name', 'aria-label': 'Template name' } }), ' ', smallButton('Save as a template', 'piwigo-tpl-save', site.id), el('small', { class: 'text-muted', text: ' Saving under an existing name replaces that template. Templates are shared across all albums and galleries.' })),
             el('p', {}, smallButton('Save', 'piwigo-sg-style', site.id, 'btn-primary'), ' ', album ? smallButton('Look up the location from the album name', 'piwigo-sg-locate', site.id) : null, album ? el('small', { class: 'text-muted', text: ' The model reads the album name only (no photos); you check it before saving.' }) : null)));
         setContent(container, ...head);
     }
@@ -3059,7 +3060,7 @@
         if (e.target.dataset && e.target.dataset.change === 'discourse-timer') { apiRequest('POST', '/sites/' + encodeURIComponent(discourseSiteId) + '/discourse/reports/timer', { hours: Number(e.target.value) }).then(() => showToast('Saved: the reports refresh ' + e.target.options[e.target.selectedIndex].text + '.')).catch(err => showToast(err.message, 'error')); return; }
         if (e.target.dataset && e.target.dataset.change === 'piwigo-scan-timer') { apiRequest('POST', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/scan-timer', { hours: Number(e.target.value) }).then(() => showToast('Saved: the photo list refreshes ' + e.target.options[e.target.selectedIndex].text + '.')).catch(err => showToast(err.message, 'error')); return; }
         if (e.target.dataset && e.target.dataset.change === 'piwigo-album') { piwigoAlbum = Number(e.target.value) || 0; piwigoPhotos.offset = 0; piwigoSuggest.offset = 0; piwigoSuggest.editing = null; loadPiwigoPhotos(); loadPiwigoSuggest(); return; }
-        if (e.target.dataset && e.target.dataset.change === 'piwigo-sg-preset') { const p = sgPresets[Number(e.target.value)]; const ta = document.getElementById('sg-style'); if (p && ta) ta.value = p.text; return; }
+        if (e.target.dataset && e.target.dataset.change === 'piwigo-sg-preset') { const p = sgPresets[Number(e.target.value)]; const ta = document.getElementById('sg-style'), nm = document.getElementById('sg-tpl-name'); if (p && ta) { ta.value = p.text; if (nm) nm.value = p.id ? p.label : ''; } return; }
         if (e.target.dataset && e.target.dataset.change === 'piwigo-sg-state') { piwigoSuggest.state = e.target.value; piwigoSuggest.offset = 0; piwigoSuggest.editing = null; loadPiwigoSuggest(); return; }
         if (e.target.dataset && e.target.dataset.change === 'piwigo-limit') { piwigoPhotos.limit = Number(e.target.value) || 50; piwigoPhotos.offset = 0; try { localStorage.setItem('sw-photo-limit', String(piwigoPhotos.limit)); } catch (x) { /* not saved */ } loadPiwigoPhotos(); return; }
         if (e.target.dataset && e.target.dataset.change === 'piwigo-issue') { piwigoPhotos.issue = e.target.value; piwigoPhotos.offset = 0; loadPiwigoPhotos(); return; }
@@ -3169,6 +3170,14 @@
             const ids = [...document.querySelectorAll('#piwigo-suggest [data-action="piwigo-sg-apply"]')].map(b => Number(b.dataset.id));
             if (!ids.length || !confirm('Apply ' + ids.length + ' suggestions to the gallery? Each fills in only what is missing, and Undo puts it back.')) return;
             await applySuggestions(ids);
+        },
+        'piwigo-tpl-save': async () => {
+            try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/templates', { name: document.getElementById('sg-tpl-name').value, text: document.getElementById('sg-style').value }); showToast(r.message || 'Saved.'); loadPiwigoSuggest(); } catch (e) { showToast(e.message, 'error'); }
+        },
+        'piwigo-tpl-delete': async () => {
+            const p = sgPresets[Number(document.getElementById('sg-style-preset').value)]; if (!p || !p.id) { showToast('Pick one of your saved templates first (the built-in examples cannot be deleted).', 'error'); return; }
+            if (!confirm('Delete the template "' + p.label + '"?')) return;
+            try { await apiRequest('DELETE', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/templates/' + p.id); showToast('Template deleted.'); loadPiwigoSuggest(); } catch (e) { showToast(e.message, 'error'); }
         },
         'piwigo-sg-style': async () => {
             try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(piwigoSiteId) + '/piwigo/suggest-style', { album_id: piwigoAlbum, style: document.getElementById('sg-style').value, location: document.getElementById('sg-location').value }); showToast(r.message || 'Saved.'); } catch (e) { showToast(e.message, 'error'); }

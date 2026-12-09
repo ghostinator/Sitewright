@@ -117,6 +117,21 @@ final class PiwigoController
         Response::success('Saved. New suggestions use it; ones already written are not changed.', ['album' => $album]);
     }
 
+    public function saveTemplate(array $params): never
+    {
+        $id = $this->site($params); $in = Request::json();
+        try { PiwigoSuggest::saveTemplate((string)($in['name'] ?? ''), (string)($in['text'] ?? '')); } catch (JobFailedException $e) { Response::error($e->getMessage(), $e->httpStatus >= 400 && $e->httpStatus < 600 ? $e->httpStatus : 502); }
+        Audit::log('piwigo_template_saved', null, '', 'site #' . $id . ', ' . mb_substr((string)($in['name'] ?? ''), 0, 80));
+        Response::success('Template saved.');
+    }
+
+    public function deleteTemplate(array $params): never
+    {
+        $id = $this->site($params); PiwigoSuggest::deleteTemplate((int)($params['tid'] ?? 0));
+        Audit::log('piwigo_template_deleted', null, '', 'site #' . $id . ', template ' . (int)($params['tid'] ?? 0));
+        Response::success('Template deleted.');
+    }
+
     /** The model's reading of where an album's photos were taken, from its name; only offered to the person to check, never saved by itself. */
     public function suggestLocation(array $params): never
     {

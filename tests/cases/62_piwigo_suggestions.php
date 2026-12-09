@@ -121,7 +121,7 @@ test('per-album wording: an album\'s own instruction and location win for its ph
     foreach ([[1, 9], [2, 20], [3, 8]] as [$p, $a]) { $db->query('INSERT INTO sw_piwigo_photo_album (site_id, photo_id, album_id) VALUES (:s, :p, :a)', ['s' => $id, 'p' => $p, 'a' => $a]); }
     ok(str_contains(PiwigoSuggest::instruction($id, 1), 'Write as me, the photographer.'), 'nothing set anywhere: the general voice');
     PiwigoSuggest::saveStyle($id, 8, "  Focus on the <b>main object</b>; say what it is first.\x00 " . str_repeat('x', 2000), '  Dubois, <i>Wyoming</i> ');
-    $row = $db->fetchOne('SELECT style, location FROM sw_piwigo_albums WHERE album_id = 8'); eq(mb_strlen($row['style']), 1000); ok(str_starts_with($row['style'], 'Focus on the main object; say what it is first.') && !str_contains($row['style'], '<b>')); eq($row['location'], 'Dubois, Wyoming');
+    $row = $db->fetchOne('SELECT style, location FROM sw_piwigo_albums WHERE album_id = 8'); eq(mb_strlen($row['style']), 2048); ok(str_starts_with($row['style'], 'Focus on the main object; say what it is first.') && !str_contains($row['style'], '<b>')); eq($row['location'], 'Dubois, Wyoming');
     $a = PiwigoSuggest::styleForPhoto($id, 1); eq([$a['style_from'], $a['location_from']], ['Museums / Vehicles', 'Museums / Vehicles'], 'a photo in Hall A inherits from the album above it'); ok(str_contains($a['style'], 'main object'));
     $ins = PiwigoSuggest::instruction($id, 1); ok(str_contains($ins, 'For these photos: Focus on the main object') && !str_contains($ins, 'Write as me, the photographer.') && str_contains($ins, 'taken at or of: Dubois, Wyoming') && str_contains($ins, 'never invent place names'));
     ok(str_contains(PiwigoSuggest::instruction($id, 2), 'Write as me, the photographer.') && !str_contains(PiwigoSuggest::instruction($id, 2), 'For these photos'), 'a photo in another album keeps the general voice');
@@ -186,4 +186,14 @@ test('clearing suggestions: the chosen state only (never applied ones), for an a
     $routes = require __DIR__ . '/../../config/routes.php'; foreach (['suggestions/clear', 'suggestions/undo-all'] as $x) { $m = array_values(array_filter($routes, fn ($r) => str_contains($r[1], $x))); eq(count($m), 1); eq($m[0][3]['role'], 'admin'); }
     foreach (['suggestions/apply', 'suggestions/undo', 'suggestions/undo-all'] as $x) { $m = array_values(array_filter($routes, fn ($r) => str_ends_with($r[1], '/piwigo/' . $x))); eq(count($m), 1); eq(isset($m[0][3]['limit']), false, "$x is not rate limited: one click at a time must never be throttled"); }
     eq(array_values(array_filter($routes, fn ($r) => str_ends_with($r[1], '/piwigo/suggest')))[0][3]['limit'], 'media', 'the AI call itself stays limited');
+});
+
+test('wording templates: saved by name (the same name replaces the text), listed after the built-in examples, deleted, and long instructions are kept', function () use ($reset, $db) {
+    $id = $reset(); $db->query('TRUNCATE sw_piwigo_templates');
+    PiwigoSuggest::saveTemplate('  Museums <b>v2</b> ', str_repeat('a', 7000)); PiwigoSuggest::saveTemplate('Museums v2', 'Shorter now.'); PiwigoSuggest::saveTemplate('Birds', 'Name the bird.');
+    $t = PiwigoSuggest::templates(); eq(array_column($t, 'name'), ['Birds', 'Museums v2']); eq($t[1]['text'], 'Shorter now.');
+    $threw = false; try { PiwigoSuggest::saveTemplate('', 'x'); } catch (JobFailedException $e) { $threw = true; } ok($threw, 'a name is required');
+    $view = PiwigoSuggest::view($id, 'pending', 25, 0, 0, '', '', 'asc'); $last = end($view['style']['presets']); eq($last['label'], 'Museums v2'); ok(isset($last['id']));
+    PiwigoSuggest::saveStyle($id, 0, str_repeat('y', 9000), ''); eq(mb_strlen(PiwigoSuggest::galleryStyle($id)['style']), PiwigoSuggest::STYLE_MAX);
+    PiwigoSuggest::deleteTemplate($t[0]['id']); eq(count(PiwigoSuggest::templates()), 1);
 });
