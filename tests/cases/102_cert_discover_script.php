@@ -3,7 +3,7 @@
 test('the real sitewright-cert discovers nginx sites and Docker containers, adopts only what the server itself uses, and keeps shared folders apart', function () {
     if (posix_geteuid() !== 0) { ok(true, 'needs root to prove the root-owned checks'); return; }
     $root = sys_get_temp_dir() . '/swd-' . bin2hex(random_bytes(6)); $conf = $root . '/targets'; $bin = $root . '/bin';
-    foreach ([$conf, $bin, "$root/conf", "$root/ssl/art", "$root/ssl/shared", "$root/ssl/wr", "$root/le/live", "$root/le/archive", "$root/dk/web1", "$root/wr"] as $d) { mkdir($d, 0755, true); }
+    foreach ([$conf, $bin, "$root/conf", "$root/ssl/art", "$root/ssl/shared", "$root/ssl/wr", "$root/le/live", "$root/le/archive", "$root/dk/web1", "$root/wr", "$root/avail", "$root/enabled", "$root/ssl/sl", "$root/ssl/sl2", "$root/avail2"] as $d) { mkdir($d, 0755, true); }
     $src = (string)file_get_contents(__DIR__ . '/../../deploy/ssh-host/sitewright-cert');
     $copy = str_replace(['CONFDIR=/etc/sitewright-cert/targets', 'PATH=/usr/sbin:/usr/bin:/sbin:/bin'], ['CONFDIR=' . $conf, 'PATH=' . $bin . ':/usr/sbin:/usr/bin:/sbin:/bin'], $src, $n); eq($n, 2);
     file_put_contents($root . '/run.sh', $copy);
@@ -25,7 +25,12 @@ test('the real sitewright-cert discovers nginx sites and Docker containers, adop
         . "server { listen 443 ssl; server_name nocert.example.test; }\n"
         . "server { listen 443 ssl; server_name a.example.test; ssl_certificate $root/ssl/shared/a.pem; ssl_certificate_key $root/ssl/shared/a.key; }\n"
         . "server { listen 443 ssl; server_name b.example.test; ssl_certificate $root/ssl/shared/b.pem; ssl_certificate_key $root/ssl/shared/b.key; }\n"
+        . "# configuration file $root/enabled/sl:\nserver { listen 443 ssl; server_name sl.example.test; ssl_certificate $root/ssl/sl/c.pem; ssl_certificate_key $root/ssl/sl/k.pem; }\n"
+        . "# configuration file $root/enabled/sl2:\nserver { listen 443 ssl; server_name sl2.example.test; ssl_certificate $root/ssl/sl2/c.pem; ssl_certificate_key $root/ssl/sl2/k.pem; }\n"
         . "# configuration file $root/wr/bad.conf:\nserver { listen 443 ssl; server_name wr.example.test; ssl_certificate $root/ssl/wr/c.pem; ssl_certificate_key $root/ssl/wr/c.key; }\n";
+    foreach (['sl', 'sl2'] as $d) { file_put_contents("$root/ssl/$d/c.pem", $sa); file_put_contents("$root/ssl/$d/k.pem", $sak); }
+    file_put_contents("$root/avail/sl", ''); chmod("$root/avail/sl", 0644); symlink("$root/avail/sl", "$root/enabled/sl");   // a safe link, as Debian's sites-enabled does
+    symlink("$root/wr/bad.conf", "$root/enabled/sl2");   // a link to a file others can write
     file_put_contents($root . '/nginx.out', $nginx); file_put_contents("$root/conf/art.conf", ''); file_put_contents("$root/nginx.conf", ''); file_put_contents("$root/wr/bad.conf", ''); chmod("$root/wr/bad.conf", 0666);
     file_put_contents($bin . '/nginx', "#!/bin/sh\ncase \"\$1\" in -T) cat $root/nginx.out ;; *) echo \"nginx \$*\" >> $root/calls ;; esac\n"); chmod($bin . '/nginx', 0755);
     file_put_contents($bin . '/docker', "#!/bin/sh\ncase \"\$1\" in ps) printf 'web1\\nodd name\\n' ;; inspect) [ \"\$4\" = web1 ] && printf '$root/dk/web1\\n' ;; *) echo \"docker \$*\" >> $root/calls ;; esac\n"); chmod($bin . '/docker', 0755);
@@ -40,6 +45,8 @@ test('the real sitewright-cert discovers nginx sites and Docker containers, adop
     ok(str_contains($rows['nginx:lets.example.test'][6], 'certbot'), 'symlinked (certbot) files are left alone: ' . $rows['nginx:lets.example.test'][6]);
     ok(str_contains($rows['nginx:nocert.example.test'][6], 'no certificate is set'), 'a TLS site with no certificate is explained');
     ok(str_contains($rows['nginx:wr.example.test'][6], 'nginx file that sets this'), 'a group-writable nginx include is not trusted: ' . $rows['nginx:wr.example.test'][6]);
+    eq($rows['nginx:sl.example.test'][6], 'ok', 'a site enabled through a symlink to a safe file is usable'); ok(str_contains($rows['nginx:sl2.example.test'][6], 'nginx file that sets this'), 'a link to a file others can write is not: ' . $rows['nginx:sl2.example.test'][6]);
+    eq($run('adopt t-sl nginx sl.example.test'), [0, 'ok t-sl']); unlink($conf . '/t-sl.conf'); chmod("$root/enabled", 0777); [$code, $out] = $run('discover'); ok(str_contains($out, "nginx\tsl.example.test") && !preg_match('/nginx\tsl\.example\.test\t[^\t]*\t[^\t]*\t[^\t]*\t[^\t]*\tok/', $out), 'a link in a folder others can write is not trusted'); chmod("$root/enabled", 0755);
     eq([$rows['docker:web1'][2], $rows['docker:web1'][3], $rows['docker:web1'][6]], ['dk.example.test', "$root/dk/web1", 'ok'], 'a container with a certificate pair in a bind mount, names from the current certificate'); ok(!isset($rows['docker:odd name']));
     // adopt
     foreach (['adopt', 'adopt t nginx', 'adopt t nginx a b', 'adopt t other art.example.test', 'adopt ../t nginx art.example.test', 'adopt t nginx ../etc', 'adopt t nginx a;id', 'adopt t nginx $(id)', 'adopt t nginx -x', 'adopt .t nginx a.test'] as $cmd) { [$code] = $run($cmd); eq($code, 2, $cmd); }

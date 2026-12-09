@@ -50,7 +50,11 @@ why_unusable() {   # certificate-path key-path nginx-file -> prints the reason, 
   case "${c##*/}" in *.pem|*.crt|*.cer) ;; *) echo "the certificate file name is unusual"; return ;; esac
   case "${k##*/}" in *.pem|*.key) ;; *) echo "the key file name is unusual"; return ;; esac
   sane "$dc" && sane "$c" && sane "$k" || { echo "the folder or files are not owned by root, or others can write to them"; return; }
-  if [ -n "$f" ]; then sane "$f" && sane "${f%/*}" || { echo "the nginx file that sets this is not owned by root, or others can write to it"; return; }; fi
+  if [ -n "$f" ]; then   # the nginx file that sets this; a link (Debian's sites-enabled) is followed, and both the link's folder and what it points at must be safe
+    rf=$f
+    if [ -L "$f" ]; then rf=$(readlink -f "$f" 2>/dev/null) || rf=''; sane "${f%/*}" || { echo "the folder holding the link to the nginx file is not owned by root, or others can write to it"; return; }; fi
+    [ -n "$rf" ] && [ -f "$rf" ] && sane "$rf" && sane "${rf%/*}" || { echo "the nginx file that sets this is not owned by root, or others can write to it"; return; }
+  fi
 }
 
 nginx_candidates() {
