@@ -137,7 +137,14 @@ docker_candidates() {
   done
 }
 
-if [ "$verb" = discover ]; then { nginx_candidates; docker_candidates; } | cut -c1-600; exit 0; fi
+# one line saying what this server has at all, so an empty list can be told apart from a server that was not looked at properly
+discover_summary() {
+  if command -v nginx >/dev/null 2>&1; then a="nginx is installed"; else a="nginx is not installed"; fi
+  if command -v docker >/dev/null 2>&1; then b="Docker is installed, running containers: $(docker ps --format '{{.Names}}' 2>/dev/null | head -12 | tr '\n' ' ')"; else b="Docker is not installed"; fi
+  printf 'info\tsummary\t-\t-\t-\t-\t%s; %s\n' "$a" "$b"
+}
+
+if [ "$verb" = discover ]; then { nginx_candidates; docker_candidates; discover_summary; } | cut -c1-600; exit 0; fi
 
 conf="$CONFDIR/$target.conf"
 if [ "$verb" = adopt ] || [ "$verb" = takeover ]; then

@@ -168,9 +168,9 @@ final class SshHost
         $rows = [];
         foreach (array_slice(explode("\n", $out), 0, 200) as $line) {
             $f = explode("\t", rtrim($line, "\r"));
-            if (count($f) < 7 || !in_array($f[0], ['nginx', 'docker'], true) || preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/D', $f[1]) !== 1) { continue; }
+            if (count($f) < 7 || !in_array($f[0], ['nginx', 'docker', 'info'], true) || preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/D', $f[1]) !== 1) { continue; }
             $names = array_values(array_filter(array_map('strtolower', explode(',', $f[2])), static fn (string $n): bool => preg_match('/^[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]$/D', $n) === 1));
-            $why = mb_substr(trim((string)preg_replace('/[^\x20-\x7E]+/', ' ', $f[6])), 0, 200);
+            $why = mb_substr(trim((string)preg_replace('/[^\x20-\x7E]+/', ' ', $f[6])), 0, $f[0] === 'info' ? 400 : 200);
             $take = preg_match('/^certbot:([A-Za-z0-9][A-Za-z0-9_.-]{0,99})$/D', $why, $m) === 1 ? $m[1] : null;   // certbot looks after it today: only a person's choice takes it over
             $rows[] = ['kind' => $f[0], 'ref' => $f[1], 'names' => $names, 'dest' => mb_substr((string)preg_replace('/[^\x20-\x7E]+/', '', $f[3]), 0, 200), 'usable' => ($why === 'ok' || $take !== null) && $names !== [], 'takeover' => $take, 'why' => $take !== null ? 'certbot renews this today (' . $take . ')' : ($why === 'ok' ? '' : $why)];
         }

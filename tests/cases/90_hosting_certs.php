@@ -89,3 +89,11 @@ test('renewal date: configured days before the end, never more than a third of t
     eq(HostingCerts::renewFrom(['not_before' => null, 'not_after' => null]), null);
     eq(HostingCerts::renewFrom(['not_before' => '2026-12-01 00:00:00', 'not_after' => '2026-12-13 00:00:00']), '2026-12-09', 'short-lived: a third of 12 days is 4 days before');
 });
+
+test('the Certificates page lists every cPanel or Spaceship site with its certificate state, so shared hosting is managed from there', function () use ($setup, $db, $issue) {
+    [$site] = $setup();
+    $d = call(\Sitewright\Core\CertificateController::class, 'list')['json']['data']['shared_hosting'];
+    eq(count($d), 1); eq($d[0]['site'], 'Shop'); eq($d[0]['kind'], 'cpanel'); eq($d[0]['certificate'], null, 'no certificate yet: the page offers to set one up'); eq($d[0]['names'], ['shop.example', 'www.shop.example']); eq(count($d[0]['providers']), 1, 'the DNS account that can prove the names is offered');
+    $db->insert('hosting_accounts', ['name' => 'Box', 'kind' => 'ssh', 'host' => 'x.example', 'port' => 22, 'username' => 'root', 'secret_enc' => '']);
+    eq(count(call(\Sitewright\Core\CertificateController::class, 'list')['json']['data']['shared_hosting']), 1, 'an SSH server is not shared hosting');
+});

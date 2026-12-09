@@ -1380,8 +1380,9 @@
         setContent(container, ...nodes);
     }
     /** What a server listed that a certificate could go to: tick, then Set up. Reasons are shown for the rest, so an empty list is never a mystery. */
-    function renderCertFound(box, certId, accountId, items, notes) {
-        const rows = (items || []).map(r => {
+    function renderCertFound(box, certId, accountId, all, notes) {
+        const info = (all || []).filter(r => r.kind === 'info'), items = (all || []).filter(r => r.kind !== 'info');
+        const rows = items.map(r => {
             const ok = r.usable && r.covered, done = r.has_target;
             const cb = !!r.takeover, what = cb ? 'nginx site ' + (r.names || []).join(', ') + ' (' + r.dest + '): certbot renews this today. Take it over: Sitewright installs and renews it from now on, and certbot\'s renewal file for it is moved aside (nothing is deleted)' : r.kind === 'docker' ? 'Docker container ' + r.ref + (r.dest && r.dest !== '-' ? ' (' + r.dest + '); reloaded by sending it a HUP signal' : '') : 'nginx site ' + (r.names || []).join(', ') + ' (' + r.dest + '); checked and reloaded with nginx';
             const note = done ? 'already set up' : !r.usable ? (r.why || 'cannot be used') : !r.covered ? 'this certificate does not cover every name this site serves' : '';
@@ -1389,8 +1390,9 @@
             if (box1 && r.kind === 'nginx' && !r.takeover) box1.checked = true;
             return el('div', { class: 'list-item' }, el('label', {}, box1, box1 ? ' ' : null, el('strong', { text: what })), note ? el('div', { class: 'text-muted', text: note }) : null);
         });
-        const ready = rows.length && (items || []).some(r => r.usable && r.covered && !r.has_target);
+        const ready = rows.length && items.some(r => r.usable && r.covered && !r.has_target);
         setContent(box, ...(rows.length ? rows : [muted('This server lists no nginx sites or Docker containers that keep a certificate. Use "Set a target by hand" for anything else.')]),
+            ...info.map(r => el('div', { class: 'text-muted', text: 'What the server has: ' + r.why })),
             ...(notes || []).map(n => el('div', { class: 'alert alert-warn', text: n })),
             ready ? el('p', {}, smallButton('Set up and install the ticked ones', 'cert-set-up', certId, 'btn-primary')) : null);
         box.dataset.account = String(accountId);
@@ -1424,6 +1426,18 @@
                     el('input', { attrs: { type: 'text', placeholder: 'target name on that server, e.g. art', 'aria-label': 'Target name for ' + c.name, maxlength: '61' }, data: { role: 'target' } }), smallButton('Install on that server', 'cert-push-add', c.id, 'btn-primary')))) : muted('To install this on a server of your own, make its certificate key first (Hosting, the server\'s card).');
             return listItem([...body, ...servers, add, push], [smallButton('Renew now', 'cert-renew', c.id), deleteButton('cert-delete', c.id)]);
         }) : [muted('No certificate yet.')]));
+        const shared = d.shared_hosting || [];
+        if (shared.length) {
+            nodes.push(el('h4', { text: 'Shared hosting (cPanel, Spaceship)' }), muted('Every site tied to a shared hosting plan. Sitewright makes the certificate, installs it on the plan, and installs it again after each renewal.'));
+            nodes.push(...shared.map(x => {
+                const c = x.certificate, provs = x.providers || [];
+                const state = !c ? el('span', { class: 'badge', text: 'no certificate' }) : c.on_host ? el('span', { class: 'badge badge-ok', text: 'on the host' }) : c.host_error ? el('span', { class: 'badge badge-bad', text: 'install failed' }) : el('span', { class: 'badge', text: c.state === 'issued' ? 'not installed yet' : 'being issued' });
+                const act = !c ? (provs.length ? el('span', { class: 'shared-setup' }, el('select', { attrs: { 'aria-label': 'DNS account for ' + x.site } }, ...provs.map(p => el('option', { text: p.name, attrs: { value: String(p.id) } }))), smallButton('Set up a certificate', 'shared-cert-setup', x.site_id, 'btn-primary')) : muted('Add a DNS account that manages ' + x.names.join(', ') + ' first.'))
+                    : c.state === 'issued' && !c.on_host ? smallButton('Install now', 'shared-cert-push', x.site_id) : null;
+                return listItem([el('strong', { text: x.site }), ' ', state, el('br'), el('small', { class: 'text-muted break-all', text: x.account + ' (' + x.kind + ') | ' + x.names.join(', ') + (c && c.not_after ? ' | valid until ' + c.not_after + ' UTC' : '') }),
+                    c && c.host_error ? el('div', { class: 'alert alert-error', text: c.host_error }) : null], [act]);
+            }));
+        }
         const accounts = d.dns_accounts || [], sel = el('select', { attrs: { id: 'cert-dns' } }, ...accounts.filter(a => a.dns !== false).map(a => el('option', { text: a.name + ' (' + a.type_label + ')', attrs: { value: String(a.id) } })));
         nodes.push(el('button', { class: 'btn btn-primary btn-sm', text: 'Add certificate', attrs: { type: 'button' }, data: { action: 'toggle-form', target: 'cert-create-form' } }),
             el('form', { class: 'form hidden', attrs: { id: 'cert-create-form', autocomplete: 'off' } }, accounts.some(a => a.dns !== false) ? null : muted('Add a DNS account first (Settings, Connections, DNS accounts; a registrar-only account such as Namecheap cannot be used for a certificate).'),
@@ -3373,6 +3387,8 @@
             try { await apiRequest('POST', '/hosting/' + encodeURIComponent(t.dataset.id) + '/cert-key', {}); showToast('Certificate key made: run the command now shown.'); loadHosting(); } catch (e) { showToast(e.message, 'error'); }
         },
         'cert-target-push': async t => { t.disabled = true; try { await apiRequest('POST', '/cert-targets/' + encodeURIComponent(t.dataset.id) + '/push', {}); showToast('Installed on the server.'); } catch (e) { showToast(e.message, 'error'); } loadCertificates(); },
+        'shared-cert-setup': async t => { const sel = t.closest('.shared-setup').querySelector('select'); if (!confirm('Set up a Let\'s Encrypt certificate for this site and install it on its hosting plan now and after every renewal? Sitewright replaces the plan\'s certificate for this site with its own.')) return; t.disabled = true; try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/hosting/certificate', { dns_provider_id: Number(sel.value) }); showToast(r.message, 'success'); } catch (e) { showToast(e.message, 'error'); } loadCertificates(); },
+        'shared-cert-push': async t => { t.disabled = true; try { const r = await apiRequest('POST', '/sites/' + encodeURIComponent(t.dataset.id) + '/hosting/certificate/push', {}); showToast(r.message, 'success'); } catch (e) { showToast(e.message, 'error'); } loadCertificates(); },
         'cert-find': async t => {
             const wrap = t.closest('.cert-find'), box = wrap.querySelector('.cert-found'), acct = Number(wrap.querySelector('[data-role="account"]').value); t.disabled = true; setContent(box, muted('Asking the server what it uses…'));
             try { const d = await apiRequest('POST', '/certificates/' + encodeURIComponent(t.dataset.id) + '/discover-targets', { account_id: acct }); renderCertFound(box, Number(t.dataset.id), acct, d.items); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }

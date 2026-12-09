@@ -93,6 +93,6 @@ test('the real sitewright-cert discovers nginx sites and Docker containers, adop
     // links with no takeover target are never overwritten
     file_put_contents($conf . '/t-plain.conf', "DEST=$root/le2/live/cb2\nRELOAD=\"true\"\n"); chmod($conf . '/t-plain.conf', 0644); [$code, $out] = $run('install t-plain', $q1c . $q1k); eq($code, 1); ok(str_contains($out, 'links'), $out); ok(is_link("$root/le2/live/cb2/fullchain.pem"));
     // neither nginx nor docker: nothing, and not an error
-    unlink($bin . '/nginx'); unlink($bin . '/docker'); eq($run('discover'), [0, '']);
+    unlink($bin . '/nginx'); unlink($bin . '/docker'); eq($run('discover'), [0, "info\tsummary\t-\t-\t-\t-\tnginx is not installed; Docker is not installed"], 'with neither installed it still says so');
     exec('rm -rf ' . escapeshellarg($root));
 });

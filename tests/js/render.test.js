@@ -1820,6 +1820,18 @@ test('Certificates: a server\'s list of where a certificate could go: nginx tick
   const b = box.querySelector('[data-action="cert-set-up"]'); assert.equal(b.dataset.id, '3'); assert.equal(box.dataset.account, '9');
   assert.equal(box.querySelectorAll('img').length, 0);
   SW.renderCertFound(box, 3, 9, [], []); assert.match(box.textContent, /lists no nginx sites or Docker containers/); assert.equal(box.querySelector('[data-action="cert-set-up"]'), null);
+  SW.renderCertFound(box, 3, 9, [{ kind: 'info', ref: 'summary', names: [], dest: '-', usable: false, takeover: null, why: 'nginx is not installed; Docker is installed, running containers: web db', covered: false, has_target: false, key: 'info:summary' }], []);
+  assert.match(box.textContent, /lists no nginx sites/); assert.match(box.textContent, /What the server has: nginx is not installed; Docker is installed, running containers: web db/); assert.equal(box.querySelector('[data-action="cert-set-up"]'), null);
+  {
+  const base = { certificates: [], dns_accounts: [], ssh_servers: [], environment: 'production', encryption_ready: true };
+  SW.renderCertificates(box, { ...base, shared_hosting: [
+    { site_id: 1, site: 'Alpha', account: 'Plan A', kind: 'cpanel', names: ['alpha.test', 'www.alpha.test'], certificate: null, providers: [{ id: 5, name: 'CF', type: 'cloudflare' }] },
+    { site_id: 2, site: 'Beta', account: 'Plan B', kind: 'spaceship', names: ['beta.test'], certificate: { id: 9, state: 'issued', not_after: '2027-01-01 00:00:00', on_host: false, host_error: null }, providers: [] },
+    { site_id: 3, site: 'Gamma', account: 'Plan A', kind: 'cpanel', names: ['gamma.test'], certificate: { id: 10, state: 'issued', not_after: '2027-01-01 00:00:00', on_host: true, host_error: null }, providers: [] }] });
+  assert.match(box.textContent, /Shared hosting \(cPanel, Spaceship\)/); assert.match(box.textContent, /no certificate/); assert.match(box.textContent, /not installed yet/); assert.match(box.textContent, /on the host/);
+  assert.equal(box.querySelectorAll('[data-action="shared-cert-setup"]').length, 1); assert.equal(box.querySelectorAll('[data-action="shared-cert-push"]').length, 1);
+  SW.renderCertificates(box, { ...base, shared_hosting: [] }); assert.doesNotMatch(box.textContent, /Shared hosting/);
+  }
 });
 
 test('SSH server card: the certificate key section says whether the key works and has a Check button', () => {
@@ -1830,3 +1842,4 @@ test('SSH server card: the certificate key section says whether the key works an
   r = state({ id: 4, ssh_pinned: true, cert_line: 'x', cert_check_at: '2026-12-09 10:00:00', cert_check_ok: true, cert_check_note: 'Working. The server lists 2 nginx sites and 0 Docker containers that keep a certificate.' }); assert.match(r.text, /\(working\)/); assert.match(r.text, /2 nginx sites/);
   r = state({ id: 4, ssh_pinned: true, cert_line: 'x', cert_check_at: '2026-12-09 10:00:00', cert_check_ok: false, cert_check_note: 'The server did not answer discover' }); assert.match(r.text, /not working/); assert.match(r.text, /did not answer discover/);
 });
+

@@ -98,6 +98,8 @@ test('discovery: the server\'s lines are read and cleaned (junk dropped, names v
     eq([$r[1]['usable'], $r[1]['why'], $r[1]['takeover']], [false, 'managed by another tool', null]); eq([$r[2]['usable'], $r[2]['takeover'], $r[2]['why']], [true, 'cb', 'certbot renews this today (cb)']);
     $answer = ['code' => 2, 'out' => '', 'err' => 'not allowed']; try { SshHost::discoverCert($id); ok(false); } catch (JobFailedException $e) { ok(str_contains($e->getMessage(), 'run the install command on its Hosting card again'), $e->getMessage()); }
     $answer = ['code' => 0, 'out' => '', 'err' => '']; eq(SshHost::discoverCert($id), [], 'neither nginx nor Docker: nothing, not an error');
+    $answer = ['code' => 0, 'out' => "info\tsummary\t-\t-\t-\t-\tnginx is not installed; Docker is installed, running containers: web db \x01", 'err' => '']; $i = SshHost::discoverCert($id);
+    eq(count($i), 1); eq($i[0]['kind'], 'info'); eq($i[0]['usable'], false); eq($i[0]['why'], 'nginx is not installed; Docker is installed, running containers: web db', 'the what-the-server-has line comes through, cleaned');
 });
 test('a certificate covers a name exactly or by a one-label wildcard', function () {
     ok(Certificates::covers(['a.test'], 'A.test')); ok(Certificates::covers(['*.a.test'], 'www.a.test')); ok(!Certificates::covers(['*.a.test'], 'a.test')); ok(!Certificates::covers(['*.a.test'], 'x.y.a.test')); ok(!Certificates::covers(['a.test'], 'b.test'));
