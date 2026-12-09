@@ -1403,6 +1403,7 @@
         if (d.custom_service) nodes.push(el('div', { class: 'alert alert-info', text: 'A custom certificate service is set in the config file.' }));
         else if (d.environment !== 'production') nodes.push(el('div', { class: 'alert alert-info', text: 'Test mode: certificates are made with the Let\'s Encrypt test service, so browsers do not trust them. Try everything now; when it works, choose "production" under Settings, Certificates and every certificate is made again with the real service.' }));
 
+        const plan = {}; for (const x of (d.shared_hosting || [])) if (x.certificate) (plan[x.certificate.id] = plan[x.certificate.id] || []).push(x);
         const top = nodes.length;   // the Add certificate button and form are placed here, above the lists
         nodes.push(el('h4', { text: 'Certificates' }));
         const certs = d.certificates || [];
@@ -1424,9 +1425,10 @@
             const push = ssh.length ? el('div', { class: 'cert-find' }, el('div', { class: 'form-row' }, el('select', { attrs: { 'aria-label': 'Server of your own for ' + c.name }, data: { role: 'account' } }, ...ssh.map(x => el('option', { text: x.name, attrs: { value: String(x.id) } }))), smallButton('Find where it goes on this server', 'cert-find', c.id, 'btn-primary')), el('div', { class: 'cert-found' }),
                 el('details', {}, el('summary', { text: 'Set a target by hand' }), el('div', { class: 'cert-push-add form-row' }, el('select', { attrs: { 'aria-label': 'SSH server for ' + c.name }, data: { role: 'account' } }, ...ssh.map(x => el('option', { text: x.name, attrs: { value: String(x.id) } }))),
                     el('input', { attrs: { type: 'text', placeholder: 'target name on that server, e.g. art', 'aria-label': 'Target name for ' + c.name, maxlength: '61' }, data: { role: 'target' } }), smallButton('Install on that server', 'cert-push-add', c.id, 'btn-primary')))) : muted('To install this on a server of your own, make its certificate key first (Hosting, the server\'s card).');
-            const tg = c.targets || [], fresh = tg.filter(t => t.up_to_date).length, trouble = tg.some(t => t.install_status === 'failed');
-            const where = el('details', { class: 'fold cert-where', attrs: trouble ? { open: 'open' } : {} }, el('summary', { text: tg.length ? 'Where it goes: ' + tg.length + (tg.length === 1 ? ' place, ' : ' places, ') + fresh + ' up to date' : 'Where it goes: nowhere yet' }),
-                ...servers, push, el('details', {}, el('summary', { text: 'A server that fetches it by itself (token)' }), add));
+            const tg = c.targets || [], pl = plan[c.id] || [], fresh = tg.filter(t => t.up_to_date).length + pl.filter(x => x.certificate.on_host).length, trouble = tg.some(t => t.install_status === 'failed') || pl.some(x => x.certificate.host_error), n = tg.length + pl.length;
+            const onPlan = pl.map(x => el('div', { class: 'list-item' }, el('div', {}, el('strong', { text: x.site + ' on ' + x.account }), ' ', el('span', { class: 'badge' + (x.certificate.on_host ? ' badge-ok' : x.certificate.host_error ? ' badge-bad' : ''), text: x.certificate.on_host ? 'on the host' : x.certificate.host_error ? 'install failed' : 'not installed yet' }), el('br'), el('small', { class: 'text-muted', text: 'shared hosting: installed by Sitewright now and after each renewal' }))));
+            const where = el('details', { class: 'fold cert-where', attrs: trouble ? { open: 'open' } : {} }, el('summary', { text: n ? 'Where it goes: ' + n + (n === 1 ? ' place, ' : ' places, ') + fresh + ' up to date' : 'Where it goes: nowhere yet' }),
+                ...onPlan, ...servers, push, el('details', {}, el('summary', { text: 'A server that fetches it by itself (token)' }), add));
             return listItem([...body, where], [smallButton('Renew now', 'cert-renew', c.id), deleteButton('cert-delete', c.id)]);
         }) : [muted('No certificate yet.')]));
         const shared = d.shared_hosting || [];

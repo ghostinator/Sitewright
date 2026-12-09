@@ -92,6 +92,21 @@ final class HostingCerts
         return 'Installed on the host for ' . $domain . '; valid until ' . substr((string)$c['not_after'], 0, 10) . '.';
     }
 
+    /** A certificate that is not tied to a site but covers every name of exactly one site on a cPanel or Spaceship plan (one that has no certificate of its own yet) is tied to that site, so it is installed there now and after each renewal. A wildcard that fits several sites is left alone. Never throws. */
+    public static function autoLink(int $certId): void
+    {
+        try {
+            $db = Database::getInstance(); $c = $db->fetchOne('SELECT names, site_id FROM `' . $db->t('certificates') . '` WHERE id = :i', ['i' => $certId]);
+            if ($c === null || (int)$c['site_id'] !== 0) { return; }
+            $cn = (array)json_decode((string)$c['names'], true); $fit = [];
+            foreach ($db->fetchAll('SELECT s.id FROM `' . $db->t('sites') . '` s JOIN `' . $db->t('hosting_accounts') . "` a ON a.id = s.hosting_account_id WHERE a.kind IN ('cpanel', 'spaceship') AND NOT EXISTS (SELECT 1 FROM `" . $db->t('certificates') . '` x WHERE x.site_id = s.id)') as $r) {
+                $n = self::names(self::host((int)$r['id']));
+                if ($n !== [] && array_reduce($n, static fn (bool $ok, string $x): bool => $ok && Certificates::covers($cn, $x), true) && !(CloudflareSnapshot::get((int)$r['id'])['areas'] !== [] && HostingServes::viaTunnel((int)$r['id'], self::host((int)$r['id'])))) { $fit[] = (int)$r['id']; }
+            }
+            if (count($fit) === 1) { $db->update('certificates', ['site_id' => $fit[0], 'hosting_install' => 1], ['id' => $certId]); Audit::log('hosting_cert_link', null, 'worker', 'certificate #' . $certId . ' tied to site #' . $fit[0]); }
+        } catch (\Throwable) { }
+    }
+
     /** After an issue or a renewal: push when the certificate is kept on a host. Never throws. */
     public static function autoPush(int $certId): void
     {
@@ -103,7 +118,8 @@ final class HostingCerts
     /** Worker tick: certificates whose newest version the host does not have yet (a failed push, a host that was down), tried again at most once an hour. @return int pushed */
     public static function retryDue(?int $now = null): int
     {
-        $now ??= time(); $db = Database::getInstance(); $n = 0; $cut = gmdate('Y-m-d H:i:s', $now - self::RETRY_SECONDS);
+        $now ??= time(); $db = Database::getInstance(); $n = 0;
+        foreach ($db->fetchAll('SELECT id FROM `' . $db->t('certificates') . "` WHERE site_id = 0 AND state = 'issued'") as $r) { self::autoLink((int)$r['id']); } $cut = gmdate('Y-m-d H:i:s', $now - self::RETRY_SECONDS);
         foreach ($db->fetchAll('SELECT id FROM `' . $db->t('certificates') . "` WHERE hosting_install = 1 AND state = 'issued' AND fingerprint IS NOT NULL AND (host_fp IS NULL OR host_fp <> fingerprint) AND (host_attempt_at IS NULL OR host_attempt_at < :c)", ['c' => $cut]) as $r) {
             try { self::install((int)$r['id']); $n++; } catch (\Throwable) { }
         }

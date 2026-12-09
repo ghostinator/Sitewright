@@ -97,3 +97,13 @@ test('the Certificates page lists every cPanel or Spaceship site with its certif
     $db->insert('hosting_accounts', ['name' => 'Box', 'kind' => 'ssh', 'host' => 'x.example', 'port' => 22, 'username' => 'root', 'secret_enc' => '']);
     eq(count(call(\Sitewright\Core\CertificateController::class, 'list')['json']['data']['shared_hosting']), 1, 'an SSH server is not shared hosting');
 });
+
+test('a certificate made on the Certificates page for a shared hosting site is tied to that site by itself and installed; a wildcard that fits several sites is left alone', function () use ($setup, $issue, $db, $ed, &$posts) {
+    [$site, $prov] = $setup();
+    $id = Certificates::create('Shop', ['shop.example', 'www.shop.example'], $prov, 0); $db->update('certificates', ['site_id' => $site], ['id' => $id]); $issue($site); $db->update('certificates', ['site_id' => 0, 'hosting_install' => 0], ['id' => $id]);
+    HostingCerts::autoLink($id); $r = $db->fetchOne('SELECT site_id, hosting_install FROM sw_certificates WHERE id = ' . $id); eq([(int)$r['site_id'], (int)$r['hosting_install']], [$site, 1], 'tied and kept on the host');
+    HostingCerts::retryDue(); ok(count($posts) === 1, 'and pushed by the next worker pass');
+    $db->query('TRUNCATE sw_certificates');
+    $site2 = (int)$db->insert('sites', ['name' => 'Shop2', 'base_url' => 'https://other.shop.example', 'secret_enc' => '', 'sync_enabled' => 0]); HostingAccounts::link($site2, HostingAccounts::forSite($site)['id'], $ed);
+    $w = Certificates::create('Wild', ['*.shop.example', 'shop.example'], $prov, 0); HostingCerts::autoLink($w); eq((int)$db->fetchOne('SELECT site_id FROM sw_certificates WHERE id = ' . $w)['site_id'], 0, 'two sites fit: a person chooses');
+});

@@ -1831,6 +1831,8 @@ test('Certificates: a server\'s list of where a certificate could go: nginx tick
   assert.match(box.textContent, /Shared hosting \(cPanel, Spaceship\)/); assert.match(box.textContent, /2 of 3 sites need attention/); assert.match(box.textContent, /no certificate/); assert.match(box.textContent, /not installed yet/); assert.match(box.textContent, /Already on the host \(1\)/);
   assert.ok(box.querySelector('details.cert-where') === null, 'no certificates here, so no Where it goes folds');
   assert.equal(box.querySelectorAll('[data-action="shared-cert-setup"]').length, 1); assert.equal(box.querySelectorAll('[data-action="shared-cert-push"]').length, 1);
+  SW.renderCertificates(box, { ...base, certificates: [{ id: 9, name: 'Beta', state: 'issued', names: ['beta.test'], days_left: 80, not_after: '2027-01-01 00:00:00', targets: [], provider: 'CF' }], shared_hosting: [{ site_id: 2, site: 'Beta', account: 'Plan B', kind: 'spaceship', names: ['beta.test'], certificate: { id: 9, state: 'issued', not_after: '2027-01-01 00:00:00', on_host: true, host_error: null }, providers: [] }] });
+  assert.match(box.textContent, /Where it goes: 1 place, 1 up to date/); assert.match(box.textContent, /Beta on Plan B/);
   SW.renderCertificates(box, { ...base, shared_hosting: [] }); assert.doesNotMatch(box.textContent, /Shared hosting/);
   }
 });

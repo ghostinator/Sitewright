@@ -211,7 +211,7 @@ final class Certificates
             'fingerprint' => $info['fingerprint'], 'last_error' => null, 'attempts' => 0, 'next_attempt_at' => null, 'issued_at' => gmdate('Y-m-d H:i:s', $now)], ['id' => $id]);
         $staging = str_contains($dir, 'staging');
         Alerts::notify('cert_issued', 'Certificate "' . $c['name'] . '" ' . ($c['issued_at'] === null ? 'was issued' : 'was renewed') . ($staging ? ' (a TEST certificate: browsers do not trust it)' : '') . '. Valid until ' . substr($info['not_after'], 0, 10) . ' UTC. Servers that fetch it will pick it up.', 'info', 'certi' . $id);
-        HostingCerts::autoPush($id); self::pushAll($id); self::autoSetup($id);
+        HostingCerts::autoLink($id); HostingCerts::autoPush($id); self::pushAll($id); self::autoSetup($id);
         return ['ok' => true, 'message' => 'Issued; valid until ' . substr($info['not_after'], 0, 10)];
     }
 
