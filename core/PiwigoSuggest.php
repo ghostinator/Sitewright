@@ -183,8 +183,9 @@ final class PiwigoSuggest
             $todo = $db->fetchAll("SELECT p.photo_id FROM `$ph` p LEFT JOIN `$sg` s ON s.site_id = p.site_id AND s.photo_id = p.photo_id WHERE p.site_id = :s AND p.issues <> '' AND s.photo_id IS NULL" . Piwigo::inAlbum($id, $albumId, 'p.photo_id') . " ORDER BY p.photo_id LIMIT $batch", ['s' => $id]);
         }
         $made = 0; $failed = 0; $stopped = null; $total = count($todo); Jobs::progress(0, $total);
-        foreach ($todo as $row) {
-            if (microtime(true) > $deadline) { $stopped = 'time'; break; }
+        $remaining = [];
+        foreach ($todo as $n => $row) {
+            if (microtime(true) > $deadline) { $stopped = 'time'; $remaining = $chosen ? array_map(static fn (array $r): int => (int)$r['photo_id'], array_slice($todo, $n)) : []; break; }
             Jobs::progress($made + $failed, $total); $pid = (int)$row['photo_id'];
             try {
                 $info = Piwigo::get($base, $key, 'pwg.images.getInfo&image_id=' . $pid, $deadline);
@@ -207,7 +208,7 @@ final class PiwigoSuggest
             $made++;
         }
         $left = (int)($db->fetchOne("SELECT COUNT(*) n FROM `$ph` p LEFT JOIN `$sg` s ON s.site_id = p.site_id AND s.photo_id = p.photo_id WHERE p.site_id = :s AND p.issues <> '' AND s.photo_id IS NULL" . Piwigo::inAlbum($id, $albumId, 'p.photo_id'), ['s' => $id])['n'] ?? 0);
-        return ['message' => "Wrote $made suggestions" . ($failed ? ", $failed photos had nothing usable" : '') . ($left ? "; $left photos still have none (run it again)" : ''), 'data' => ['made' => $made, 'failed' => $failed, 'left' => $left, 'stopped' => $stopped]];
+        return ['message' => "Wrote $made suggestions" . ($failed ? ", $failed photos had nothing usable" : '') . ($left ? "; $left photos still have none (run it again)" : ''), 'data' => ['made' => $made, 'failed' => $failed, 'left' => $left, 'stopped' => $stopped, 'remaining' => $remaining]];
     }
 
     /** The photo's medium-size copy. @return array{0:string,1:string} mime type and bytes @throws JobFailedException */

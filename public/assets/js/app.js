@@ -2591,7 +2591,16 @@
             if (Date.now() - last < 5000 || piwigoSuggest.editing || box.querySelector('input:checked') || document.querySelector('dialog[open]')) return;
             last = Date.now(); await loadPiwigoSuggest(true);
         };
-        try { const r = await runJob('/sites/' + encodeURIComponent(siteId) + '/piwigo/suggest', photoIds.length ? { photo_ids: photoIds } : (piwigoAlbum > 0 ? { album_id: piwigoAlbum } : {}), box, '', tick); showToast('Wrote ' + r.made + ' suggestions' + (r.failed ? ', ' + r.failed + ' had nothing usable' : '')); } catch (e) { showToast(e.message, 'error'); }
+        try {
+            // a run stops after about seven minutes; photos you picked that it did not reach are sent again until all are done
+            let ids = photoIds, made = 0, failed = 0;
+            for (let round = 0; round < 20; round++) {
+                const r = await runJob('/sites/' + encodeURIComponent(siteId) + '/piwigo/suggest', ids.length ? { photo_ids: ids } : (piwigoAlbum > 0 ? { album_id: piwigoAlbum } : {}), box, '', tick);
+                made += r.made; failed += r.failed; ids = r.remaining || [];
+                if (!ids.length) break;
+            }
+            showToast('Wrote ' + made + ' suggestions' + (failed ? ', ' + failed + ' had nothing usable' : ''));
+        } catch (e) { showToast(e.message, 'error'); }
         note.remove(); loadPiwigoSuggest();
     }
     async function applySuggestions(ids) {
