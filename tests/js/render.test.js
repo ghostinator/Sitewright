@@ -1078,7 +1078,7 @@ test('piwigo photos: before the first read it explains it only reads; afterwards
   box.replaceChildren(); SW.renderPiwigoPhotos(box, site, { ...data, summary: { ...data.summary, tags: null, tags_known: false } }); assert.match(box.textContent, /tags could not be read, so photos without tags are not listed/); assert.ok(!/without tags\./.test(box.textContent));
   box.replaceChildren(); SW.renderPiwigoPhotos(box, site, { summary: { ...data.summary, title: 0, description: 0, tags: 0 }, items: [] }); assert.match(box.textContent, /Every photo has a title, a description and tags/);
   box.replaceChildren(); SW.renderPiwigoPhotos(box, site, { summary: data.summary, items: [] }, { issue: 'tags', offset: 0, limit: 50 }); assert.match(box.textContent, /Nothing to show here/); assert.equal(box.querySelector('#piwigo-issue').value, 'tags');
-  box.replaceChildren(); SW.renderPiwigoPhotos(box, site, data, { issue: 'any', offset: 50, limit: 2 }); assert.deepEqual([...box.querySelectorAll('[data-action^="piwigo-photos-"]')].map(b => b.dataset.action), ['piwigo-photos-prev', 'piwigo-photos-next']);
+  box.replaceChildren(); SW.renderPiwigoPhotos(box, site, { ...data, matched: 10 }, { issue: 'any', offset: 4, limit: 2 }); assert.deepEqual([...new Set([...box.querySelectorAll('[data-action^="piwigo-photos-"]')].map(b => b.dataset.action))], ['piwigo-photos-first', 'piwigo-photos-prev', 'piwigo-photos-next', 'piwigo-photos-last']);
   for (const p of PAYLOADS) { box.replaceChildren(); SW.renderPiwigoPhotos(box, { id: 7, name: p, base_url: 'https://art.example' }, { summary: { ...data.summary, scanned_at: p }, items: [{ id: 9, name: p, file: p, issues: p, page_url: null }] });
     [...box.querySelectorAll('select')].forEach(i => i.remove()); assertInert(box, p, 'piwigo photos'); }
 });
@@ -1780,4 +1780,18 @@ test('Discourse: the Sitewright plugin card offers Connect until paired, then sh
   box.replaceChildren(); SW.renderDiscourse(box, site, { connected: true, api_user: 'adm', state: 'unknown', error: null, fetched_at: null, data: null, plugin: { paired: true, version: '1.0.0', discourse_version: '2026.12.0-latest', features: { read: true, noindex: false }, last_status: 'error', last_error: 'Bad <b>secret</b>', fetched_at: '2026-12-05 10:00:00' } });
   assert.ok(box.textContent.includes('Plugin 1.0.0') && box.textContent.includes('404 log: on') && box.textContent.includes('do-not-index: off') && box.textContent.includes('Bad <b>secret</b>'));
   assert.equal(box.querySelectorAll('b').length, 0); assert.ok(box.querySelector('[data-action="discourse-plugin-check"]') && box.querySelector('[data-action="discourse-plugin-unpair"]'));
+});
+
+test('Image SEO photos: a per-page choice and a pager (first, previous, page x of y, next, last)', () => {
+    const { SW, box } = load();
+    const site = { id: 1, base_url: 'https://g.example' };
+    const items = Array.from({ length: 25 }, (_, i) => ({ id: i + 1, name: 'P' + i, file: 'p' + i + '.jpg', issues: 'title' }));
+    SW.renderPiwigoPhotos(box, site, { summary: { scanned_at: 'now', total: 75, title: 75, description: 0, tags: 0, tags_known: true }, items, matched: 75, albums: [] }, { issue: 'any', offset: 25, limit: 25 });
+    const sel = box.querySelector('#piwigo-limit');
+    assert.equal(sel.value, '25');
+    assert.deepEqual([...sel.options].map(o => o.value), ['10', '25', '50', '100', '200']);
+    assert.match(box.textContent, /Page 2 of 3 \(75 photos\)/);
+    assert.equal(box.querySelector('[data-action="piwigo-photos-first"]').disabled, false);
+    SW.renderPiwigoPhotos(box, site, { summary: { scanned_at: 'now', total: 75, title: 75, description: 0, tags: 0, tags_known: true }, items, matched: 75, albums: [] }, { issue: 'any', offset: 0, limit: 25 });
+    assert.equal(box.querySelector('[data-action="piwigo-photos-prev"]').disabled, true);
 });

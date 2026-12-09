@@ -269,7 +269,7 @@
             el('small', { class: 'text-muted', text: 'Type: ' + r.redirect_type })], [deleteButton('delete-redirection', r.id)])));
     }
 
-    const smallButton = (label, action, id, cls) => el('button', { class: 'btn btn-sm ' + (cls || 'btn-secondary'), text: label, attrs: { type: 'button' }, data: { action, id } });
+    const smallButton = (label, action, id, cls, off) => el('button', { class: 'btn btn-sm ' + (cls || 'btn-secondary'), text: label, attrs: off ? { type: 'button', disabled: '' } : { type: 'button' }, data: { action, id } });
     // ---- saved views: a person's named sort and filter choices, kept on the server for them (any table or list; the Sites list uses it too)
     const viewCache = {}, viewPicked = {};   // the views a person has fetched, and the one chosen last (the toolbar is redrawn when a view is applied)
     function viewsControl(key, getState, applyState) {
@@ -1121,6 +1121,7 @@
         if (pk === all) boxes.forEach(c => { c.checked = all.checked; }); else { all.checked = boxes.every(c => c.checked); all.indeterminate = !all.checked && boxes.some(c => c.checked); }
         return true;
     }
+    const PHOTO_PAGE_SIZES = [10, 25, 50, 100, 200];
     function renderPiwigoPhotos(container, site, data, state = { issue: 'any', offset: 0, limit: 50 }) {
         const s = data.summary, items = data.items || [], head = [el('h4', { text: 'Photos that need attention' })];
         if (!s.scanned_at) return setContent(container, ...head, muted('Not read yet. Sitewright can list the photos whose title is only the file name, that have no description, or that have no tags, with a link to edit each one in Piwigo. It only reads; nothing in the gallery is changed.'), el('p', {}, smallButton('Read the photos', 'piwigo-scan', site.id, 'btn-primary')));
@@ -1135,12 +1136,16 @@
             el('td', {}, ...String(i.issues || '').split(',').filter(Boolean).flatMap((k, n) => [n ? ' ' : null, el('span', { class: 'badge', text: PHOTO_ISSUES[k] || k })])),
             el('td', {}, el('a', { text: 'Edit in Piwigo', attrs: { href: base + '/admin.php?page=photo-' + encodeURIComponent(String(i.id)), target: '_blank', rel: 'noopener noreferrer' } }), i.page_url ? ' ' : null, i.page_url ? el('a', { text: 'View', attrs: { href: i.page_url, target: '_blank', rel: 'noopener noreferrer' } }) : null)));
         const shown = state.issue === 'any' ? (Number(s.title) + Number(s.description) + (s.tags_known ? Number(s.tags) : 0) > 0) : true;
-        const more = items.length === state.limit;
+        const matched = Number(data.matched) || 0, pages = Math.max(1, Math.ceil(matched / state.limit)), page = Math.floor(state.offset / state.limit) + 1;
+        const size = el('select', { attrs: { id: 'piwigo-limit', 'aria-label': 'Photos per page' }, data: { change: 'piwigo-limit' } }, ...PHOTO_PAGE_SIZES.map(n => el('option', { text: n + ' per page', attrs: { value: String(n) } })));
+        size.value = String(state.limit);
+        const pager = () => el('p', { class: 'no-print' }, smallButton('First', 'piwigo-photos-first', site.id, '', page <= 1), ' ', smallButton('Previous', 'piwigo-photos-prev', site.id, '', page <= 1), ' ', el('small', { class: 'text-muted', text: 'Page ' + fmtInt(page) + ' of ' + fmtInt(pages) + ' (' + fmtInt(matched) + ' photos) ' }), smallButton('Next', 'piwigo-photos-next', site.id, '', page >= pages), ' ', smallButton('Last', 'piwigo-photos-last', site.id, '', page >= pages));
         if (albumName) head.push(el('p', {}, el('strong', { text: 'Album: ' + albumName }), el('small', { class: 'text-muted', text: ' (change it in the card above)' })));
         setContent(container, ...head, el('p', { text: fmtInt(s.total) + ' photos read on ' + s.scanned_at + ' UTC: ' + fmtInt(s.title) + ' with the file name as the title, ' + fmtInt(s.description) + ' without a description, ' + (s.tags_known ? fmtInt(s.tags) + ' without tags.' : 'tags could not be read, so photos without tags are not listed.') }),
-            el('p', {}, smallButton('Read the photos again', 'piwigo-scan', site.id), ' ', el('label', { class: 'inline-label' }, 'Refresh on its own: ', timer), ' ', sel, ' ', smallButton('Suggest for the selected', 'piwigo-suggest-selected', site.id, 'btn-primary')),
+            el('p', {}, smallButton('Read the photos again', 'piwigo-scan', site.id), ' ', el('label', { class: 'inline-label' }, 'Refresh on its own: ', timer), ' ', sel, ' ', size, ' ', smallButton('Suggest for the selected', 'piwigo-suggest-selected', site.id, 'btn-primary')),
+            rows.length && pages > 1 ? pager() : null,
             rows.length ? (t => { t.querySelector('th').append(el('input', { class: 'photo-pick-all', attrs: { type: 'checkbox', 'aria-label': 'Select every photo shown' } })); return t; })(tableOf(['', 'Photo', 'What is missing', ''], rows)) : muted(shown ? 'Nothing to show here.' : 'Every photo has a title, a description and tags.'),
-            el('p', {}, state.offset > 0 ? smallButton('Previous ' + state.limit, 'piwigo-photos-prev', site.id) : null, ' ', more ? smallButton('Next ' + state.limit, 'piwigo-photos-next', site.id) : null));
+            rows.length && pages > 1 ? pager() : null);
     }
 
     let sgPresets = [];
@@ -2559,6 +2564,7 @@
     };
     let piwigoSiteId = null;
     const piwigoPhotos = { issue: 'any', offset: 0, limit: 50 };
+    try { const n = Number(localStorage.getItem('sw-photo-limit')); if (PHOTO_PAGE_SIZES.includes(n)) piwigoPhotos.limit = n; } catch (e) { /* no storage: keep 50 */ }
     const loadPiwigoPhotos = async () => {
         const box = document.getElementById('piwigo-photos'); if (!box || !piwigoSiteId) return;
         const site = siteList.find(s => s.id === Number(piwigoSiteId)); if (!site) return;
@@ -3055,6 +3061,7 @@
         if (e.target.dataset && e.target.dataset.change === 'piwigo-album') { piwigoAlbum = Number(e.target.value) || 0; piwigoPhotos.offset = 0; piwigoSuggest.offset = 0; piwigoSuggest.editing = null; loadPiwigoPhotos(); loadPiwigoSuggest(); return; }
         if (e.target.dataset && e.target.dataset.change === 'piwigo-sg-preset') { const p = sgPresets[Number(e.target.value)]; const ta = document.getElementById('sg-style'); if (p && ta) ta.value = p.text; return; }
         if (e.target.dataset && e.target.dataset.change === 'piwigo-sg-state') { piwigoSuggest.state = e.target.value; piwigoSuggest.offset = 0; piwigoSuggest.editing = null; loadPiwigoSuggest(); return; }
+        if (e.target.dataset && e.target.dataset.change === 'piwigo-limit') { piwigoPhotos.limit = Number(e.target.value) || 50; piwigoPhotos.offset = 0; try { localStorage.setItem('sw-photo-limit', String(piwigoPhotos.limit)); } catch (x) { /* not saved */ } loadPiwigoPhotos(); return; }
         if (e.target.dataset && e.target.dataset.change === 'piwigo-issue') { piwigoPhotos.issue = e.target.value; piwigoPhotos.offset = 0; loadPiwigoPhotos(); return; }
         if (e.target.dataset && e.target.dataset.change === 'site-kind') { showKindHelp(); return; }
         if (e.target.dataset && e.target.dataset.change === 'sites-view') { setSiteView(e.target.dataset.key, e.target.value); return; }
@@ -3196,6 +3203,8 @@
         },
         'piwigo-sg-undo': async t => { try { await sgPost('undo', { id: Number(t.dataset.id) }); showToast('Put back'); } catch (e) { showToast(e.message, 'error'); } loadPiwigoSuggest(); loadPiwigoPhotos(); },
         'piwigo-sg-next': () => { piwigoSuggest.offset += 25; loadPiwigoSuggest(); },
+        'piwigo-photos-first': () => { piwigoPhotos.offset = 0; loadPiwigoPhotos(); },
+        'piwigo-photos-last': () => { const st = remoteState['piwigo-photos']; piwigoPhotos.offset = Math.max(0, Math.ceil(((st && st.total) || 0) / piwigoPhotos.limit) - 1) * piwigoPhotos.limit; loadPiwigoPhotos(); },
         'piwigo-photos-next': () => { piwigoPhotos.offset += piwigoPhotos.limit; loadPiwigoPhotos(); },
         'piwigo-photos-prev': () => { piwigoPhotos.offset = Math.max(0, piwigoPhotos.offset - piwigoPhotos.limit); loadPiwigoPhotos(); },
         'piwigo-workspace': t => { piwigoSiteId = t.dataset.id; setSite(t.dataset.id, false); switchView('image-seo', true); },
