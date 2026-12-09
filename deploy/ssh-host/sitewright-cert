@@ -5,7 +5,7 @@
 #   install <target>       the certificate chain and then its private key arrive on stdin; prints "ok <sha256 of the certificate>" or "failed <reason>"
 #   fingerprint <target>   prints the sha256 of the installed certificate, or "none"
 #   discover               read-only: lists where this server already keeps certificates (nginx sites, Docker containers), one line each, and why one cannot be used
-#   takeover <target> <kind> <ref>   the same for a site certbot looks after today: Sitewright then renews it and certbot's renewal for it is switched off after the first good install
+#   takeover <target> <kind> <ref>   the same for a site certbot looks after today: Sitewright then renews it and certbot's renewal file for it is moved aside after the first good install
 #   adopt <target> <kind> <ref>   writes the target file for one of those, from what this server's own root-owned configuration says (never from the caller), and never over an existing one
 #
 # <target> only names a file you wrote: /etc/sitewright-cert/targets/<target>.conf (root-owned, not writable by anyone else), with one KEY=value per line:
@@ -13,7 +13,7 @@
 #   RELOAD="nginx -s reload"            run after the new pair is in place (optional)
 #   GROUP=ssl-cert                      group that may read the key (optional; the key is 0640 with it, 0600 without)
 #   NAMES="art.example.com www.art.example.com"   the certificate must cover these (optional)
-#   TAKEOVER=<certbot name>   (set by takeover) certbot's renewal for that name is switched off after a good install
+#   TAKEOVER=<certbot name>   (set by takeover) certbot's renewal file for that name is moved aside (renewal/<name>.conf.sitewright-taken-over) after a good install
 #   CERTFILE=cert.pem  KEYFILE=key.pem   file names inside DEST (default fullchain.pem and privkey.pem)
 # Sitewright never names a path or a command. Installed as /usr/local/sbin/sitewright-cert (root, mode 0755); see docs/SSH_HOSTS.md.
 set -eu
@@ -215,10 +215,8 @@ if [ -n "$RELOAD" ]; then
     bad "the reload command failed: $out"
   fi
 fi
-if [ -n "$TAKEOVER" ]; then   # Sitewright renews it from now on: certbot's own renewal for it is switched off (autorenew = False), so only one system manages it
+if [ -n "$TAKEOVER" ]; then   # Sitewright renews it from now on: certbot's renewal file for it is moved aside (not edited: certbot fails on a lineage whose live files are not its links), so only one system manages it
   rc="$LEDIR/renewal/$TAKEOVER.conf"
-  if [ -f "$rc" ] && sane "$rc" && sane "$LEDIR/renewal" && ! grep -Eq '^autorenew *= *False' "$rc"; then
-    rt=$(mktemp "$LEDIR/renewal/.sw.XXXXXX") && cp -p "$rc" "$rt" && awk '/^autorenew *=/ { print "autorenew = False"; done = 1; next } { print } /^\[renewalparams\]/ && !done { print "autorenew = False"; done = 1 }' "$rc" > "$rt" && mv -f "$rt" "$rc" || { rm -f "$rt"; bad "installed, but certbot's renewal for $TAKEOVER could not be switched off: set autorenew = False in $rc"; }
-  fi
+  if [ -f "$rc" ] && sane "$rc" && sane "$LEDIR/renewal"; then mv -f "$rc" "$rc.sitewright-taken-over" || bad "installed, but certbot's renewal file for $TAKEOVER could not be moved aside: rename $rc yourself"; fi
 fi
 echo "ok $want"
