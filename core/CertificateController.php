@@ -120,6 +120,23 @@ final class CertificateController
         Response::success($note === '' ? 'Added and installed on the server.' : 'Added. Not installed yet: ' . $note, ['id' => $tid, 'installed' => $note === '', 'error' => $note], 201);
     }
 
+    /** What a server uses that this certificate could go to (nothing is written). */
+    public function discoverTargets(array $params): never
+    {
+        $id = Validator::id($params['id'] ?? null); $this->find($id); $in = Request::json();
+        try { $r = Certificates::findTargets($id, Validator::id($in['account_id'] ?? null)); } catch (JobFailedException $e) { Response::error($e->getMessage(), $e->httpStatus >= 400 && $e->httpStatus < 600 ? $e->httpStatus : 502); }
+        Response::success('Found', ['items' => $r]);
+    }
+
+    /** Sets up and installs on the chosen places the server listed. */
+    public function setUpTargets(array $params): never
+    {
+        $id = Validator::id($params['id'] ?? null); $c = $this->find($id); $in = Request::json(); $a = Validator::id($in['account_id'] ?? null);
+        try { $r = Certificates::setUp($id, $a, is_array($in['picks'] ?? null) ? $in['picks'] : []); } catch (JobFailedException $e) { Response::error($e->getMessage(), $e->httpStatus >= 400 && $e->httpStatus < 600 ? $e->httpStatus : 502); }
+        Audit::log('cert_set_up', null, '', $c['name'] . ' -> server #' . $a . ', ' . $r['pushed'] . ' installed');
+        Response::success($r['pushed'] . ' installed' . ($r['notes'] ? ', ' . count($r['notes']) . ' not done' : '') . '.', $r);
+    }
+
     public function pushTarget(array $params): never
     {
         try { $m = Certificates::pushTarget(Validator::id($params['id'] ?? null)); } catch (JobFailedException $e) { Response::error($e->getMessage(), $e->httpStatus >= 400 && $e->httpStatus < 600 ? $e->httpStatus : 502); }

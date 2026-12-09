@@ -61,6 +61,8 @@ return [
     ['DELETE', '/api/certificates/{id}',              $C . 'CertificateController@delete',         ['role' => 'admin']],
     ['POST',   '/api/certificates/{id}/targets',      $C . 'CertificateController@createTarget',   ['role' => 'admin']],
     ['POST',   '/api/certificates/{id}/push-targets', $C . 'CertificateController@createPushTarget', ['role' => 'admin']],
+    ['POST',   '/api/certificates/{id}/discover-targets', $C . 'CertificateController@discoverTargets', ['role' => 'admin']],
+    ['POST',   '/api/certificates/{id}/set-up', $C . 'CertificateController@setUpTargets', ['role' => 'admin']],
     ['POST',   '/api/cert-targets/{id}/push', $C . 'CertificateController@pushTarget', ['role' => 'admin']],
     ['DELETE', '/api/cert-targets/{id}',              $C . 'CertificateController@deleteTarget',   ['role' => 'admin']],
     ['POST',   '/api/dns-accounts',                   $C . 'CertificateController@createProvider', ['role' => 'admin']],

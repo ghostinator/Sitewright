@@ -522,7 +522,7 @@
         const install = 'd=$(mktemp -d) && curl -fsSL -o "$d/sitewright-cert" ' + raw + 'sitewright-cert && curl -fsSL -o "$d/sudoers" ' + raw + "sitewright-cert.sudoers && head -n1 \"$d/sitewright-cert\" | grep -q '^#!/bin/sh' && sudo visudo -cf \"$d/sudoers\" && sudo install -m 755 -o root -g root \"$d/sitewright-cert\" /usr/local/sbin/sitewright-cert && sudo install -m 440 -o root -g root \"$d/sudoers\" /etc/sudoers.d/sitewright-cert && sudo install -d -m 755 -o root -g root /etc/sitewright-cert/targets; rm -rf \"$d\"";
         const nodes = [muted('Sitewright can install this server\'s certificates itself. It uses a second key that can run only one script, as root, which writes a certificate into folders you list and reloads the service you name. It cannot do anything else. One-time setup per server; docs/SSH_HOSTS.md has the details.'),
             el('p', {}, el('strong', { text: 'Step 1. ' }), 'Install the script and its one sudo rule (it checks the rule before installing it):'), copyBox(install, 'Install the certificate script'),
-            el('p', {}, el('strong', { text: 'Step 2. ' }), 'For each site, write a target file on the server, e.g. /etc/sitewright-cert/targets/art.conf, with DEST=, RELOAD= and optionally NAMES= (the example is in docs/SSH_HOSTS.md). Its name (art) is what you type on the Certificates page.'),
+            el('p', {}, el('strong', { text: 'Step 2. ' }), 'Nothing to write. On the Certificates page, press "Find where it goes on this server": Sitewright asks the server which nginx sites and Docker containers keep a certificate, and sets up the ones you tick. (Only an unusual layout needs a target file by hand: docs/SSH_HOSTS.md.)'),
             el('p', {}, el('strong', { text: 'Step 3. ' }), smallButton(a.cert_line ? 'Make a new certificate key' : 'Make the certificate key', 'ssh-cert-key', a.id, 'btn-secondary'), ' then run the command it shows on the server.')];
         if (a.cert_line) nodes.push(copyBox('id -u ' + u + " >/dev/null 2>&1 || sudo adduser --disabled-password --gecos '' " + u + ' && sudo install -d -m 700 -o ' + u + ' -g ' + u + ' ' + home + " && echo '" + a.cert_line + "' | sudo tee " + file + ' >/dev/null && sudo chown ' + u + ':' + u + ' ' + file + ' && sudo chmod 600 ' + file, 'Command to add the certificate key'));
         return el('details', { class: 'fold' }, el('summary', { text: 'Let Sitewright install certificates on this server' + (a.cert_line ? ' (key made)' : '') }), ...nodes);
@@ -1377,6 +1377,22 @@
 
         setContent(container, ...nodes);
     }
+    /** What a server listed that a certificate could go to: tick, then Set up. Reasons are shown for the rest, so an empty list is never a mystery. */
+    function renderCertFound(box, certId, accountId, items, notes) {
+        const rows = (items || []).map(r => {
+            const ok = r.usable && r.covered, done = r.has_target;
+            const what = r.kind === 'docker' ? 'Docker container ' + r.ref + ' (' + r.dest + '); reloaded by sending it a HUP signal' : 'nginx site ' + (r.names || []).join(', ') + ' (' + r.dest + '); checked and reloaded with nginx';
+            const note = done ? 'already set up' : !r.usable ? (r.why || 'cannot be used') : !r.covered ? 'this certificate does not cover every name this site serves' : '';
+            const box1 = ok && !done ? el('input', { attrs: { type: 'checkbox', 'aria-label': 'Set up ' + r.key, value: r.key }, class: 'cert-pick' }) : null;
+            if (box1 && r.kind === 'nginx') box1.checked = true;
+            return el('div', { class: 'list-item' }, el('label', {}, box1, box1 ? ' ' : null, el('strong', { text: what })), note ? el('div', { class: 'text-muted', text: note }) : null);
+        });
+        const ready = rows.length && (items || []).some(r => r.usable && r.covered && !r.has_target);
+        setContent(box, ...(rows.length ? rows : [muted('This server lists no nginx sites or Docker containers that keep a certificate. Use "Set a target by hand" for anything else.')]),
+            ...(notes || []).map(n => el('div', { class: 'alert alert-warn', text: n })),
+            ready ? el('p', {}, smallButton('Set up and install the ticked ones', 'cert-set-up', certId, 'btn-primary')) : null);
+        box.dataset.account = String(accountId);
+    }
     function renderCertificates(container, d) {
         const nodes = [];
         if (!d.encryption_ready) nodes.push(el('div', { class: 'alert alert-error', text: 'Set app_key first (php bin/gen-key.php): it encrypts the API tokens and private keys.' }));
@@ -1401,8 +1417,9 @@
             const add = el('div', { class: 'cert-target-add form-row' }, el('input', { attrs: { type: 'text', placeholder: 'server name, e.g. web1', 'aria-label': 'Server name for ' + c.name, maxlength: '100' }, data: { role: 'name' } }),
                 el('input', { attrs: { type: 'text', placeholder: 'only from these addresses (optional)', 'aria-label': 'Allowed addresses for ' + c.name, maxlength: '480' }, data: { role: 'cidrs' } }), smallButton('Add server', 'cert-target-add', c.id, 'btn-primary'));
             const ssh = (d.ssh_servers || []).filter(x => x.has_cert_key);
-            const push = ssh.length ? el('div', { class: 'cert-push-add form-row' }, el('select', { attrs: { 'aria-label': 'SSH server for ' + c.name }, data: { role: 'account' } }, ...ssh.map(x => el('option', { text: x.name, attrs: { value: String(x.id) } }))),
-                el('input', { attrs: { type: 'text', placeholder: 'target name on that server, e.g. art', 'aria-label': 'Target name for ' + c.name, maxlength: '61' }, data: { role: 'target' } }), smallButton('Install on that server', 'cert-push-add', c.id, 'btn-primary')) : muted('To install this on a server of your own, make its certificate key first (Hosting, the server\'s card).');
+            const push = ssh.length ? el('div', { class: 'cert-find' }, el('div', { class: 'form-row' }, el('select', { attrs: { 'aria-label': 'Server of your own for ' + c.name }, data: { role: 'account' } }, ...ssh.map(x => el('option', { text: x.name, attrs: { value: String(x.id) } }))), smallButton('Find where it goes on this server', 'cert-find', c.id, 'btn-primary')), el('div', { class: 'cert-found' }),
+                el('details', {}, el('summary', { text: 'Set a target by hand' }), el('div', { class: 'cert-push-add form-row' }, el('select', { attrs: { 'aria-label': 'SSH server for ' + c.name }, data: { role: 'account' } }, ...ssh.map(x => el('option', { text: x.name, attrs: { value: String(x.id) } }))),
+                    el('input', { attrs: { type: 'text', placeholder: 'target name on that server, e.g. art', 'aria-label': 'Target name for ' + c.name, maxlength: '61' }, data: { role: 'target' } }), smallButton('Install on that server', 'cert-push-add', c.id, 'btn-primary')))) : muted('To install this on a server of your own, make its certificate key first (Hosting, the server\'s card).');
             return listItem([...body, ...servers, add, push], [smallButton('Renew now', 'cert-renew', c.id), deleteButton('cert-delete', c.id)]);
         }) : [muted('No certificate yet.')]));
         const accounts = d.dns_accounts || [], sel = el('select', { attrs: { id: 'cert-dns' } }, ...accounts.filter(a => a.dns !== false).map(a => el('option', { text: a.name + ' (' + a.type_label + ')', attrs: { value: String(a.id) } })));
@@ -2231,7 +2248,7 @@
 
     // ------------------------------------------------------------------ test export (no side effects)
 
-    const exported = { certKeyCard, pickPhotos, el, renderScan, renderHosting, renderDnsAccounts, renderFoundSites, setSiteView, renderHostTraffic, renderHostCert, renderHostUsage, renderHostLog, renderHostAccessLog, renderHostForm, renderCloudflareConsole, workersInfo, sshCard, copyBox, renderAttention, renderSiteRuns, healthState, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, aiSettings, renderRedirectAll, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
+    const exported = { renderCertFound, certKeyCard, pickPhotos, el, renderScan, renderHosting, renderDnsAccounts, renderFoundSites, setSiteView, renderHostTraffic, renderHostCert, renderHostUsage, renderHostLog, renderHostAccessLog, renderHostForm, renderCloudflareConsole, workersInfo, sshCard, copyBox, renderAttention, renderSiteRuns, healthState, renderEmailEditor, renderCloudflareOverview, renderRobots, renderDiscourseSettings, renderDiscoursePermalinks, renderDiscourseReports, renderDiscourseChanges, renderPiwigoWording, renderCloudflare, aiSettings, renderRedirectAll, renderPageRules, renderClarity, renderGa, renderVisits, renderGaLinks, renderTraffic, renderTrafficSources, renderSiteSummary, renderPiwigoPhotos, renderPiwigoPlugin, renderPiwigoSuggestions, renderBulkResult, siteForUrl, watchTarget, renderPiwigo, renderDiscourse, renderMediaFill, renderMediaChanges, renderSiteImport, renderImportPicker, renderImportResult, renderCertificates, renderSiteProfile, renderAlertSummary, renderAlertLog, renderDevices, renderPageSpeed, renderOpportunities, renderRedirectSuggestions, renderSiteAudits, renderSiteAuditReport, renderSiteAuditIssues, renderSiteAuditPages, renderOverview, weekChange, renderWatchlist, renderWatchHistory, sparkline, renderSeoResults, renderContentResult, renderImageResults, renderAnalytics, render404Logs, renderRedirections, renderLocations, renderSitemapResult, renderDashboard, renderUsers, renderAudit, renderSites, renderGsc, hoursFromForm, editLocation, renderSettings, renderSettingsBar, diffSettings, newSettingsState };
     window.SW = exported;
 
     const cfgNode = document.getElementById('app-config');
@@ -3349,6 +3366,17 @@
             try { await apiRequest('POST', '/hosting/' + encodeURIComponent(t.dataset.id) + '/cert-key', {}); showToast('Certificate key made: run the command now shown.'); loadHosting(); } catch (e) { showToast(e.message, 'error'); }
         },
         'cert-target-push': async t => { t.disabled = true; try { await apiRequest('POST', '/cert-targets/' + encodeURIComponent(t.dataset.id) + '/push', {}); showToast('Installed on the server.'); } catch (e) { showToast(e.message, 'error'); } loadCertificates(); },
+        'cert-find': async t => {
+            const wrap = t.closest('.cert-find'), box = wrap.querySelector('.cert-found'), acct = Number(wrap.querySelector('[data-role="account"]').value); t.disabled = true; setContent(box, muted('Asking the server what it uses…'));
+            try { const d = await apiRequest('POST', '/certificates/' + encodeURIComponent(t.dataset.id) + '/discover-targets', { account_id: acct }); renderCertFound(box, Number(t.dataset.id), acct, d.items); } catch (e) { setContent(box, el('div', { class: 'alert alert-error', text: e.message })); }
+            t.disabled = false;
+        },
+        'cert-set-up': async t => {
+            const box = t.closest('.cert-found'), picks = [...box.querySelectorAll('.cert-pick:checked')].map(x => x.value); if (!picks.length) { showToast('Tick at least one.', 'error'); return; }
+            t.disabled = true;
+            try { const d = await apiRequest('POST', '/certificates/' + encodeURIComponent(t.dataset.id) + '/set-up', { account_id: Number(box.dataset.account), picks }); showToast(d.pushed + ' installed' + (d.notes.length ? ', ' + d.notes.length + ' not done' : '') + '.', d.notes.length ? 'error' : undefined); if (d.notes.length) { setContent(box, ...d.notes.map(n => el('div', { class: 'alert alert-warn', text: n }))); return; } } catch (e) { showToast(e.message, 'error'); }
+            loadCertificates();
+        },
         'cert-push-add': async t => {
             const row = t.closest('.cert-push-add'), q = r => row.querySelector('[data-role="' + r + '"]');
             try { const d = await apiRequest('POST', '/certificates/' + encodeURIComponent(t.dataset.id) + '/push-targets', { account_id: Number(q('account').value), target: q('target').value.trim() }); showToast(d.error ? 'Added. Not installed yet: ' + d.error : 'Added and installed on the server.', d.error ? 'error' : undefined); } catch (e) { showToast(e.message, 'error'); }

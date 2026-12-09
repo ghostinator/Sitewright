@@ -211,7 +211,7 @@ final class Certificates
             'fingerprint' => $info['fingerprint'], 'last_error' => null, 'attempts' => 0, 'next_attempt_at' => null, 'issued_at' => gmdate('Y-m-d H:i:s', $now)], ['id' => $id]);
         $staging = str_contains($dir, 'staging');
         Alerts::notify('cert_issued', 'Certificate "' . $c['name'] . '" ' . ($c['issued_at'] === null ? 'was issued' : 'was renewed') . ($staging ? ' (a TEST certificate: browsers do not trust it)' : '') . '. Valid until ' . substr($info['not_after'], 0, 10) . ' UTC. Servers that fetch it will pick it up.', 'info', 'certi' . $id);
-        HostingCerts::autoPush($id); self::pushAll($id);
+        HostingCerts::autoPush($id); self::pushAll($id); self::autoSetup($id);
         return ['ok' => true, 'message' => 'Issued; valid until ' . substr($info['not_after'], 0, 10)];
     }
 
@@ -312,6 +312,66 @@ final class Certificates
         if (preg_match(SshHost::CERT_TARGET, $target) !== 1) { Validator::fail('target', 'use letters, numbers, dots, dashes and underscores (up to 61): the name of the target file on the server'); }
         if ($db->fetchOne('SELECT 1 x FROM `' . $db->t('cert_targets') . '` WHERE certificate_id = :c AND account_id = :a AND push_name = :t', ['c' => $certificateId, 'a' => $accountId, 't' => $target])) { Validator::fail('target', 'this certificate already goes to that target'); }
         return (int)$db->insert('cert_targets', ['certificate_id' => $certificateId, 'name' => mb_substr((string)$a['name'] . ': ' . $target, 0, 100), 'token_hash' => hash('sha256', random_bytes(32)), 'account_id' => $accountId, 'push_name' => $target]);   // a random hash: no pull request can ever sign in as a push row
+    }
+
+    /** The target name used for something a server listed: stable, so asking again finds the same one. */
+    public static function adoptName(string $kind, string $ref): string { return mb_substr('sw-' . $kind . '-' . preg_replace('/[^A-Za-z0-9_.-]+/', '-', $ref), 0, 61); }
+
+    /** Does the certificate cover this name (an exact name, or a wildcard for one label)? */
+    public static function covers(array $certNames, string $name): bool
+    {
+        $name = strtolower($name);
+        foreach ($certNames as $c) { $c = strtolower((string)$c); if ($c === $name || (str_starts_with($c, '*.') && substr_count($name, '.') === substr_count($c, '.') && str_ends_with($name, substr($c, 1)))) { return true; } }
+        return false;
+    }
+
+    /**
+     * What a server uses that this certificate could go to, each marked: usable, covered (the certificate has every name the site serves) and whether a target for it exists already.
+     * @return list<array<string,mixed>> @throws JobFailedException
+     */
+    public static function findTargets(int $certificateId, int $accountId): array
+    {
+        $db = Database::getInstance(); $c = $db->fetchOne('SELECT names FROM `' . $db->t('certificates') . '` WHERE id = :i', ['i' => $certificateId]) ?? Validator::fail('certificate_id', 'unknown certificate');
+        $names = (array)json_decode((string)$c['names'], true); $have = array_column($db->fetchAll('SELECT push_name FROM `' . $db->t('cert_targets') . '` WHERE certificate_id = :c AND account_id = :a', ['c' => $certificateId, 'a' => $accountId]), 'push_name');
+        $out = [];
+        foreach (SshHost::discoverCert($accountId) as $r) {
+            $covered = $r['names'] !== [] && array_reduce($r['names'], static fn (bool $ok, string $n): bool => $ok && self::covers($names, $n), true);
+            $out[] = $r + ['covered' => $covered, 'has_target' => in_array(self::adoptName($r['kind'], $r['ref']), $have, true), 'key' => $r['kind'] . ':' . $r['ref']];
+        }
+        return $out;
+    }
+
+    /** Sets up and pushes the chosen things ("kind:ref"), taken from a fresh look at the server (a name from the page is only a choice among what the server lists). @param list<string> $picks @return array{pushed:int,notes:list<string>} */
+    public static function setUp(int $certificateId, int $accountId, array $picks): array
+    {
+        $found = []; foreach (self::findTargets($certificateId, $accountId) as $r) { $found[$r['key']] = $r; }
+        $pushed = 0; $notes = [];
+        foreach (array_slice(array_values(array_unique(array_map('strval', $picks))), 0, 30) as $k) {
+            $r = $found[$k] ?? null; $label = mb_substr($k, 0, 80);
+            if ($r === null) { $notes[] = "$label: the server does not list this any more."; continue; }
+            if (!$r['usable']) { $notes[] = "$label: " . ($r['why'] !== '' ? $r['why'] : 'cannot be used') . '.'; continue; }
+            if (!$r['covered']) { $notes[] = "$label: this certificate does not cover every name the site serves (" . implode(', ', array_slice($r['names'], 0, 5)) . ').'; continue; }
+            if ($r['has_target']) { continue; }
+            $t = self::adoptName($r['kind'], $r['ref']);
+            try {
+                try { SshHost::adoptCert($accountId, $t, $r['kind'], $r['ref']); } catch (JobFailedException $e) { if (!str_contains($e->getMessage(), 'already exists')) { throw $e; } }   // set up for another certificate earlier: the same file serves
+                $tid = self::createPushTarget($certificateId, $accountId, $t);
+            } catch (JobFailedException | ResponseException $e) { $notes[] = "$label: " . $e->getMessage(); continue; }
+            try { self::pushTarget($tid); $pushed++; } catch (JobFailedException $e) { $notes[] = "$label: set up, not installed yet: " . $e->getMessage(); }
+        }
+        return ['pushed' => $pushed, 'notes' => $notes];
+    }
+
+    /** After an issue: on servers the owner has already set up here, new nginx sites this certificate covers are set up too (a first setup on a server is always confirmed by a person; Docker is never automatic). */
+    public static function autoSetup(int $certificateId): void
+    {
+        $db = Database::getInstance();
+        foreach ($db->fetchAll('SELECT DISTINCT account_id FROM `' . $db->t('cert_targets') . '` WHERE account_id IS NOT NULL') as $a) {
+            try {
+                $picks = array_column(array_filter(self::findTargets($certificateId, (int)$a['account_id']), static fn (array $r): bool => $r['kind'] === 'nginx' && $r['usable'] && $r['covered'] && !$r['has_target']), 'key');
+                if ($picks) { self::setUp($certificateId, (int)$a['account_id'], $picks); }
+            } catch (\Throwable) { }
+        }
     }
 
     /** Sends the newest certificate to one push target and records what the server answered. @return string a sentence @throws JobFailedException */

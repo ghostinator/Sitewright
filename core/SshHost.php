@@ -146,6 +146,35 @@ final class SshHost
         throw new JobFailedException(mb_substr(str_starts_with($out, 'failed ') ? substr($out, 7) : 'The server gave no usable answer.', 0, 200), 502);
     }
 
+    /**
+     * What the server already uses for certificates (nginx sites, Docker containers), read by the certificate script as root; nothing is written. Every line is cleaned here too: it is the server's word, not ours.
+     * @return list<array{kind:string,ref:string,names:list<string>,dest:string,usable:bool,why:string}>
+     * @throws JobFailedException
+     */
+    public static function discoverCert(int $id): array
+    {
+        try { $out = self::remote($id, 'discover', 'cert', null, 60); }
+        catch (JobFailedException $e) { throw new JobFailedException('The server could not list its certificates (' . $e->getMessage() . '). If this server was set up before this feature, run the install command on its Hosting card again to get the newer script.', $e->httpStatus); }
+        $rows = [];
+        foreach (array_slice(explode("\n", $out), 0, 200) as $line) {
+            $f = explode("\t", rtrim($line, "\r"));
+            if (count($f) < 7 || !in_array($f[0], ['nginx', 'docker'], true) || preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/D', $f[1]) !== 1) { continue; }
+            $names = array_values(array_filter(array_map('strtolower', explode(',', $f[2])), static fn (string $n): bool => preg_match('/^[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]$/D', $n) === 1));
+            $why = mb_substr(trim((string)preg_replace('/[^\x20-\x7E]+/', ' ', $f[6])), 0, 200);
+            $rows[] = ['kind' => $f[0], 'ref' => $f[1], 'names' => $names, 'dest' => mb_substr((string)preg_replace('/[^\x20-\x7E]+/', '', $f[3]), 0, 200), 'usable' => $why === 'ok' && $names !== [], 'why' => $why === 'ok' ? '' : $why];
+        }
+        return $rows;
+    }
+
+    /** Has the server write the target file for one of the things it listed (it works the values out from its own configuration). @throws JobFailedException */
+    public static function adoptCert(int $id, string $target, string $kind, string $ref): void
+    {
+        if (preg_match(self::CERT_TARGET, $target) !== 1 || !in_array($kind, ['nginx', 'docker'], true) || preg_match(self::CONTAINER, $ref) !== 1) { throw new JobFailedException('That is not something a server can set up.', 400); }
+        $out = trim(self::remote($id, 'adopt ' . $target . ' ' . $kind . ' ' . $ref, 'cert', null, 60));
+        if ($out === 'ok ' . $target) { return; }
+        throw new JobFailedException(mb_substr(str_starts_with($out, 'failed ') ? substr($out, 7) : 'The server gave no usable answer.', 0, 200), 502);
+    }
+
     /** @return array{0:string,1:string} private and public half */
     private static function newKey(): array
     {

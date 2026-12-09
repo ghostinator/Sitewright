@@ -1802,3 +1802,20 @@ test('Google accounts: one that needs a new sign-in has a Sign in again button t
   const b = [...box.querySelectorAll('button')].filter(x => x.textContent === 'Sign in again');
   assert.equal(b.length, 1); assert.equal(b[0].dataset.action, 'gsc-connect'); assert.equal(b[0].dataset.id, '4');
 });
+
+test('Certificates: a server\'s list of where a certificate could go: nginx ticked, Docker not, reasons shown, nothing injected', () => {
+  const { SW, box } = load();
+  const items = [
+    { kind: 'nginx', ref: 'art.example.test', key: 'nginx:art.example.test', names: ['art.example.test', 'www.art.example.test'], dest: '/etc/ssl/art', usable: true, covered: true, has_target: false, why: '' },
+    { kind: 'docker', ref: 'web1', key: 'docker:web1', names: ['art.example.test'], dest: '/srv/c', usable: true, covered: true, has_target: false, why: '' },
+    { kind: 'nginx', ref: 'lets.example.test', key: 'nginx:lets.example.test', names: ['lets.example.test'], dest: '/etc/le', usable: false, covered: true, has_target: false, why: 'managed by certbot or another tool' },
+    { kind: 'nginx', ref: 'other.example.test', key: 'nginx:other.example.test', names: ['other.example.test'], dest: '/etc/o', usable: true, covered: false, has_target: false, why: '' },
+    { kind: 'nginx', ref: 'done.example.test', key: 'nginx:done.example.test', names: ['done.example.test'], dest: '/etc/d', usable: true, covered: true, has_target: true, why: '' }];
+  SW.renderCertFound(box, 3, 9, items, ['<img src=x onerror=alert(1)>']);
+  const picks = [...box.querySelectorAll('.cert-pick')];
+  assert.deepEqual(picks.map(p => [p.value, p.checked]), [['nginx:art.example.test', true], ['docker:web1', false]]);
+  assert.match(box.textContent, /managed by certbot/); assert.match(box.textContent, /does not cover every name/); assert.match(box.textContent, /already set up/); assert.match(box.textContent, /HUP signal/);
+  const b = box.querySelector('[data-action="cert-set-up"]'); assert.equal(b.dataset.id, '3'); assert.equal(box.dataset.account, '9');
+  assert.equal(box.querySelectorAll('img').length, 0);
+  SW.renderCertFound(box, 3, 9, [], []); assert.match(box.textContent, /lists no nginx sites or Docker containers/); assert.equal(box.querySelector('[data-action="cert-set-up"]'), null);
+});
