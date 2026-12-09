@@ -107,3 +107,12 @@ test('a certificate made on the Certificates page for a shared hosting site is t
     $site2 = (int)$db->insert('sites', ['name' => 'Shop2', 'base_url' => 'https://other.shop.example', 'secret_enc' => '', 'sync_enabled' => 0]); HostingAccounts::link($site2, HostingAccounts::forSite($site)['id'], $ed);
     $w = Certificates::create('Wild', ['*.shop.example', 'shop.example'], $prov, 0); HostingCerts::autoLink($w); eq((int)$db->fetchOne('SELECT site_id FROM sw_certificates WHERE id = ' . $w)['site_id'], 0, 'two sites fit: a person chooses');
 });
+
+test('with one site chosen, the Certificates list holds only that site\'s certificates and host', function () use ($setup, $issue, $db, $ed) {
+    [$site, $prov] = $setup(); $L = \Sitewright\Core\CertificateController::class;
+    $mine = Certificates::create('Shop', ['shop.example', 'www.shop.example'], $prov, $site); $theirs = Certificates::create('Other', ['blog.shop.example'], $prov, 0);
+    $other = (int)$db->insert('sites', ['name' => 'Elsewhere', 'base_url' => 'https://blog.shop.example', 'secret_enc' => '', 'sync_enabled' => 0]); HostingAccounts::link($other, HostingAccounts::forSite($site)['id'], $ed);
+    $all = call($L, 'list')['json']['data']; eq(count($all['certificates']), 2); eq(count($all['shared_hosting']), 2);
+    $one = call($L, 'list', ['query' => ['site' => (string)$site]])['json']['data'];
+    eq(array_column($one['certificates'], 'name'), ['Shop'], 'only the certificate that covers the site'); eq(array_column($one['shared_hosting'], 'site'), ['Shop'], 'only its own host');
+});

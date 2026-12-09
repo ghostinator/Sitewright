@@ -462,10 +462,10 @@ $configJson = json_encode($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS |
                 <div class="view" id="view-certificates"><div class="card">
                     <h3>Certificates</h3>
                     <details class="fold"><summary>How certificates work</summary><p class="text-muted">Sitewright gets and renews free certificates from Let's Encrypt for names in your own DNS, proving ownership with a short-lived DNS record (so nothing has to be reachable from the internet). It keeps the private keys encrypted and never logs in to your servers: each server runs a small script that fetches its certificate with its own token, installs it, reloads the web server and reports back. Sites that sit behind Cloudflare or a tunnel need no certificate of their own.</p><p class="text-muted"><small>DNS accounts are under Settings, Connections.</small></p></details>
+                    <div id="cert-host"></div>
                     <div id="cert-secret" class="hidden"></div>
                     <div id="cert-area" class="list-area"></div>
-                    <h4>Checks and exports</h4>
-                    <div id="cert-host"></div>
+                    <h4>Expiry dates and exports</h4>
                     <details class="fold card" id="expiry-fold"><summary>Certificate and domain expiry dates (all sites)</summary><div id="expiry-list" class="list-area"></div></details>
                     <p class="no-print"><a class="btn btn-secondary btn-sm" href="<?= $h($base) ?>/api/export/expiry">Export certificate and domain expiry dates (CSV)</a></p>
                 </div></div>

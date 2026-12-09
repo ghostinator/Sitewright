@@ -1397,8 +1397,10 @@
             ready ? el('p', {}, smallButton('Set up and install the ticked ones', 'cert-set-up', certId, 'btn-primary')) : null);
         box.dataset.account = String(accountId);
     }
-    function renderCertificates(container, d) {
+    const siteLabel = () => { const o = document.getElementById('site-switch'); return o && o.selectedOptions[0] ? o.selectedOptions[0].text : ''; };
+    function renderCertificates(container, d, only) {
         const nodes = [];
+        if (only) nodes.push(el('div', { class: 'alert alert-info', text: 'Showing only ' + only + ' and the hosts it uses. Choose All sites in the Site menu to see every certificate.' }));
         if (!d.encryption_ready) nodes.push(el('div', { class: 'alert alert-error', text: 'Set app_key first (php bin/gen-key.php): it encrypts the API tokens and private keys.' }));
         if (d.custom_service) nodes.push(el('div', { class: 'alert alert-info', text: 'A custom certificate service is set in the config file.' }));
         else if (d.environment !== 'production') nodes.push(el('div', { class: 'alert alert-info', text: 'Test mode: certificates are made with the Let\'s Encrypt test service, so browsers do not trust them. Try everything now; when it works, choose "production" under Settings, Certificates and every certificate is made again with the real service.' }));
@@ -2739,12 +2741,12 @@
     const loadSites = () => loadInto('sites-list', '/sites', (box, d) => { renderSites(box, d.sites, d.cloudflare_ready); if (isAdmin() && !hostCtx.accounts.length) apiRequest('GET', '/hosting').then(h => { hostCtx.accounts = h.accounts || []; if (hostCtx.accounts.length) rerenderSites(); }).catch(() => {}); if (isAdmin() && !healthState.data) apiRequest('GET', '/dashboard/health').then(h => { healthState.data = h; rerenderSites(); }).catch(() => {}); const imp = document.getElementById('site-import'); if (imp && !imp.querySelector('#import-list .import-grid')) renderSiteImport(imp, d.dns_accounts); showKindHelp(); }, 'sites');
     const loadCertData = async () => {
         const area = document.getElementById('cert-area'), dns = document.getElementById('dns-accounts'); if (!area && !dns) return;
-        try { const d = await apiRequest('GET', '/certificates'); if (area) renderCertificates(area, d); if (dns) renderDnsAccounts(dns, d); syncExportLinks(); } catch (e) { if (area) showError(area, 'Could not load certificates: ' + e.message); if (dns) showError(dns, 'Could not load DNS accounts: ' + e.message); }
+        try { const d = await apiRequest('GET', '/certificates' + (siteId ? '?site=' + encodeURIComponent(siteId) : '')); if (area) renderCertificates(area, d, siteId ? siteLabel() : ''); if (dns) renderDnsAccounts(dns, d); syncExportLinks(); } catch (e) { if (area) showError(area, 'Could not load certificates: ' + e.message); if (dns) showError(dns, 'Could not load DNS accounts: ' + e.message); }
     };
     /** Every certificate and domain date in one sortable table (the table tools give filter and CSV). */
     const loadExpiry = async () => {
         const box = document.getElementById('expiry-list'); if (!box) return;
-        try { const d = await apiRequest('GET', '/sites/expiry'); setContent(box, d.rows.length ? tableOf(['Site', 'What', 'Ends (UTC)', 'Days left', 'State', 'Detail'], d.rows.map(r => el('tr', {}, ...[r.site + (r.alias ? ' (alias)' : ''), r.kind, r.ends || '-', r.days === null ? '-' : r.days, r.state, r.detail || ''].map(c => el('td', { text: String(c) }))))) : muted('Nothing has been checked yet.')); } catch (e) { showError(box, 'Could not load the dates: ' + e.message); }
+        try { const d = await apiRequest('GET', '/sites/expiry'); if (siteId) d.rows = d.rows.filter(r => r.site === siteLabel()); setContent(box, d.rows.length ? tableOf(['Site', 'What', 'Ends (UTC)', 'Days left', 'State', 'Detail'], d.rows.map(r => el('tr', {}, ...[r.site + (r.alias ? ' (alias)' : ''), r.kind, r.ends || '-', r.days === null ? '-' : r.days, r.state, r.detail || ''].map(c => el('td', { text: String(c) }))))) : muted('Nothing has been checked yet.')); } catch (e) { showError(box, 'Could not load the dates: ' + e.message); }
     };
     const loadCertificates = () => { loadHostCert(); loadExpiry(); return loadCertData(); };
     let profileSiteId = 0, profilePoll = null;

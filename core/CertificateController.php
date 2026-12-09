@@ -23,11 +23,17 @@ final class CertificateController
             unset($c['directory']);
             $certs[] = $c;
         }
+        $only = Request::queryInt('site', 0, 0, 2147483647);   // one site chosen in the Site menu: only its own certificates and host
+        if ($only > 0) {
+            $u = $db->fetchOne('SELECT base_url FROM `' . $db->t('sites') . '` WHERE id = :i', ['i' => $only]); $mine = $u === null ? [] : HostingCerts::names(strtolower((string)parse_url((string)$u['base_url'], PHP_URL_HOST)));
+            $certs = array_values(array_filter($certs, static fn (array $c): bool => (int)$c['site_id'] === $only || array_filter($mine, static fn (string $n): bool => Certificates::covers($c['names'], $n)) !== []));
+        }
         $providers = array_map(static fn (array $p): array => ['id' => (int)$p['id'], 'name' => $p['name'], 'type' => $p['type'], 'type_label' => DnsProvider::TYPES[$p['type']] ?? $p['type'], 'dns' => DnsProvider::editsDns((string)$p['type']), 'checked_at' => $p['checked_at'],
             'check_ok' => $p['check_ok'] === null ? null : (bool)$p['check_ok'], 'check_msg' => $p['check_msg']], $db->fetchAll('SELECT id, name, type, checked_at, check_ok, check_msg FROM `' . $db->t('dns_providers') . '` ORDER BY name'));
         $fields = []; foreach (array_keys(DnsProvider::TYPES) as $t) { $fields[$t] = DnsProvider::fields($t); }
         $shared = [];   // every site on a cPanel or Spaceship plan: the certificate Sitewright keeps for it and whether the host has it
         foreach ($db->fetchAll('SELECT s.id, s.name, a.name account, a.kind FROM `' . $db->t('sites') . '` s JOIN `' . $db->t('hosting_accounts') . "` a ON a.id = s.hosting_account_id WHERE a.kind IN ('cpanel', 'spaceship') ORDER BY a.name, s.name") as $s) {
+            if ($only > 0 && (int)$s['id'] !== $only) { continue; }
             $st = HostingCerts::status((int)$s['id']); $shared[] = ['site_id' => (int)$s['id'], 'site' => (string)$s['name'], 'account' => (string)$s['account'], 'kind' => (string)$s['kind'], 'names' => $st['names'], 'certificate' => $st['certificate'], 'providers' => $st['providers']];
         }
         Response::success('Certificates', ['shared_hosting' => $shared, 'certificates' => $certs, 'dns_accounts' => $providers, 'provider_types' => DnsProvider::TYPES, 'provider_fields' => $fields,
