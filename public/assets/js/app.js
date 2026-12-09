@@ -1403,7 +1403,7 @@
         if (d.custom_service) nodes.push(el('div', { class: 'alert alert-info', text: 'A custom certificate service is set in the config file.' }));
         else if (d.environment !== 'production') nodes.push(el('div', { class: 'alert alert-info', text: 'Test mode: certificates are made with the Let\'s Encrypt test service, so browsers do not trust them. Try everything now; when it works, choose "production" under Settings, Certificates and every certificate is made again with the real service.' }));
 
-        // certificates
+        const top = nodes.length;   // the Add certificate button and form are placed here, above the lists
         nodes.push(el('h4', { text: 'Certificates' }));
         const certs = d.certificates || [];
         nodes.push(...(certs.length ? certs.map(c => {
@@ -1412,7 +1412,7 @@
                 el('small', { class: 'text-muted break-all', text: (c.names || []).join(', ') + (c.provider ? ' | DNS: ' + c.provider : '') }), el('br'),
                 c.not_after ? el('small', {}, el('span', { class: 'badge' + (bad ? ' badge-bad' : ''), text: c.days_left < 0 ? 'expired' : c.days_left + ' days left' }), ' valid until ' + c.not_after + ' UTC') : el('small', { class: 'text-muted', text: 'No certificate yet.' }),
                 c.last_error ? el('div', { class: 'alert alert-error', text: c.last_error + (c.next_attempt_at ? ' Next try: ' + c.next_attempt_at + ' UTC.' : '') }) : null,
-                el('h5', { text: 'Servers that fetch it' })];
+                null];
             const servers = (c.targets || []).length ? c.targets.map(t => el('div', { class: 'list-item' }, el('div', {}, el('strong', { text: t.name }), ' ',
                 t.up_to_date ? el('span', { class: 'badge badge-ok', text: 'up to date' }) : t.install_status === 'failed' ? el('span', { class: 'badge badge-bad', text: 'failed' }) : t.last_pull_at || t.installed_at ? el('span', { class: 'badge', text: 'behind' }) : el('span', { class: 'badge', text: t.push ? 'not installed yet' : 'never fetched' }),
                 el('br'), el('small', { class: 'text-muted break-all', text: t.push ? 'pushed over SSH to the target "' + t.push_name + '"' + (t.installed_at ? ', last answer ' + t.installed_at + ' UTC' : '') : (t.last_pull_at ? 'last contact ' + t.last_pull_at + ' UTC from ' + (t.last_pull_ip || '?') : 'has not contacted Sitewright yet') + (t.allow_cidrs ? ' | only from ' + t.allow_cidrs : '') }),
@@ -1424,22 +1424,29 @@
             const push = ssh.length ? el('div', { class: 'cert-find' }, el('div', { class: 'form-row' }, el('select', { attrs: { 'aria-label': 'Server of your own for ' + c.name }, data: { role: 'account' } }, ...ssh.map(x => el('option', { text: x.name, attrs: { value: String(x.id) } }))), smallButton('Find where it goes on this server', 'cert-find', c.id, 'btn-primary')), el('div', { class: 'cert-found' }),
                 el('details', {}, el('summary', { text: 'Set a target by hand' }), el('div', { class: 'cert-push-add form-row' }, el('select', { attrs: { 'aria-label': 'SSH server for ' + c.name }, data: { role: 'account' } }, ...ssh.map(x => el('option', { text: x.name, attrs: { value: String(x.id) } }))),
                     el('input', { attrs: { type: 'text', placeholder: 'target name on that server, e.g. art', 'aria-label': 'Target name for ' + c.name, maxlength: '61' }, data: { role: 'target' } }), smallButton('Install on that server', 'cert-push-add', c.id, 'btn-primary')))) : muted('To install this on a server of your own, make its certificate key first (Hosting, the server\'s card).');
-            return listItem([...body, ...servers, add, push], [smallButton('Renew now', 'cert-renew', c.id), deleteButton('cert-delete', c.id)]);
+            const tg = c.targets || [], fresh = tg.filter(t => t.up_to_date).length, trouble = tg.some(t => t.install_status === 'failed');
+            const where = el('details', { class: 'fold cert-where', attrs: trouble ? { open: 'open' } : {} }, el('summary', { text: tg.length ? 'Where it goes: ' + tg.length + (tg.length === 1 ? ' place, ' : ' places, ') + fresh + ' up to date' : 'Where it goes: nowhere yet' }),
+                ...servers, push, el('details', {}, el('summary', { text: 'A server that fetches it by itself (token)' }), add));
+            return listItem([...body, where], [smallButton('Renew now', 'cert-renew', c.id), deleteButton('cert-delete', c.id)]);
         }) : [muted('No certificate yet.')]));
         const shared = d.shared_hosting || [];
         if (shared.length) {
-            nodes.push(el('h4', { text: 'Shared hosting (cPanel, Spaceship)' }), muted('Every site tied to a shared hosting plan. Sitewright makes the certificate, installs it on the plan, and installs it again after each renewal.'));
-            nodes.push(...shared.map(x => {
+            const row = x => {
                 const c = x.certificate, provs = x.providers || [];
                 const state = !c ? el('span', { class: 'badge', text: 'no certificate' }) : c.on_host ? el('span', { class: 'badge badge-ok', text: 'on the host' }) : c.host_error ? el('span', { class: 'badge badge-bad', text: 'install failed' }) : el('span', { class: 'badge', text: c.state === 'issued' ? 'not installed yet' : 'being issued' });
                 const act = !c ? (provs.length ? el('span', { class: 'shared-setup' }, el('select', { attrs: { 'aria-label': 'DNS account for ' + x.site } }, ...provs.map(p => el('option', { text: p.name, attrs: { value: String(p.id) } }))), smallButton('Set up a certificate', 'shared-cert-setup', x.site_id, 'btn-primary')) : muted('Add a DNS account that manages ' + x.names.join(', ') + ' first.'))
                     : c.state === 'issued' && !c.on_host ? smallButton('Install now', 'shared-cert-push', x.site_id) : null;
-                return listItem([el('strong', { text: x.site }), ' ', state, el('br'), el('small', { class: 'text-muted break-all', text: x.account + ' (' + x.kind + ') | ' + x.names.join(', ') + (c && c.not_after ? ' | valid until ' + c.not_after + ' UTC' : '') }),
+                return listItem([el('strong', { text: x.site }), ' ', state, el('br'), el('small', { class: 'text-muted break-all', text: x.names.join(', ') + (c && c.not_after ? ' | valid until ' + c.not_after + ' UTC' : '') }),
                     c && c.host_error ? el('div', { class: 'alert alert-error', text: c.host_error }) : null], [act]);
-            }));
+            };
+            const done = x => !!(x.certificate && x.certificate.on_host), need = shared.filter(x => !done(x)), ok = shared.filter(done);
+            const plans = [...new Set(need.map(x => x.account))];
+            nodes.push(el('h4', { text: 'Shared hosting (cPanel, Spaceship)' }), muted(need.length + ' of ' + shared.length + ' sites need attention. Sitewright makes the certificate, installs it on the plan, and installs it again after each renewal.'));
+            for (const a of plans) nodes.push(el('h5', { text: a }), ...need.filter(x => x.account === a).map(row));
+            if (ok.length) nodes.push(el('details', { class: 'fold' }, el('summary', { text: 'Already on the host (' + ok.length + ')' }), ...ok.map(row)));
         }
         const accounts = d.dns_accounts || [], sel = el('select', { attrs: { id: 'cert-dns' } }, ...accounts.filter(a => a.dns !== false).map(a => el('option', { text: a.name + ' (' + a.type_label + ')', attrs: { value: String(a.id) } })));
-        nodes.push(el('button', { class: 'btn btn-primary btn-sm', text: 'Add certificate', attrs: { type: 'button' }, data: { action: 'toggle-form', target: 'cert-create-form' } }),
+        nodes.splice(top, 0, el('button', { class: 'btn btn-primary btn-sm', text: 'Add certificate', attrs: { type: 'button' }, data: { action: 'toggle-form', target: 'cert-create-form' } }),
             el('form', { class: 'form hidden', attrs: { id: 'cert-create-form', autocomplete: 'off' } }, accounts.some(a => a.dns !== false) ? null : muted('Add a DNS account first (Settings, Connections, DNS accounts; a registrar-only account such as Namecheap cannot be used for a certificate).'),
                 el('div', { class: 'form-row' }, certField('cert-name', 'Name', el('input', { attrs: { id: 'cert-name', required: 'required', maxlength: '100' } })), certField('cert-dns', 'DNS account', sel)),
                 certField('cert-names', 'Domain names, one per line (a wildcard such as *.example.com is fine; they must be in a domain this DNS account manages)', el('textarea', { attrs: { id: 'cert-names', required: 'required', rows: '3', maxlength: '2000', spellcheck: 'false' } })),

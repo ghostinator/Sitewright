@@ -824,7 +824,7 @@ const certData = (over = {}) => ({ encryption_ready: true, environment: 'staging
   ...over });
 test('certificates: every certificate shows its state, names, expiry and servers in words, and only offers what makes sense', () => {
   const { SW, box } = load(); SW.renderCertificates(box, certData());
-  const items = [...box.querySelectorAll('.list-item')].filter(i => i.querySelector('h5'));
+  const items = [...box.querySelectorAll('.list-item')].filter(i => i.querySelector('.cert-where'));
   assert.equal(items.length, 3); const [web, mail, old] = items;
   assert.match(web.textContent, /Web.*Issued.*test certificate/); assert.match(web.textContent, /example\.com, \*\.example\.com \| DNS: Main Cloudflare/); assert.match(web.textContent, /90 days left.*valid until 2027-02-15/);
   assert.match(mail.textContent, /Failed/); assert.match(mail.textContent, /No TXT records found.*Next try: 2026-11-17 12:00:00 UTC/); assert.match(mail.textContent, /No certificate yet/); assert.match(mail.textContent, /No server yet/);
@@ -832,7 +832,7 @@ test('certificates: every certificate shows its state, names, expiry and servers
   const servers = [...web.querySelectorAll('.list-item')];
   assert.deepEqual(servers.map(s => s.querySelector('.badge').textContent), ['up to date', 'never fetched', 'failed', 'behind']);
   assert.match(servers[0].textContent, /only from 10\.0\.0\.0\/8/); assert.match(servers[2].textContent, /the reload command failed/);
-  assert.deepEqual([...web.querySelectorAll(':scope > div:first-child > .list-item [data-action]')].map(b => b.dataset.action), ['cert-target-delete', 'cert-target-delete', 'cert-target-delete', 'cert-target-delete']);
+  assert.deepEqual([...web.querySelectorAll('.cert-where > .list-item [data-action]')].map(b => b.dataset.action), ['cert-target-delete', 'cert-target-delete', 'cert-target-delete', 'cert-target-delete']);
   const acts = c => [...c.querySelectorAll('[data-action]')].map(b => b.dataset.action).filter(a => !a.startsWith('cert-target'));
   assert.deepEqual(acts(web), ['cert-renew', 'cert-delete']); for (const b of web.querySelectorAll('[data-action="cert-renew"],[data-action="cert-delete"],[data-action="cert-target-add"]')) assert.equal(b.dataset.id, '9');
   assert.ok(web.querySelector('.cert-target-add [data-role="name"]') && web.querySelector('.cert-target-add [data-role="cidrs"]'));
@@ -1828,7 +1828,8 @@ test('Certificates: a server\'s list of where a certificate could go: nginx tick
     { site_id: 1, site: 'Alpha', account: 'Plan A', kind: 'cpanel', names: ['alpha.test', 'www.alpha.test'], certificate: null, providers: [{ id: 5, name: 'CF', type: 'cloudflare' }] },
     { site_id: 2, site: 'Beta', account: 'Plan B', kind: 'spaceship', names: ['beta.test'], certificate: { id: 9, state: 'issued', not_after: '2027-01-01 00:00:00', on_host: false, host_error: null }, providers: [] },
     { site_id: 3, site: 'Gamma', account: 'Plan A', kind: 'cpanel', names: ['gamma.test'], certificate: { id: 10, state: 'issued', not_after: '2027-01-01 00:00:00', on_host: true, host_error: null }, providers: [] }] });
-  assert.match(box.textContent, /Shared hosting \(cPanel, Spaceship\)/); assert.match(box.textContent, /no certificate/); assert.match(box.textContent, /not installed yet/); assert.match(box.textContent, /on the host/);
+  assert.match(box.textContent, /Shared hosting \(cPanel, Spaceship\)/); assert.match(box.textContent, /2 of 3 sites need attention/); assert.match(box.textContent, /no certificate/); assert.match(box.textContent, /not installed yet/); assert.match(box.textContent, /Already on the host \(1\)/);
+  assert.ok(box.querySelector('details.cert-where') === null, 'no certificates here, so no Where it goes folds');
   assert.equal(box.querySelectorAll('[data-action="shared-cert-setup"]').length, 1); assert.equal(box.querySelectorAll('[data-action="shared-cert-push"]').length, 1);
   SW.renderCertificates(box, { ...base, shared_hosting: [] }); assert.doesNotMatch(box.textContent, /Shared hosting/);
   }
